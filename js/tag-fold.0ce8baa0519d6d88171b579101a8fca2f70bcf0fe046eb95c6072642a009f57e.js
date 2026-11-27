@@ -1,0 +1,1 @@
+(()=>{(function(){var e=document.getElementById("tagMore"),n=document.getElementById("longTags");if(!(!e||!n)){var a=e.textContent.trim(),r=a,d=a.replace(/^展开/,"\u6536\u8D77");e.addEventListener("click",function(){var i=e.getAttribute("aria-expanded")==="true",t=!i;e.setAttribute("aria-expanded",String(t)),e.textContent=t?d:r,n.hidden=!t})}})();})();
