@@ -1,4 +1,4 @@
-<!doctype html><html lang=zh-cn data-theme=dark><head><script>(function(){try{var e=localStorage.getItem("sj-theme");e!=="light"&&e!=="dark"&&(e="dark"),document.documentElement.dataset.theme=e}catch{document.documentElement.dataset.theme="dark"}})()</script><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>WAF原理与绕过思路 · SoulJian小站</title><meta name=description content="WAF 原理与绕过完整指南：规则匹配机制、各种绕过方式（编码/分块/协议滥用）、防御加固。"><link rel=canonical href=https://www.souljian.cn/p/751088168/><link rel=stylesheet href=/scss/style.min.68e2f902b91596f4b0a4cbfb359b341936a8983bfb6563381515f4672bd370c9.css><link rel=preload href=/fonts/inter-latin.woff2 as=font type=font/woff2 crossorigin><link rel="shortcut icon" href=/favicon.png><meta property="og:title" content="WAF原理与绕过思路 · SoulJian小站"><meta property="og:description" content="WAF 原理与绕过完整指南：规则匹配机制、各种绕过方式（编码/分块/协议滥用）、防御加固。"><meta property="og:url" content="https://www.souljian.cn/p/751088168/"><meta property="og:site_name" content="SoulJian小站"><meta property="og:type" content="article"><meta property="og:locale" content="zh_CN"><meta property="article:published_time" content="2026-08-29T14:00:00+08:00"><meta property="article:modified_time" content="2026-08-30T10:00:00+08:00"><meta name=twitter:card content="summary_large_image"><meta name=twitter:title content="WAF原理与绕过思路 · SoulJian小站"><meta name=twitter:description content="WAF 原理与绕过完整指南：规则匹配机制、各种绕过方式（编码/分块/协议滥用）、防御加固。"></head><body><a class=skip-link href=#main>跳到正文</a><header class=topbar id=topbar><div class=topbar__in><a class=brand href=/><img class=brand__av src=/img/avatar_hu_e163622077040a6d.jpg width=28 height=28 alt><span class=brand__txt>
+<!doctype html><html lang=zh-cn data-theme=dark><head><script>(function(){try{var e=localStorage.getItem("sj-theme");e!=="light"&&e!=="dark"&&(e="dark"),document.documentElement.dataset.theme=e}catch{document.documentElement.dataset.theme="dark"}})()</script><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>WAF 原理：它拦什么，又拦不住什么 · SoulJian小站</title><meta name=description content="WAF 的三种形态、规则引擎怎么判、五类常见绕过思路，以及为什么上了 WAF 不等于安全，该怎么和代码修复配合。"><link rel=canonical href=https://www.souljian.cn/p/751088168/><link rel=stylesheet href=/scss/style.min.68e2f902b91596f4b0a4cbfb359b341936a8983bfb6563381515f4672bd370c9.css><link rel=preload href=/fonts/inter-latin.woff2 as=font type=font/woff2 crossorigin><link rel="shortcut icon" href=/favicon.png><meta property="og:title" content="WAF 原理：它拦什么，又拦不住什么 · SoulJian小站"><meta property="og:description" content="WAF 的三种形态、规则引擎怎么判、五类常见绕过思路，以及为什么上了 WAF 不等于安全，该怎么和代码修复配合。"><meta property="og:url" content="https://www.souljian.cn/p/751088168/"><meta property="og:site_name" content="SoulJian小站"><meta property="og:type" content="article"><meta property="og:locale" content="zh_CN"><meta property="article:published_time" content="2026-08-29T14:00:00+08:00"><meta property="article:modified_time" content="2026-11-28T23:50:00+08:00"><meta name=twitter:card content="summary_large_image"><meta name=twitter:title content="WAF 原理：它拦什么，又拦不住什么 · SoulJian小站"><meta name=twitter:description content="WAF 的三种形态、规则引擎怎么判、五类常见绕过思路，以及为什么上了 WAF 不等于安全，该怎么和代码修复配合。"></head><body><a class=skip-link href=#main>跳到正文</a><header class=topbar id=topbar><div class=topbar__in><a class=brand href=/><img class=brand__av src=/img/avatar_hu_e163622077040a6d.jpg width=28 height=28 alt><span class=brand__txt>
 <span class=brand__n>SoulJian</span>
 <span class=brand__s>安全工程 / 产品</span></span></a><nav class=nav aria-label=主导航><a class=nav__a href=/notes/>笔记</a><a class=nav__a href=/work/>作品</a><a class=nav__a href=/commands/>速查</a></nav><div class=topbar__act><button class=kbdbtn type=button id=cmdkOpen aria-label=打开命令面板（全站搜索）>
 <svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
@@ -12,35 +12,41 @@
 <span class=art__sep>·</span>
 <time datetime=2026-08-29>2026-08-29</time>
 <span class=art__sep>·</span>
-<span>1 分钟</span></div><h1 class=art__title>WAF原理与绕过思路</h1><p class=art__desc>WAF 原理与绕过完整指南：规则匹配机制、各种绕过方式（编码/分块/协议滥用）、防御加固。</p><div class=art__tags><a class=art__tag href=/tags/waf/>WAF</a>
+<span>1 分钟</span></div><h1 class=art__title>WAF 原理：它拦什么，又拦不住什么</h1><p class=art__desc>WAF 的三种形态、规则引擎怎么判、五类常见绕过思路，以及为什么上了 WAF 不等于安全，该怎么和代码修复配合。</p><div class=art__tags><a class=art__tag href=/tags/waf/>WAF</a>
+<a class=art__tag href=/tags/%E5%BA%94%E7%94%A8%E9%98%B2%E7%81%AB%E5%A2%99/>应用防火墙</a>
 <a class=art__tag href=/tags/%E7%BB%95%E8%BF%87/>绕过</a>
-<a class=art__tag href=/tags/web%E5%AE%89%E5%85%A8/>Web安全</a>
-<a class=art__tag href=/tags/%E5%AE%89%E5%85%A8%E6%B5%8B%E8%AF%95/>安全测试</a>
-<a class=art__tag href=/tags/%E9%98%B2%E5%BE%A1/>防御</a></div><details class=tocm><summary class=tocm__sum><span>本篇目录</span>
-<span class=tocm__n>4 节</span></summary><nav class=tocm__list><a class=tocm__link href=#%e4%b8%80waf-%e6%9e%b6%e6%9e%84><span class=tocm__no>01</span>
-<span>一、WAF 架构</span>
-</a><a class=tocm__link href=#%e4%ba%8c%e7%bb%95%e8%bf%87%e6%96%b9%e5%bc%8f><span class=tocm__no>02</span>
-<span>二、绕过方式</span>
-</a><a class=tocm__link href=#%e4%b8%89%e9%98%b2%e5%be%a1%e5%8a%a0%e5%9b%ba><span class=tocm__no>03</span>
-<span>三、防御加固</span>
-</a><a class=tocm__link href=#%e5%9b%9b%e5%b0%8f%e7%bb%93><span class=tocm__no>04</span>
-<span>四、小结</span></a></nav></details><div class=prose id=prose><h2 id=一waf-架构>一、WAF 架构</h2><figure class=figure-block data-zoom><div class=panel><img src=/img/waf-architecture.svg alt="WAF 架构" width=1200 height=560 loading=lazy decoding=async></div><figcaption>WAF 架构</figcaption></figure><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>① 流量接入 → ② 规则匹配 → ③ 动作执行（允许/阻止/重写）</span></span></code></pre></div></figure><h2 id=二绕过方式>二、绕过方式</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>编码绕过：URL编码/Base64/Unicode
-</span></span><span class=line><span class=cl>分块传输：Transfer-Encoding: chunked
-</span></span><span class=line><span class=cl>协议滥用：HTTP/2 · Host 头注入
-</span></span><span class=line><span class=cl>大小写混淆：SeLeCt / UNION+SELECT
-</span></span><span class=line><span class=cl>注释插入：/**/ · /*xx*/</span></span></code></pre></div></figure><h2 id=三防御加固>三、防御加固</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>规则更新 · 深度包检测（DPI）· 行为分析
-</span></span><span class=line><span class=cl>多层 WAF 部署 · 异常流量告警</span></span></code></pre></div></figure><h2 id=四小结>四、小结</h2><p>WAF 是 Web 安全的重要防线，但<strong>不是万能的</strong>。绕过 WAF 的方法多样，防御方需持续更新规则并结合行为分析。</p></div><footer class=art__foot><div class=art__meta2><span class=art__meta2-k>难度</span><span class="badge diff-4">进阶</span></div><div class=art__lic><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
-<span>本站内容仅用于授权测试环境下的安全学习。转载需署名作者并注明出处。</span></div><p class=art__lastmod>最后更新于 2026-08-30 10:00</p><nav class=art__nav aria-label=前后篇><a class=navcard href=/p/751088158/><span class=navcard__d>前一篇</span>
+<a class=art__tag href=/tags/%E5%AE%89%E5%85%A8%E8%AE%BE%E5%A4%87/>安全设备</a></div><details class=tocm><summary class=tocm__sum><span>本篇目录</span>
+<span class=tocm__n>7 节</span></summary><nav class=tocm__list><a class=tocm__link href=#%e5%ae%83%e6%98%af%e4%bb%80%e4%b9%88%e4%b8%8d%e6%98%af%e4%bb%80%e4%b9%88><span class=tocm__no>01</span>
+<span>它是什么，不是什么</span>
+</a><a class=tocm__link href=#%e4%b8%89%e7%a7%8d%e5%bd%a2%e6%80%81><span class=tocm__no>02</span>
+<span>三种形态</span>
+</a><a class=tocm__link href=#%e8%a7%84%e5%88%99%e5%bc%95%e6%93%8e%e6%80%8e%e4%b9%88%e5%88%a4><span class=tocm__no>03</span>
+<span>规则引擎怎么判</span>
+</a><a class=tocm__link href=#%e4%ba%94%e7%b1%bb%e5%b8%b8%e8%a7%81%e7%bb%95%e8%bf%87%e6%80%9d%e8%b7%af><span class=tocm__no>04</span>
+<span>五类常见绕过思路</span>
+</a><a class=tocm__link href=#%e5%ae%83%e6%8b%a6%e4%b8%8d%e4%bd%8f%e4%bb%80%e4%b9%88%e6%8a%a5%e5%91%8a%e9%87%8c%e5%bf%85%e9%a1%bb%e5%86%99%e6%b8%85><span class=tocm__no>05</span>
+<span>它拦不住什么（报告里必须写清）</span>
+</a><a class=tocm__link href=#%e6%ad%a3%e7%a1%ae%e7%94%a8%e6%b3%95><span class=tocm__no>06</span>
+<span>正确用法</span>
+</a><a class=tocm__link href=#%e5%b8%b8%e8%a7%81%e8%af%af%e8%a7%a3><span class=tocm__no>07</span>
+<span>常见误解</span></a></nav></details><div class=prose id=prose><h2 id=它是什么不是什么>它是什么，不是什么</h2><p>WAF 是<strong>基于规则的 HTTP 流量过滤器</strong>：解析请求、匹配规则、命中就拦。</p><p>它<strong>不是</strong>代码修复，也<strong>不是</strong>逻辑漏洞的防线。越权、业务逻辑、流程绕过，WAF 基本看不见。</p><h2 id=三种形态>三种形态</h2><div class=table-wrap><table><thead><tr><th>形态</th><th>部署</th><th>特点</th></tr></thead><tbody><tr><td>云 WAF</td><td>DNS 指过去，流量经厂商节点</td><td>免部署，但厂商能看到全部明文流量</td></tr><tr><td>硬件 WAF</td><td>串在链路里</td><td>延迟可控，规则自己维护</td></tr><tr><td>软件 WAF（ModSecurity 等）</td><td>挂在 Nginx/Apache 上</td><td>灵活，效果取决于规则维护</td></tr></tbody></table></div><h2 id=规则引擎怎么判>规则引擎怎么判</h2><p>主流是「规则 + 评分」：一条请求命中多条规则，累计分数超过阈值就拦。所以常见现象是：<strong>单独一个可疑参数不拦，凑三个就拦了</strong>，这也是绕过思路的来源。</p><h2 id=五类常见绕过思路>五类常见绕过思路</h2><div class=table-wrap><table><thead><tr><th>思路</th><th>原理</th></tr></thead><tbody><tr><td>编码变形</td><td>URL 编码、双重编码、Unicode、大小写，看 WAF 解几层</td></tr><tr><td>分块传输</td><td><code>Transfer-Encoding: chunked</code>，WAF 拼不完整就漏判</td></tr><tr><td>参数污染</td><td><code>?id=1&amp;id=2</code>，WAF 取第一个、后端取最后一个</td></tr><tr><td>注释/空白插入</td><td>SQL 关键字中间插 <code>/**/</code>、<code>%0a</code></td></tr><tr><td>内容类型切换</td><td>JSON 里塞 payload，规则只覆盖表单格式</td></tr></tbody></table></div><p>还有 HTTP/2、gRPC、WebSocket（101 之后的帧不解析）——这些是<strong>结构性盲区</strong>，靠规则补不上。</p><h2 id=它拦不住什么报告里必须写清>它拦不住什么（报告里必须写清）</h2><ul><li><strong>越权、IDOR</strong>：请求完全合法，只是不该给这个用户</li><li><strong>业务逻辑</strong>：金额、优惠券、流程跳过，规则判断不了业务上对不对</li><li><strong>0day</strong>：没有特征，规则救不了</li><li><strong>加密载荷</strong>：应用自己加密的参数，WAF 看到的是密文</li><li><strong>慢速攻击</strong>：请求合规，只是很慢</li></ul><h2 id=正确用法>正确用法</h2><ol><li><strong>WAF 兜底，代码修复为主</strong>：把它当「争取修复时间」的手段</li><li>规则按业务定制：默认规则集误报高，运维会直接关掉</li><li>开日志与告警，别只开阻断——被拦的请求是很好的情报</li><li>定期做绕过测试：自己的 WAF 要自己打</li></ol><h2 id=常见误解>常见误解</h2><ul><li>「上了 WAF 就合规了」：等保只要求有防护措施，不代表没有漏洞。</li><li>「云 WAF 能防内网」：流量不回源就看不到，内网横向它管不了。</li><li>「WAF 能防爬虫」：能挡一部分，改 UA 加限速就绕过去了。</li></ul></div><footer class=art__foot><div class=art__meta2><span class=art__meta2-k>难度</span><span class="badge diff-4">进阶</span></div><div class=art__lic><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
+<span>本站内容仅用于授权测试环境下的安全学习。转载需署名作者并注明出处。</span></div><p class=art__lastmod>最后更新于 2026-11-28 23:50</p><nav class=art__nav aria-label=前后篇><a class=navcard href=/p/751088158/><span class=navcard__d>前一篇</span>
 <span class=navcard__t>WebLogic-CVE-2020-14882未授权RCE复现</span>
 </a><a class="navcard navcard--next" href=/p/751088179/><span class=navcard__d>后一篇</span>
-<span class=navcard__t>ThinkPHP 5.x RCE：版本边界、两条 payload 与排查</span></a></nav></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>4</span></p><nav class=toc__list><a class=toc__link href=#%e4%b8%80waf-%e6%9e%b6%e6%9e%84 data-toc-target=一waf-架构 aria-current=true><span class=toc__no>01</span>
-<span class=toc__txt>一、WAF 架构</span>
-</a><a class=toc__link href=#%e4%ba%8c%e7%bb%95%e8%bf%87%e6%96%b9%e5%bc%8f data-toc-target=二绕过方式><span class=toc__no>02</span>
-<span class=toc__txt>二、绕过方式</span>
-</a><a class=toc__link href=#%e4%b8%89%e9%98%b2%e5%be%a1%e5%8a%a0%e5%9b%ba data-toc-target=三防御加固><span class=toc__no>03</span>
-<span class=toc__txt>三、防御加固</span>
-</a><a class=toc__link href=#%e5%9b%9b%e5%b0%8f%e7%bb%93 data-toc-target=四小结><span class=toc__no>04</span>
-<span class=toc__txt>四、小结</span></a></nav></aside></div><footer class=foot><div class=foot__flow aria-hidden=true><span class=foot__flow-line></span></div><div class=foot__in><div class=foot__row><div class=foot__brand><img class=foot__av src=/img/avatar_hu_14e84bd5e4565321.jpg width=36 height=36 alt><div class=foot__brandtxt><p class=foot__n>SoulJian</p><p class=foot__quote>人生所有的痛苦，皆来自于我执</p></div></div><nav class=foot__nav aria-label=页脚导航><a href=/notes/>笔记</a>
+<span class=navcard__t>ThinkPHP 5.x RCE：版本边界、两条 payload 与排查</span></a></nav></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>7</span></p><nav class=toc__list><a class=toc__link href=#%e5%ae%83%e6%98%af%e4%bb%80%e4%b9%88%e4%b8%8d%e6%98%af%e4%bb%80%e4%b9%88 data-toc-target=它是什么不是什么 aria-current=true><span class=toc__no>01</span>
+<span class=toc__txt>它是什么，不是什么</span>
+</a><a class=toc__link href=#%e4%b8%89%e7%a7%8d%e5%bd%a2%e6%80%81 data-toc-target=三种形态><span class=toc__no>02</span>
+<span class=toc__txt>三种形态</span>
+</a><a class=toc__link href=#%e8%a7%84%e5%88%99%e5%bc%95%e6%93%8e%e6%80%8e%e4%b9%88%e5%88%a4 data-toc-target=规则引擎怎么判><span class=toc__no>03</span>
+<span class=toc__txt>规则引擎怎么判</span>
+</a><a class=toc__link href=#%e4%ba%94%e7%b1%bb%e5%b8%b8%e8%a7%81%e7%bb%95%e8%bf%87%e6%80%9d%e8%b7%af data-toc-target=五类常见绕过思路><span class=toc__no>04</span>
+<span class=toc__txt>五类常见绕过思路</span>
+</a><a class=toc__link href=#%e5%ae%83%e6%8b%a6%e4%b8%8d%e4%bd%8f%e4%bb%80%e4%b9%88%e6%8a%a5%e5%91%8a%e9%87%8c%e5%bf%85%e9%a1%bb%e5%86%99%e6%b8%85 data-toc-target=它拦不住什么报告里必须写清><span class=toc__no>05</span>
+<span class=toc__txt>它拦不住什么（报告里必须写清）</span>
+</a><a class=toc__link href=#%e6%ad%a3%e7%a1%ae%e7%94%a8%e6%b3%95 data-toc-target=正确用法><span class=toc__no>06</span>
+<span class=toc__txt>正确用法</span>
+</a><a class=toc__link href=#%e5%b8%b8%e8%a7%81%e8%af%af%e8%a7%a3 data-toc-target=常见误解><span class=toc__no>07</span>
+<span class=toc__txt>常见误解</span></a></nav></aside></div><footer class=foot><div class=foot__flow aria-hidden=true><span class=foot__flow-line></span></div><div class=foot__in><div class=foot__row><div class=foot__brand><img class=foot__av src=/img/avatar_hu_14e84bd5e4565321.jpg width=36 height=36 alt><div class=foot__brandtxt><p class=foot__n>SoulJian</p><p class=foot__quote>人生所有的痛苦，皆来自于我执</p></div></div><nav class=foot__nav aria-label=页脚导航><a href=/notes/>笔记</a>
 <a href=/work/>作品</a>
 <a href=/commands/>速查</a>
 <a href=/about/>关于</a>

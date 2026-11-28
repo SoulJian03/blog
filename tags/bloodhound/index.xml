@@ -1,14 +1,51 @@
-<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>BloodHound on SoulJian小站</title><link>https://www.souljian.cn/tags/bloodhound/</link><description>Recent content in BloodHound on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sun, 30 Aug 2026 10:00:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/bloodhound/index.xml" rel="self" type="application/rss+xml"/><item><title>BloodHound域关系分析</title><link>https://www.souljian.cn/p/751088165/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088165/</guid><description>&lt;h2 id="一bloodhound-拓扑"&gt;一、BloodHound 拓扑
-&lt;/h2&gt;&lt;img src="https://www.souljian.cn/img/bloodhound-topology.svg" alt="BloodHound 域关系分析" /&gt;
-&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;① 收集域数据 → ② 导入 BloodHound → ③ 查找路径 → ④ 权限提升&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;h2 id="二常用查询"&gt;二、常用查询
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;Find Shortest Paths to Domain Admins
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;Find Users with Privileged Sessions
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;Find Computers with Unconstrained Delegation
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;Find Trusts to External Domains&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;h2 id="三防御加固"&gt;三、防御加固
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;最小权限原则 · 禁止过度授权
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;禁用 unconstrained delegation
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;定期审计 AD 权限&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;h2 id="四小结"&gt;四、小结
-&lt;/h2&gt;&lt;p&gt;BloodHound 是域渗透的核心工具。通过可视化域关系，快速找到从低权限到 Domain Admin 的最短攻击路径。&lt;/p&gt;</description></item></channel></rss>
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>BloodHound on SoulJian小站</title><link>https://www.souljian.cn/tags/bloodhound/</link><description>Recent content in BloodHound on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 23:50:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/bloodhound/index.xml" rel="self" type="application/rss+xml"/><item><title>BloodHound：把域里的权限关系画成图</title><link>https://www.souljian.cn/p/751088165/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088165/</guid><description>&lt;h2 id="它解决什么问题"&gt;它解决什么问题
+&lt;/h2&gt;&lt;p&gt;域里的权限关系是网状的：A 对 B 有 GenericAll、B 是 C 的组成员、C 能 RBCD 到 D……手工查 ACL 根本看不出「从普通用户到域管有几跳」。&lt;/p&gt;
+&lt;p&gt;BloodHound 把这些关系抽成图，直接算&lt;strong&gt;最短路径&lt;/strong&gt;。&lt;/p&gt;
+&lt;h2 id="两步采集--分析"&gt;两步：采集 + 分析
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;1. SharpHound（采集器）在域内跑，输出 zip
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;2. BloodHound（图形界面）导入 zip，跑查询&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;采集内容：用户、组、计算机、OU、GPO、会话（谁登录在哪台机器）、ACL、信任关系。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;采集本身会留痕&lt;/strong&gt;：LDAP 查询量激增、SMB 会话枚举。蓝队看到「某台机器短时间大量 LDAP 查询 + 遍历共享」就是信号。&lt;/p&gt;
+&lt;h2 id="图里最该看的四个查询"&gt;图里最该看的四个查询
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;查询&lt;/th&gt;
+&lt;th&gt;看什么&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;Shortest Paths to Domain Admins&lt;/td&gt;
+&lt;td&gt;从当前身份到域管几跳、每跳靠什么权限&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Find Principals with DCSync Rights&lt;/td&gt;
+&lt;td&gt;谁能 DCSync&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Shortest Paths to High Value Targets&lt;/td&gt;
+&lt;td&gt;到 DC、文件服务器、备份系统的最短路径&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Find Kerberoastable Users&lt;/td&gt;
+&lt;td&gt;哪些带 SPN 的账号权限高&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;第一条是攻击视角，第二、四条是&lt;strong&gt;防守视角的重点&lt;/strong&gt;——这类关系本该极少。&lt;/p&gt;
+&lt;h2 id="为什么它比手工查-acl-有效"&gt;为什么它比手工查 ACL 有效
+&lt;/h2&gt;&lt;p&gt;GenericAll、WriteDACL、GenericWrite、AddMember、ForceChangePassword 这些权限散落在上千条 ACL 里，人眼看不出组合效果。图的算法能算出来：&lt;strong&gt;我对某个 OU 有 GenericAll，OU 里有台机器，那台机器能 RBCD 到 DC&lt;/strong&gt;。&lt;/p&gt;
+&lt;h2 id="蓝队怎么用它"&gt;蓝队怎么用它
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;定期跑基线&lt;/strong&gt;：存下「到域管的最短路径」，之后 diff，新增一条就是新风险&lt;/li&gt;
+&lt;li&gt;找出「不该有 DCSync 权限」的账号，收回&lt;/li&gt;
+&lt;li&gt;找出「高权限账号登录在普通工作站」的会话关系，这类最容易被横向&lt;/li&gt;
+&lt;li&gt;找出「带 SPN 的高权限账号」，改成 gMSA&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="常见误解"&gt;常见误解
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;「它是个漏洞利用工具」：它是关系分析工具，本身不利用任何漏洞。&lt;/li&gt;
+&lt;li&gt;「跑一次就够了」：域关系天天变，基线要定期更新。&lt;/li&gt;
+&lt;li&gt;「只有攻击方用」：蓝队用它做权限治理，比事后查日志更前置。&lt;/li&gt;
+&lt;/ul&gt;</description></item></channel></rss>
