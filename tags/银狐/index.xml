@@ -33,10 +33,31 @@
 &lt;li&gt;临时目录、&lt;code&gt;Program Files\Internet Explorer&lt;/code&gt; 目录的文件清单&lt;/li&gt;
 &lt;li&gt;Run 项与计划任务&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id="-查驻留"&gt;② 查驻留
-&lt;/h3&gt;&lt;p&gt;银狐最常见的落点是用户级 Run 项：项名 &lt;code&gt;SystemKKfile&lt;/code&gt;，指向 &lt;code&gt;Microsoft.exe&lt;/code&gt;。除此之外还要看计划任务、临时目录里的下载器、以及带签名正常软件旁边多出来的 exe。&lt;/p&gt;
+&lt;h3 id="-查驻留三个地方按顺序看"&gt;② 查驻留：三个地方，按顺序看
+&lt;/h3&gt;&lt;p&gt;&lt;strong&gt;第一个地方：用户级自启（Run 项）&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;图形界面，四步：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;按 &lt;code&gt;Win + R&lt;/code&gt;，输入 &lt;code&gt;regedit&lt;/code&gt;，回车；&lt;/li&gt;
+&lt;li&gt;左侧依次展开到 &lt;code&gt;HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run&lt;/code&gt;；&lt;/li&gt;
+&lt;li&gt;右侧每一行就是一个开机自启项，看三列：名称、类型（一般是 &lt;code&gt;REG_SZ&lt;/code&gt;）、数据（指向哪个 exe）；&lt;/li&gt;
+&lt;li&gt;双击某一项能看到完整路径，路径被截断时用这一步补全。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;不想点注册表，命令行一条也行：&lt;/p&gt;
+&lt;figure class="codeblock" data-lang="Windows"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bat" data-lang="bat"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;reg query &lt;span class="s2"&gt;&amp;#34;HKCU\Software\Microsoft\Windows\CurrentVersion\Run&amp;#34;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;看什么：正常是输入法、同步盘、微信/钉钉这类你认识的软件；异常是名字看着像系统组件（&lt;code&gt;SystemKKfile&lt;/code&gt;、&lt;code&gt;Microsoft.exe&lt;/code&gt;）但数据指向 &lt;code&gt;C:\Users\&amp;lt;用户名&amp;gt;\AppData\Local\Temp\&lt;/code&gt; 或 &lt;code&gt;C:\Program Files\Internet Explorer\&lt;/code&gt; 这类地方。&lt;/p&gt;
+&lt;p&gt;这里有个小白最容易踩的坑：&lt;strong&gt;名字像系统组件，不代表它是系统组件&lt;/strong&gt;。微软自己的常驻程序基本都在 &lt;code&gt;C:\Windows\System32&lt;/code&gt;，路径不对就该怀疑。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;第二个地方：计划任务&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;&lt;code&gt;Win + R&lt;/code&gt; → 输入 &lt;code&gt;taskschd.msc&lt;/code&gt; → 左侧「任务计划程序库」。在列表里按「上次运行时间」排序，重点看三类：最近刚跑过的、名字是一串随机字母数字的、触发器写着「登录时」的。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;第三个地方：临时目录与 IE 目录&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;&lt;code&gt;Win + R&lt;/code&gt; → 输入 &lt;code&gt;%temp%&lt;/code&gt; → 回车，按修改时间排序，看最近出现的 exe、dll；再看 &lt;code&gt;C:\Program Files\Internet Explorer\&lt;/code&gt;——正常情况下这里只有 &lt;code&gt;iexplore.exe&lt;/code&gt; 等几个系统文件，多出 dll 和 exe 就很可疑。&lt;/p&gt;
+&lt;blockquote&gt;
+&lt;p&gt;提醒一句：看到可疑项先别删。右键 → 导出，先备份这个注册表分支，或者直接截图留证，再动手清。&lt;/p&gt;
+&lt;/blockquote&gt;
 &lt;h3 id="-查外联"&gt;③ 查外联
-&lt;/h3&gt;&lt;p&gt;&lt;code&gt;7777&lt;/code&gt; 这类非标端口的 TCP 长连接、只有单字节上行的会话、连接对象是境外地址——三条里中一条就值得单独拎出来看。DNS 日志和代理日志比主机侧更完整，优先查那边。&lt;/p&gt;
+&lt;/h3&gt;&lt;p&gt;先找非标端口的长连接：&lt;/p&gt;
+&lt;figure class="codeblock" data-lang="Windows"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bat" data-lang="bat"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;netstat -ano &lt;span class="p"&gt;|&lt;/span&gt; findstr 7777&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;有输出就记下最后一列的 PID，到任务管理器「详细信息」里按 PID 找进程，对不上名字的（比如显示 &lt;code&gt;Microsoft.exe&lt;/code&gt; 却在 temp 目录）就是重点。&lt;/p&gt;
+&lt;p&gt;除了 &lt;code&gt;7777&lt;/code&gt;，也看这些：连接的远端是境外地址、只有单字节上行的会话、连着但不传数据的长期空闲连接。主机侧能看到的是&amp;quot;这台机器在跟谁说话&amp;quot;，看不全就去查 DNS 日志和代理日志，那边更完整。&lt;/p&gt;
 &lt;h3 id="-清除与复测"&gt;④ 清除与复测
 &lt;/h3&gt;&lt;p&gt;顺序是：停进程/服务 → 删文件 → 清注册表项 → 改口令（域账号、邮箱、IM、浏览器保存的密码）→ 48 小时观察外联。&lt;/p&gt;
 &lt;h2 id="每一步的判读表"&gt;每一步的判读表
@@ -131,7 +152,9 @@
 &lt;p&gt;判断时不要停在&amp;quot;签名有效&amp;quot;这一步，要看&lt;strong&gt;签名程序旁边有没有多出来的 exe&lt;/strong&gt;、目录是不是临时目录。&lt;/p&gt;
 &lt;h2 id="自启为什么选-hkcu"&gt;自启为什么选 HKCU
 &lt;/h2&gt;&lt;p&gt;&lt;code&gt;HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run&lt;/code&gt; 有三个好处：不需要管理员权限、登录即执行、很多基线只查 HKLM 的 Run 项和服务，HKCU 容易漏。&lt;/p&gt;
-&lt;p&gt;排查要看三样：项名（&lt;code&gt;SystemKKfile&lt;/code&gt;）、指向的文件名（&lt;code&gt;Microsoft.exe&lt;/code&gt;）、所在路径（临时目录或非常规位置）。三样里任意两样凑在一起，就值得深挖。&lt;/p&gt;
+&lt;p&gt;排查要看三样：项名、指向的文件名、所在路径。一条命令能全看到：&lt;/p&gt;
+&lt;figure class="codeblock" data-lang="Windows"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bat" data-lang="bat"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;reg query &lt;span class="s2"&gt;&amp;#34;HKCU\Software\Microsoft\Windows\CurrentVersion\Run&amp;#34;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;看不到 &lt;code&gt;SystemKKfile&lt;/code&gt; 不代表干净——项名随时能改。先把整个 Run 分支导出来，再逐条看数据列指向的 exe 在不在 &lt;code&gt;Temp&lt;/code&gt;、&lt;code&gt;Program Files\Internet Explorer&lt;/code&gt; 这类地方。三样里任意两样凑在一起，就值得深挖。&lt;/p&gt;
 &lt;h2 id="反沙箱一个很土但有效的阈值"&gt;反沙箱：一个很土但有效的阈值
 &lt;/h2&gt;&lt;p&gt;下载器运行前先统计当前系统进程数：&lt;strong&gt;少于 68 个&lt;/strong&gt;就判定自己在沙箱或虚拟机里，转而加载一段被破坏的载荷；判定是真实主机，才走完整流程。&lt;/p&gt;
 &lt;p&gt;成本极低，效果不错——分析者拿到的样本&amp;quot;跑不起来&amp;quot;，很容易被误判成无效样本。这也是为什么看样本不能只看&amp;quot;能不能上线&amp;quot;。&lt;/p&gt;
