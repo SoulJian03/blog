@@ -1,4 +1,84 @@
-<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>未授权 on SoulJian小站</title><link>https://www.souljian.cn/tags/%E6%9C%AA%E6%8E%88%E6%9D%83/</link><description>Recent content in 未授权 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 19:40:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/%E6%9C%AA%E6%8E%88%E6%9D%83/index.xml" rel="self" type="application/rss+xml"/><item><title>Jenkins未授权访问与代码执行利用</title><link>https://www.souljian.cn/p/751088127/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088127/</guid><description>&lt;blockquote&gt;
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>未授权 on SoulJian小站</title><link>https://www.souljian.cn/tags/%E6%9C%AA%E6%8E%88%E6%9D%83/</link><description>Recent content in 未授权 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 20:40:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/%E6%9C%AA%E6%8E%88%E6%9D%83/index.xml" rel="self" type="application/rss+xml"/><item><title>Docker 与 K8s 的暴露面：2375、10250、6443 与镜像仓库</title><link>https://www.souljian.cn/p/751088204/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088204/</guid><description>&lt;h2 id="先按端口认资产"&gt;先按端口认资产
+&lt;/h2&gt;&lt;p&gt;容器环境的暴露面和传统主机完全不同，先记这张表：&lt;/p&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;端口&lt;/th&gt;
+&lt;th&gt;服务&lt;/th&gt;
+&lt;th&gt;未授权时能干什么&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;2375 / 2376&lt;/td&gt;
+&lt;td&gt;Docker Remote API&lt;/td&gt;
+&lt;td&gt;建容器、挂宿主机根目录 → 直接拿宿主机&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;10250&lt;/td&gt;
+&lt;td&gt;kubelet&lt;/td&gt;
+&lt;td&gt;匿名访问可执行 pod 内命令、读日志、拿 token&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;6443 / 8443&lt;/td&gt;
+&lt;td&gt;kube-apiserver&lt;/td&gt;
+&lt;td&gt;匿名或弱 token 时可创建 pod、挂载宿主目录&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;10255&lt;/td&gt;
+&lt;td&gt;kubelet 只读口&lt;/td&gt;
+&lt;td&gt;读节点信息、pod 列表（信息泄露）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;2379 / 2380&lt;/td&gt;
+&lt;td&gt;etcd&lt;/td&gt;
+&lt;td&gt;读写 K8s 全部数据，包括 serviceaccount token&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;5000 / 443&lt;/td&gt;
+&lt;td&gt;Harbor / registry&lt;/td&gt;
+&lt;td&gt;弱口令进去可拉私有镜像、找硬编码凭据&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;扫描时 &lt;code&gt;nmap -p 2375,2376,10250,10255,6443,2379,5000&lt;/code&gt; 一把梭，命中率取决于对方有没有把集群暴露到公网。&lt;/p&gt;
+&lt;h2 id="2375-为什么等于-root"&gt;2375 为什么等于 root
+&lt;/h2&gt;&lt;p&gt;Docker API 没开 TLS 认证时，能调 API 就等于有宿主机 root：&lt;/p&gt;
+&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 只做只读验证&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;curl -s http://target:2375/version
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;curl -s http://target:2375/containers/json&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;能看到版本和容器列表就说明是通的。&lt;strong&gt;再往下一步（起容器挂 / 目录）属于实际入侵，测试环境里也别做，用报告说明风险即可。&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;正确做法：&lt;code&gt;dockerd&lt;/code&gt; 只监听 unix socket，或上 TLS + 客户端证书，2375 永远不对外。&lt;/p&gt;
+&lt;h2 id="kubelet-10250-怎么判"&gt;kubelet 10250 怎么判
+&lt;/h2&gt;&lt;p&gt;匿名访问返回 401 是正常的；返回 403 说明匿名关着；能直接访问 &lt;code&gt;/pods&lt;/code&gt; 或 &lt;code&gt;/metrics&lt;/code&gt; 的属于配置错误。拿到 kubelet 的 exec 权限等价于在节点上拿 shell。&lt;/p&gt;
+&lt;p&gt;修复：kubelet 开 &lt;code&gt;--anonymous-auth=false&lt;/code&gt; 和 webhook 认证，10250 只允许控制面访问。&lt;/p&gt;
+&lt;h2 id="apiserver-与-etcd"&gt;apiserver 与 etcd
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;apiserver&lt;/strong&gt;：匿名默认关，但不少集群开了 &lt;code&gt;--anonymous-auth=true&lt;/code&gt; 或发了过宽 RBAC 的 token。判法：&lt;code&gt;curl -k https://target:6443/version&lt;/code&gt;，返回 JSON 就是可达。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;etcd&lt;/strong&gt;：&lt;code&gt;etcdctl --endpoints=http://target:2379 get / --prefix --keys-only&lt;/code&gt; 能列全部 key。有 serviceaccount token 就等于集群管理员。修复：etcd 开客户端证书认证，端口只在内网。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="镜像和镜像仓库"&gt;镜像和镜像仓库
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;docker history&lt;/code&gt; 能看到构建历史里的命令，常带明文密码&lt;/li&gt;
+&lt;li&gt;镜像层里能翻出 &lt;code&gt;.env&lt;/code&gt;、&lt;code&gt;id_rsa&lt;/code&gt;、数据库口令&lt;/li&gt;
+&lt;li&gt;Harbor 默认项目 &lt;code&gt;library&lt;/code&gt; 常是公开的，弱口令进去能拉全部私有镜像&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;自查命令：&lt;code&gt;docker image inspect&lt;/code&gt; + &lt;code&gt;docker history --no-trunc&lt;/code&gt;，把每个镜像过一遍。&lt;/p&gt;
+&lt;h2 id="它不能干什么常见误解"&gt;它不能干什么（常见误解）
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;容器不等于虚拟机&lt;/strong&gt;：共享内核，逃逸门槛低，别以为&amp;quot;在容器里就安全&amp;quot;&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;在容器里不等于隔离&lt;/strong&gt;：&lt;code&gt;--privileged&lt;/code&gt;、挂 &lt;code&gt;docker.sock&lt;/code&gt;、挂宿主目录，任一条就等于没隔离&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;K8s 的 NetworkPolicy 不等于防火墙&lt;/strong&gt;：默认不启用，很多集群根本没配&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;镜像扫描器不保证安全&lt;/strong&gt;：它只查已知 CVE，配置错误和硬编码密钥它不管&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="加固清单能落地的五条"&gt;加固清单（能落地的五条）
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;2375 关掉，只留 unix socket；必须远程就上 TLS 双向认证&lt;/li&gt;
+&lt;li&gt;kubelet 关匿名，10250 只放控制面&lt;/li&gt;
+&lt;li&gt;etcd 开证书认证，绝不暴露公网&lt;/li&gt;
+&lt;li&gt;容器禁止 &lt;code&gt;--privileged&lt;/code&gt;、禁止挂 &lt;code&gt;docker.sock&lt;/code&gt;、禁止挂宿主根目录&lt;/li&gt;
+&lt;li&gt;镜像构建用多阶段，别把 &lt;code&gt;.git&lt;/code&gt;、&lt;code&gt;.env&lt;/code&gt;、构建工具打进最终镜像&lt;/li&gt;
+&lt;/ol&gt;</description></item><item><title>Jenkins未授权访问与代码执行利用</title><link>https://www.souljian.cn/p/751088127/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088127/</guid><description>&lt;blockquote&gt;
 &lt;p&gt;本文已合并原《Jenkins未授权与代码执行利用》的内容。&lt;/p&gt;
 &lt;/blockquote&gt;
 &lt;h2 id="一jenkins-利用链"&gt;一、Jenkins 利用链
