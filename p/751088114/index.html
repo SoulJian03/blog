@@ -1,4 +1,4 @@
-<!doctype html><html lang=zh-cn data-theme=dark><head><script>(function(){try{var e=localStorage.getItem("sj-theme");e!=="light"&&e!=="dark"&&(e="dark"),document.documentElement.dataset.theme=e}catch{document.documentElement.dataset.theme="dark"}})()</script><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>DNS协议与域名解析 · SoulJian小站</title><meta name=description content="DNS 协议完整指南：域名解析流程、DNS 攻击类型、dig/nslookup 命令实战、DNS 隧道检测、DNSSEC 防御。"><link rel=canonical href=https://www.souljian.cn/p/751088114/><link rel=stylesheet href=/scss/style.min.68e2f902b91596f4b0a4cbfb359b341936a8983bfb6563381515f4672bd370c9.css><link rel=preload href=/fonts/inter-latin.woff2 as=font type=font/woff2 crossorigin><link rel="shortcut icon" href=/favicon.png><meta property="og:title" content="DNS协议与域名解析 · SoulJian小站"><meta property="og:description" content="DNS 协议完整指南：域名解析流程、DNS 攻击类型、dig/nslookup 命令实战、DNS 隧道检测、DNSSEC 防御。"><meta property="og:url" content="https://www.souljian.cn/p/751088114/"><meta property="og:site_name" content="SoulJian小站"><meta property="og:type" content="article"><meta property="og:locale" content="zh_CN"><meta property="article:published_time" content="2026-08-29T14:00:00+08:00"><meta property="article:modified_time" content="2026-08-30T10:00:00+08:00"><meta name=twitter:card content="summary_large_image"><meta name=twitter:title content="DNS协议与域名解析 · SoulJian小站"><meta name=twitter:description content="DNS 协议完整指南：域名解析流程、DNS 攻击类型、dig/nslookup 命令实战、DNS 隧道检测、DNSSEC 防御。"></head><body><a class=skip-link href=#main>跳到正文</a><header class=topbar id=topbar><div class=topbar__in><a class=brand href=/><img class=brand__av src=/img/avatar_hu_e163622077040a6d.jpg width=28 height=28 alt><span class=brand__txt>
+<!doctype html><html lang=zh-cn data-theme=dark><head><script>(function(){try{var e=localStorage.getItem("sj-theme");e!=="light"&&e!=="dark"&&(e="dark"),document.documentElement.dataset.theme=e}catch{document.documentElement.dataset.theme="dark"}})()</script><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>DNS 是怎么工作的：一次解析走了哪几步 · SoulJian小站</title><meta name=description content="从输入网址到拿到 IP：递归与迭代查询的分工、A/CNAME/MX/TXT 各管什么、dig 怎么用、以及三类与 DNS 相关的攻击。"><link rel=canonical href=https://www.souljian.cn/p/751088114/><link rel=stylesheet href=/scss/style.min.68e2f902b91596f4b0a4cbfb359b341936a8983bfb6563381515f4672bd370c9.css><link rel=preload href=/fonts/inter-latin.woff2 as=font type=font/woff2 crossorigin><link rel="shortcut icon" href=/favicon.png><meta property="og:title" content="DNS 是怎么工作的：一次解析走了哪几步 · SoulJian小站"><meta property="og:description" content="从输入网址到拿到 IP：递归与迭代查询的分工、A/CNAME/MX/TXT 各管什么、dig 怎么用、以及三类与 DNS 相关的攻击。"><meta property="og:url" content="https://www.souljian.cn/p/751088114/"><meta property="og:site_name" content="SoulJian小站"><meta property="og:type" content="article"><meta property="og:locale" content="zh_CN"><meta property="article:published_time" content="2026-08-29T14:00:00+08:00"><meta property="article:modified_time" content="2026-11-29T01:40:00+08:00"><meta name=twitter:card content="summary_large_image"><meta name=twitter:title content="DNS 是怎么工作的：一次解析走了哪几步 · SoulJian小站"><meta name=twitter:description content="从输入网址到拿到 IP：递归与迭代查询的分工、A/CNAME/MX/TXT 各管什么、dig 怎么用、以及三类与 DNS 相关的攻击。"></head><body><a class=skip-link href=#main>跳到正文</a><header class=topbar id=topbar><div class=topbar__in><a class=brand href=/><img class=brand__av src=/img/avatar_hu_e163622077040a6d.jpg width=28 height=28 alt><span class=brand__txt>
 <span class=brand__n>SoulJian</span>
 <span class=brand__s>安全工程 / 产品</span></span></a><nav class=nav aria-label=主导航><a class=nav__a href=/notes/>笔记</a><a class=nav__a href=/work/>作品</a><a class=nav__a href=/commands/>速查</a></nav><div class=topbar__act><button class=kbdbtn type=button id=cmdkOpen aria-label=打开命令面板（全站搜索）>
 <svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
@@ -12,54 +12,41 @@
 <span class=art__sep>·</span>
 <time datetime=2026-08-29>2026-08-29</time>
 <span class=art__sep>·</span>
-<span>1 分钟</span></div><h1 class=art__title>DNS协议与域名解析</h1><p class=art__desc>DNS 协议完整指南：域名解析流程、DNS 攻击类型、dig/nslookup 命令实战、DNS 隧道检测、DNSSEC 防御。</p><div class=art__tags><a class=art__tag href=/tags/dns/>DNS</a>
-<a class=art__tag href=/tags/%E5%9F%9F%E5%90%8D%E8%A7%A3%E6%9E%90/>域名解析</a>
-<a class=art__tag href=/tags/%E7%BD%91%E7%BB%9C%E5%8D%8F%E8%AE%AE/>网络协议</a>
-<a class=art__tag href=/tags/%E4%BF%A1%E6%81%AF%E5%AE%89%E5%85%A8/>信息安全</a>
-<a class=art__tag href=/tags/%E5%AE%89%E5%85%A8%E8%BF%90%E7%BB%B4/>安全运维</a></div><details class=tocm><summary class=tocm__sum><span>本篇目录</span>
-<span class=tocm__n>5 节</span></summary><nav class=tocm__list><a class=tocm__link href=#%e4%b8%80dns-%e8%a7%a3%e6%9e%90%e6%b5%81%e7%a8%8b><span class=tocm__no>01</span>
-<span>一、DNS 解析流程</span>
-</a><a class=tocm__link href=#%e4%ba%8cdns-%e6%94%bb%e5%87%bb%e7%b1%bb%e5%9e%8b><span class=tocm__no>02</span>
-<span>二、DNS 攻击类型</span>
-</a><a class=tocm__link href=#%e4%b8%89dns-%e5%91%bd%e4%bb%a4%e5%ae%9e%e6%88%98><span class=tocm__no>03</span>
-<span>三、DNS 命令实战</span>
-</a><a class=tocm__link href=#%e5%9b%9b%e9%98%b2%e5%be%a1><span class=tocm__no>04</span>
-<span>四、防御</span>
-</a><a class=tocm__link href=#%e4%ba%94%e5%b0%8f%e7%bb%93><span class=tocm__no>05</span>
-<span>五、小结</span></a></nav></details><div class=prose id=prose><h2 id=一dns-解析流程>一、DNS 解析流程</h2><figure class=figure-block data-zoom><div class=panel><img src=/img/dns-resolution.svg alt="DNS 域名解析完整流程" width=1000 height=500 loading=lazy decoding=async></div><figcaption>DNS 域名解析完整流程</figcaption></figure><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>第 1 步：浏览器缓存（最快，无需网络）
-</span></span><span class=line><span class=cl>第 2 步：/etc/hosts 文件
-</span></span><span class=line><span class=cl>第 3 步：递归 DNS 服务器（运营商 DNS）
-</span></span><span class=line><span class=cl>第 4 步：根域名服务器（.com/.cn 等 TLD）
-</span></span><span class=line><span class=cl>第 5 步：权威域名服务器（返回 IP）</span></span></code></pre></div></figure><h2 id=二dns-攻击类型>二、DNS 攻击类型</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>DNS 投毒：伪造 DNS 响应 → 域名指向恶意 IP
-</span></span><span class=line><span class=cl>DNS 隧道：数据编码到 DNS 查询中传输 → 绕过防火墙
-</span></span><span class=line><span class=cl>DNS Rebinding：首次解析外部IP → 二次解析内网IP → SSRF
-</span></span><span class=line><span class=cl>缓存投毒：污染递归DNS缓存 → 大量用户受影响</span></span></code></pre></div></figure><h2 id=三dns-命令实战>三、DNS 命令实战</h2><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=ln> 1</span><span class=cl><span class=c1># 查询 A 记录</span>
-</span></span><span class=line><span class=ln> 2</span><span class=cl>dig example.com A
-</span></span><span class=line><span class=ln> 3</span><span class=cl>nslookup example.com
-</span></span><span class=line><span class=ln> 4</span><span class=cl>
-</span></span><span class=line><span class=ln> 5</span><span class=cl><span class=c1># 查询所有记录</span>
-</span></span><span class=line><span class=ln> 6</span><span class=cl>dig example.com ANY
-</span></span><span class=line><span class=ln> 7</span><span class=cl>dig example.com NS
-</span></span><span class=line><span class=ln> 8</span><span class=cl>
-</span></span><span class=line><span class=ln> 9</span><span class=cl><span class=c1># 指定 DNS 服务器</span>
-</span></span><span class=line><span class=ln>10</span><span class=cl>dig @8.8.8.8 example.com
-</span></span><span class=line><span class=ln>11</span><span class=cl>
-</span></span><span class=line><span class=ln>12</span><span class=cl><span class=c1># 子域名枚举</span>
-</span></span><span class=line><span class=ln>13</span><span class=cl>dnsrecon -d example.com -t axfr
-</span></span><span class=line><span class=ln>14</span><span class=cl>fierce -dns example.com</span></span></code></pre></div></figure><h2 id=四防御>四、防御</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>DNSSEC（签名验证）· DNS over HTTPS · 速率限制 · DNS 日志审计</span></span></code></pre></div></figure><h2 id=五小结>五、小结</h2><p>DNS 是互联网的基石，也是攻击的跳板。理解 DNS 解析流程才能理解 DNS 投毒、隧道、Rebinding 等攻击的本质。</p></div><footer class=art__foot><div class=art__meta2><span class=art__meta2-k>难度</span><span class="badge diff-4">进阶</span></div><div class=art__lic><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
-<span>本站内容仅用于授权测试环境下的安全学习。转载需署名作者并注明出处。</span></div><p class=art__lastmod>最后更新于 2026-08-30 10:00</p><nav class=art__nav aria-label=前后篇><a class=navcard href=/p/751088204/><span class=navcard__d>前一篇</span>
-<span class=navcard__t>Docker 与 K8s 的暴露面：2375、10250、6443 与镜像仓库</span>
-</a><a class="navcard navcard--next" href=/p/751088201/><span class=navcard__d>后一篇</span>
-<span class=navcard__t>DNS 隧道：什么场景能用、iodine 与 dnscat2 怎么选</span></a></nav></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>5</span></p><nav class=toc__list><a class=toc__link href=#%e4%b8%80dns-%e8%a7%a3%e6%9e%90%e6%b5%81%e7%a8%8b data-toc-target=一dns-解析流程 aria-current=true><span class=toc__no>01</span>
-<span class=toc__txt>一、DNS 解析流程</span>
-</a><a class=toc__link href=#%e4%ba%8cdns-%e6%94%bb%e5%87%bb%e7%b1%bb%e5%9e%8b data-toc-target=二dns-攻击类型><span class=toc__no>02</span>
-<span class=toc__txt>二、DNS 攻击类型</span>
-</a><a class=toc__link href=#%e4%b8%89dns-%e5%91%bd%e4%bb%a4%e5%ae%9e%e6%88%98 data-toc-target=三dns-命令实战><span class=toc__no>03</span>
-<span class=toc__txt>三、DNS 命令实战</span>
-</a><a class=toc__link href=#%e5%9b%9b%e9%98%b2%e5%be%a1 data-toc-target=四防御><span class=toc__no>04</span>
-<span class=toc__txt>四、防御</span>
-</a><a class=toc__link href=#%e4%ba%94%e5%b0%8f%e7%bb%93 data-toc-target=五小结><span class=toc__no>05</span>
-<span class=toc__txt>五、小结</span></a></nav></aside></div><footer class=foot><div class=foot__flow aria-hidden=true><span class=foot__flow-line></span></div><div class=foot__in><div class=foot__row><div class=foot__brand><img class=foot__av src=/img/avatar_hu_14e84bd5e4565321.jpg width=36 height=36 alt><div class=foot__brandtxt><p class=foot__n>SoulJian</p><p class=foot__quote>人生所有的痛苦，皆来自于我执</p></div></div><nav class=foot__nav aria-label=页脚导航><a href=/notes/>笔记</a>
+<span>1 分钟</span></div><h1 class=art__title>DNS 是怎么工作的：一次解析走了哪几步</h1><p class=art__desc>从输入网址到拿到 IP：递归与迭代查询的分工、A/CNAME/MX/TXT 各管什么、dig 怎么用、以及三类与 DNS 相关的攻击。</p><div class=art__tags><a class=art__tag href=/tags/dns/>DNS</a>
+<a class=art__tag href=/tags/%E7%BD%91%E7%BB%9C%E5%9F%BA%E7%A1%80/>网络基础</a>
+<a class=art__tag href=/tags/%E5%9F%9F%E5%90%8D%E8%A7%A3%E6%9E%90/>域名解析</a></div><details class=tocm><summary class=tocm__sum><span>本篇目录</span>
+<span class=tocm__n>6 节</span></summary><nav class=tocm__list><a class=tocm__link href=#%e5%ae%83%e5%b9%b2%e4%bb%80%e4%b9%88><span class=tocm__no>01</span>
+<span>它干什么</span>
+</a><a class=tocm__link href=#%e4%b8%80%e6%ac%a1%e8%a7%a3%e6%9e%90%e8%b5%b0%e4%ba%86%e5%93%aa%e5%87%a0%e6%ad%a5><span class=tocm__no>02</span>
+<span>一次解析走了哪几步</span>
+</a><a class=tocm__link href=#%e5%b8%b8%e8%a7%81%e8%ae%b0%e5%bd%95%e7%b1%bb%e5%9e%8b><span class=tocm__no>03</span>
+<span>常见记录类型</span>
+</a><a class=tocm__link href=#%e6%80%8e%e4%b9%88%e7%94%a8dig><span class=tocm__no>04</span>
+<span>怎么用（dig）</span>
+</a><a class=tocm__link href=#%e4%b8%89%e7%b1%bb%e4%b8%8e-dns-%e7%9b%b8%e5%85%b3%e7%9a%84%e6%94%bb%e5%87%bb><span class=tocm__no>05</span>
+<span>三类与 DNS 相关的攻击</span>
+</a><a class=tocm__link href=#%e5%ae%89%e5%85%a8%e4%be%a7%e4%b8%89%e6%9d%a1><span class=tocm__no>06</span>
+<span>安全侧三条</span></a></nav></details><div class=prose id=prose><h2 id=它干什么>它干什么</h2><p>把域名翻译成 IP。<strong>所有网络访问的第一步</strong>，也是排障时最先要确认的一环。</p><h2 id=一次解析走了哪几步>一次解析走了哪几步</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>浏览器 → hosts → 本地 DNS 缓存 → 递归解析器
+</span></span><span class=line><span class=cl>      → 根域名服务器 → 顶级域(.com) → 权威服务器 → 返回 IP</span></span></code></pre></div></figure><p>两个角色分清：</p><div class=table-wrap><table><thead><tr><th>角色</th><th>干什么</th></tr></thead><tbody><tr><td><strong>递归查询</strong></td><td>客户端 → 递归解析器：你帮我查到底</td></tr><tr><td><strong>迭代查询</strong></td><td>递归解析器 → 各级服务器：你告诉我下一个问谁</td></tr></tbody></table></div><p>客户端只发一次递归查询，剩下的迭代由解析器完成。</p><h2 id=常见记录类型>常见记录类型</h2><div class=table-wrap><table><thead><tr><th>类型</th><th>含义</th><th>用途</th></tr></thead><tbody><tr><td>A</td><td>域名 → IPv4</td><td>最常用</td></tr><tr><td>AAAA</td><td>域名 → IPv6</td><td></td></tr><tr><td>CNAME</td><td>别名</td><td>CDN、多环境切换</td></tr><tr><td>MX</td><td>邮件服务器</td><td>邮件收发</td></tr><tr><td>TXT</td><td>文本</td><td>SPF/DKIM 验证、域名所有权校验</td></tr><tr><td>NS</td><td>权威服务器</td><td>决定谁来回答这个域</td></tr></tbody></table></div><p><strong>CNAME 不能和 MX/TXT 共存于同一名字</strong>，这是配邮件时最常见的报错原因。</p><h2 id=怎么用dig>怎么用（dig）</h2><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=cl>dig example.com              <span class=c1># 查 A 记录</span>
+</span></span><span class=line><span class=cl>dig example.com MX           <span class=c1># 查邮件服务器</span>
+</span></span><span class=line><span class=cl>dig @8.8.8.8 example.com     <span class=c1># 指定 DNS 服务器</span>
+</span></span><span class=line><span class=cl>dig +short example.com       <span class=c1># 只输出结果</span>
+</span></span><span class=line><span class=cl>dig +trace example.com       <span class=c1># 从根开始逐级查</span></span></span></code></pre></div></figure><p><strong>排障顺序</strong>：<code>dig +short</code> 看能不能解析 → <code>dig +trace</code> 看断在哪一级 → 换一台 DNS 对比。</p><p><code>+trace</code> 特别有用：域名突然解析不了，用它就能看出是权威服务器没配好，还是本地缓存脏。</p><h2 id=三类与-dns-相关的攻击>三类与 DNS 相关的攻击</h2><div class=table-wrap><table><thead><tr><th>攻击</th><th>原理</th><th>特征</th></tr></thead><tbody><tr><td>劫持/投毒</td><td>返回错误 IP</td><td>解析结果与权威记录不符</td></tr><tr><td>DNS 隧道</td><td>用查询/应答传数据</td><td>高频、长随机子域、TXT 占比高</td></tr><tr><td>域名接管</td><td>指向已释放的第三方服务</td><td>CNAME 指向的域名已无人认领</td></tr></tbody></table></div><p><strong>域名接管最容易漏</strong>：子域 CNAME 指向一个已下线的 SaaS，谁注册那个名字就能接管你的子域。</p><h2 id=安全侧三条>安全侧三条</h2><ol><li><strong>权威 DNS 加 DNSSEC</strong>，防应答被篡改</li><li><strong>子域 CNAME 定期核对</strong>，指向失效目标的一律清理</li><li><strong>内部 DNS 不要开放递归</strong>，否则会被拿去做放大攻击</li></ol></div><footer class=art__foot><div class=art__meta2><span class=art__meta2-k>难度</span><span class="badge diff-4">进阶</span></div><div class=art__lic><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
+<span>本站内容仅用于授权测试环境下的安全学习。转载需署名作者并注明出处。</span></div><p class=art__lastmod>最后更新于 2026-11-29 01:40</p><nav class=art__nav aria-label=前后篇><a class=navcard href=/p/751088201/><span class=navcard__d>前一篇</span>
+<span class=navcard__t>DNS 隧道：什么场景能用、iodine 与 dnscat2 怎么选</span>
+</a><a class="navcard navcard--next" href=/p/751088232/><span class=navcard__d>后一篇</span>
+<span class=navcard__t>DHCP 协议：DORA 四步与三个安全风险</span></a></nav></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>6</span></p><nav class=toc__list><a class=toc__link href=#%e5%ae%83%e5%b9%b2%e4%bb%80%e4%b9%88 data-toc-target=它干什么 aria-current=true><span class=toc__no>01</span>
+<span class=toc__txt>它干什么</span>
+</a><a class=toc__link href=#%e4%b8%80%e6%ac%a1%e8%a7%a3%e6%9e%90%e8%b5%b0%e4%ba%86%e5%93%aa%e5%87%a0%e6%ad%a5 data-toc-target=一次解析走了哪几步><span class=toc__no>02</span>
+<span class=toc__txt>一次解析走了哪几步</span>
+</a><a class=toc__link href=#%e5%b8%b8%e8%a7%81%e8%ae%b0%e5%bd%95%e7%b1%bb%e5%9e%8b data-toc-target=常见记录类型><span class=toc__no>03</span>
+<span class=toc__txt>常见记录类型</span>
+</a><a class=toc__link href=#%e6%80%8e%e4%b9%88%e7%94%a8dig data-toc-target=怎么用dig><span class=toc__no>04</span>
+<span class=toc__txt>怎么用（dig）</span>
+</a><a class=toc__link href=#%e4%b8%89%e7%b1%bb%e4%b8%8e-dns-%e7%9b%b8%e5%85%b3%e7%9a%84%e6%94%bb%e5%87%bb data-toc-target=三类与-dns-相关的攻击><span class=toc__no>05</span>
+<span class=toc__txt>三类与 DNS 相关的攻击</span>
+</a><a class=toc__link href=#%e5%ae%89%e5%85%a8%e4%be%a7%e4%b8%89%e6%9d%a1 data-toc-target=安全侧三条><span class=toc__no>06</span>
+<span class=toc__txt>安全侧三条</span></a></nav></aside></div><footer class=foot><div class=foot__flow aria-hidden=true><span class=foot__flow-line></span></div><div class=foot__in><div class=foot__row><div class=foot__brand><img class=foot__av src=/img/avatar_hu_14e84bd5e4565321.jpg width=36 height=36 alt><div class=foot__brandtxt><p class=foot__n>SoulJian</p><p class=foot__quote>人生所有的痛苦，皆来自于我执</p></div></div><nav class=foot__nav aria-label=页脚导航><a href=/notes/>笔记</a>
 <a href=/work/>作品</a>
 <a href=/commands/>速查</a>
 <a href=/about/>关于</a>
