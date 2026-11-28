@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>前端安全 on SoulJian小站</title><link>https://www.souljian.cn/tags/%E5%89%8D%E7%AB%AF%E5%AE%89%E5%85%A8/</link><description>Recent content in 前端安全 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 22:30:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/%E5%89%8D%E7%AB%AF%E5%AE%89%E5%85%A8/index.xml" rel="self" type="application/rss+xml"/><item><title>XSS 原理：三种类型、最小验证与正确防御</title><link>https://www.souljian.cn/p/751088173/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088173/</guid><description>&lt;h2 id="本质就一句话"&gt;本质就一句话
+&lt;/h2&gt;&lt;p&gt;用户输入被当成代码执行了。HTML 里混进了 &lt;code&gt;&amp;lt;script&amp;gt;&lt;/code&gt;，或属性里混进了 &lt;code&gt;onerror=&lt;/code&gt;，浏览器就照做。&lt;/p&gt;
+&lt;h2 id="三种类型"&gt;三种类型
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;类型&lt;/th&gt;
+&lt;th&gt;触发方式&lt;/th&gt;
+&lt;th&gt;危害&lt;/th&gt;
+&lt;th&gt;典型位置&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;反射型&lt;/td&gt;
+&lt;td&gt;参数被原样回显到页面&lt;/td&gt;
+&lt;td&gt;需要诱导点击&lt;/td&gt;
+&lt;td&gt;搜索框、错误提示页&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;存储型&lt;/td&gt;
+&lt;td&gt;内容存库，别人打开就触发&lt;/td&gt;
+&lt;td&gt;最严重，可蠕虫&lt;/td&gt;
+&lt;td&gt;评论、昵称、工单&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;DOM 型&lt;/td&gt;
+&lt;td&gt;前端 JS 把不可信数据写进 DOM&lt;/td&gt;
+&lt;td&gt;服务端日志里看不到&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;innerHTML&lt;/code&gt;、&lt;code&gt;document.write&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;DOM 型的特别之处：&lt;strong&gt;payload 不会出现在 HTTP 请求里&lt;/strong&gt;，服务端 WAF 和日志都抓不到，得看前端代码。&lt;/p&gt;
+&lt;h2 id="最小验证只用无害-payload"&gt;最小验证（只用无害 payload）
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&amp;lt;script&amp;gt;alert(1)&amp;lt;/script&amp;gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&amp;#34;&amp;gt;&amp;lt;img src=x onerror=alert(1)&amp;gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&amp;#39;&amp;#34;&amp;gt;&amp;lt;svg onload=alert(1)&amp;gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;javascript:alert(1) （放在 href 里时）&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;判断标准只有一个：&lt;strong&gt;弹窗&lt;/strong&gt;。看到弹窗才叫存在，只看到 payload 被回显但没执行，可能是被转义了。&lt;/p&gt;
+&lt;p&gt;想看它到底在哪个上下文，把 payload 换成 &lt;code&gt;aaa123&lt;/code&gt;，搜页面里 &lt;code&gt;aaa123&lt;/code&gt; 出现在标签内、属性内、还是 JS 字符串里——这决定了用哪种闭合方式。&lt;/p&gt;
+&lt;h2 id="常见绕过防守方要知道的"&gt;常见绕过（防守方要知道的）
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;标签黑名单&lt;/strong&gt;：&lt;code&gt;&amp;lt;img&amp;gt;&lt;/code&gt;、&lt;code&gt;&amp;lt;svg&amp;gt;&lt;/code&gt;、&lt;code&gt;&amp;lt;details&amp;gt;&lt;/code&gt; 换着用&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;大小写与嵌套&lt;/strong&gt;：&lt;code&gt;&amp;lt;ScRiPt&amp;gt;&lt;/code&gt;、&lt;code&gt;&amp;lt;scr&amp;lt;script&amp;gt;ipt&amp;gt;&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;属性白名单漏了事件&lt;/strong&gt;：&lt;code&gt;onerror&lt;/code&gt;、&lt;code&gt;onload&lt;/code&gt;、&lt;code&gt;onfocus&lt;/code&gt;（配合 &lt;code&gt;autofocus&lt;/code&gt; 自动触发）&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;JS 上下文&lt;/strong&gt;：&lt;code&gt;'-alert(1)-'&lt;/code&gt;、&lt;code&gt;&amp;lt;/script&amp;gt;&amp;lt;script&amp;gt;alert(1)&amp;lt;/script&amp;gt;&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;编码&lt;/strong&gt;：URL 编码、HTML 实体、Unicode，看服务端在哪一层解码&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;CSP 绕过&lt;/strong&gt;：找白名单域里的 JSONP 接口、上传点、开源库的已知 gadget&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="唯一有效的防御"&gt;唯一有效的防御
+&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;按上下文做输出编码&lt;/strong&gt;，不是输入过滤。&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;HTML 正文里：转义 &lt;code&gt;&amp;lt; &amp;gt; &amp;amp; &amp;quot; '&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;HTML 属性里：再加引号包裹&lt;/li&gt;
+&lt;li&gt;JS 字符串里：用 JSON 序列化，别手拼&lt;/li&gt;
+&lt;li&gt;URL 参数里：&lt;code&gt;encodeURIComponent&lt;/code&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;配合三条纵深措施：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;CSP&lt;/strong&gt;：&lt;code&gt;default-src 'self'&lt;/code&gt;，禁内联脚本（&lt;code&gt;'unsafe-inline'&lt;/code&gt; 别开）&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;HttpOnly&lt;/strong&gt;：Cookie 加 &lt;code&gt;HttpOnly&lt;/code&gt;，XSS 偷不到会话&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;富文本用白名单库&lt;/strong&gt;：DOMPurify 这类，别自己写正则&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="常见误解"&gt;常见误解
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;&amp;ldquo;过滤了 &lt;code&gt;&amp;lt;script&amp;gt;&lt;/code&gt; 就安全&amp;rdquo;&lt;/strong&gt;：事件属性、&lt;code&gt;javascript:&lt;/code&gt; 协议全都不需要 script 标签。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;&amp;ldquo;前端校验能防&amp;rdquo;&lt;/strong&gt;：抓包直接发，前端校验等于没有。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;&amp;ldquo;有 WAF 就不用修&amp;rdquo;&lt;/strong&gt;：WAF 是兜底，绕过手法永远比规则快一步。&lt;/li&gt;
+&lt;/ul&gt;</description></item></channel></rss>
