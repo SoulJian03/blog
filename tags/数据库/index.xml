@@ -54,7 +54,72 @@
 &lt;li&gt;&lt;strong&gt;高危操作走双人确认&lt;/strong&gt;：删表、批量更新、改余额，一人操作一人复核。&lt;/li&gt;
 &lt;/ol&gt;
 &lt;h2 id="安全视角"&gt;安全视角
-&lt;/h2&gt;&lt;p&gt;DML 是注入的主要目标：&lt;code&gt;UPDATE&lt;/code&gt; 改余额、&lt;code&gt;DELETE&lt;/code&gt; 删订单。所以&lt;strong&gt;业务账号只给必要的表、必要的列&lt;/strong&gt;，不要 &lt;code&gt;GRANT UPDATE ON *.*&lt;/code&gt;。&lt;/p&gt;</description></item><item><title>Linux/Windows 入侵排查指南</title><link>https://www.souljian.cn/p/758853848/</link><pubDate>Fri, 26 Sep 2025 10:30:48 +0800</pubDate><guid>https://www.souljian.cn/p/758853848/</guid><description>&lt;blockquote&gt;
+&lt;/h2&gt;&lt;p&gt;DML 是注入的主要目标：&lt;code&gt;UPDATE&lt;/code&gt; 改余额、&lt;code&gt;DELETE&lt;/code&gt; 删订单。所以&lt;strong&gt;业务账号只给必要的表、必要的列&lt;/strong&gt;，不要 &lt;code&gt;GRANT UPDATE ON *.*&lt;/code&gt;。&lt;/p&gt;</description></item><item><title>MySQL 数据类型怎么选：六个字段的取舍</title><link>https://www.souljian.cn/p/mysql-data-types/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/mysql-data-types/</guid><description>&lt;h2 id="六个常用类型的选择"&gt;六个常用类型的选择
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;场景&lt;/th&gt;
+&lt;th&gt;推荐&lt;/th&gt;
+&lt;th&gt;别用&lt;/th&gt;
+&lt;th&gt;原因&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;主键/ID&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;BIGINT UNSIGNED&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;INT&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;INT 上限 21 亿，订单类系统几年就爆&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;手机号&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;CHAR(11)&lt;/code&gt; 或 &lt;code&gt;VARCHAR(20)&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;INT&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;前导 0 会丢，且要支持国际号码&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;金额&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;DECIMAL(12,2)&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;FLOAT&lt;/code&gt;/&lt;code&gt;DOUBLE&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;浮点有精度误差，0.1+0.2≠0.3&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;时间&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;DATETIME&lt;/code&gt; 或 &lt;code&gt;TIMESTAMP&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;字符串&lt;/td&gt;
+&lt;td&gt;字符串没法比较、没法建索引排序&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;布尔&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;TINYINT(1)&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;BIT&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;兼容性好，ORM 都认&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;半结构化&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;JSON&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;长 TEXT&lt;/td&gt;
+&lt;td&gt;JSON 能按路径查询、能加函数索引&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="三个必须知道的点"&gt;三个必须知道的点
+&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;一、&lt;code&gt;utf8&lt;/code&gt; 不是 &lt;code&gt;utf8mb4&lt;/code&gt;。&lt;/strong&gt; MySQL 的 &lt;code&gt;utf8&lt;/code&gt; 是三字节，存不了 emoji 和部分生僻字。建库建表统一 &lt;code&gt;utf8mb4&lt;/code&gt;，不然线上会报 &lt;code&gt;Incorrect string value&lt;/code&gt;。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;二、&lt;code&gt;TIMESTAMP&lt;/code&gt; 有时区行为，&lt;code&gt;DATETIME&lt;/code&gt; 没有。&lt;/strong&gt; &lt;code&gt;TIMESTAMP&lt;/code&gt; 存的是 UTC、读的时候按会话时区转；跨时区系统用它，单机系统用 &lt;code&gt;DATETIME&lt;/code&gt; 更省心。另外 &lt;code&gt;TIMESTAMP&lt;/code&gt; 有 2038 年上限。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;三、&lt;code&gt;VARCHAR(n)&lt;/code&gt; 的 n 是字符数不是字节数。&lt;/strong&gt; &lt;code&gt;VARCHAR(64)&lt;/code&gt; 在 utf8mb4 下最多占 256 字节，算行大小时要按字节估。&lt;/p&gt;
+&lt;h2 id="省空间的两条"&gt;省空间的两条
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;能定长就用 &lt;code&gt;CHAR&lt;/code&gt;（如手机号、状态码），比 &lt;code&gt;VARCHAR&lt;/code&gt; 省一个长度指针&lt;/li&gt;
+&lt;li&gt;枚举值用 &lt;code&gt;TINYINT&lt;/code&gt; + 代码映射，别用 &lt;code&gt;VARCHAR&lt;/code&gt; 存 &lt;code&gt;pending&lt;/code&gt; 这种状态词，几百万行下来差几百 MB&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="常见误解"&gt;常见误解
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;用 &lt;code&gt;FLOAT&lt;/code&gt; 存金额&lt;/strong&gt;：算出来对不上账，这类问题排查起来极痛苦&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;用字符串存时间&lt;/strong&gt;：能比较，但排序、时区、索引全都不理想&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;&lt;code&gt;TEXT&lt;/code&gt; 当万能类型&lt;/strong&gt;：&lt;code&gt;TEXT&lt;/code&gt; 不能有默认值、不能直接建索引（要前缀索引），查询也慢&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="安全视角"&gt;安全视角
+&lt;/h2&gt;&lt;p&gt;类型还影响注入：&lt;code&gt;INT&lt;/code&gt; 字段被拼进 SQL 时，&lt;code&gt;1 and 1=1&lt;/code&gt; 这类 payload 会直接语法报错——&lt;strong&gt;类型严格本身就是一层防护&lt;/strong&gt;。所以字段类型用对，不只是性能问题。&lt;/p&gt;</description></item><item><title>Linux/Windows 入侵排查指南</title><link>https://www.souljian.cn/p/758853848/</link><pubDate>Fri, 26 Sep 2025 10:30:48 +0800</pubDate><guid>https://www.souljian.cn/p/758853848/</guid><description>&lt;blockquote&gt;
 &lt;p&gt;先取证、再隔离：内存 → 磁盘 → 隔离 → 分析。下图是标准流程。&lt;/p&gt;
 &lt;/blockquote&gt;
 &lt;h2 id="-linux-入侵排查思路"&gt;🐧 Linux 入侵排查思路

@@ -295,7 +295,158 @@
 &lt;li&gt;&lt;strong&gt;&lt;code&gt;SELECT&lt;/code&gt; 也能拖库&lt;/strong&gt;：一个查询能把全表带走，所以&amp;quot;只读账号&amp;quot;一样要限表、限行&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;&lt;code&gt;ORDER BY&lt;/code&gt; 注入&lt;/strong&gt;：排序字段常被直接拼接，&lt;code&gt;ORDER BY&lt;/code&gt; 后不能简单参数化，必须白名单&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;报错即情报&lt;/strong&gt;：&lt;code&gt;SQL syntax error near ...&lt;/code&gt; 会把表结构泄露给攻击者&lt;/li&gt;
-&lt;/ul&gt;</description></item><item><title>MySQL 语句分类：DDL、DML、DQL、DCL 各管什么</title><link>https://www.souljian.cn/p/mysql-statement-types/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/mysql-statement-types/</guid><description>&lt;h2 id="四类按改什么分"&gt;四类，按&amp;quot;改什么&amp;quot;分
+&lt;/ul&gt;</description></item><item><title>MySQL 事务与隔离级别：四个级别、三种异常</title><link>https://www.souljian.cn/p/mysql-transaction-isolation/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/mysql-transaction-isolation/</guid><description>&lt;h2 id="事务解决的四个问题acid"&gt;事务解决的四个问题（ACID）
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;特性&lt;/th&gt;
+&lt;th&gt;含义&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;原子性 A&lt;/td&gt;
+&lt;td&gt;要么全成、要么全回滚&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;一致性 C&lt;/td&gt;
+&lt;td&gt;约束不被破坏（如余额不能为负）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;隔离性 I&lt;/td&gt;
+&lt;td&gt;并发事务互不干扰（靠隔离级别控制）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;持久性 D&lt;/td&gt;
+&lt;td&gt;提交后落盘，断电不丢&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="四个隔离级别"&gt;四个隔离级别
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;级别&lt;/th&gt;
+&lt;th&gt;脏读&lt;/th&gt;
+&lt;th&gt;不可重复读&lt;/th&gt;
+&lt;th&gt;幻读&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;READ UNCOMMITTED&lt;/td&gt;
+&lt;td&gt;会&lt;/td&gt;
+&lt;td&gt;会&lt;/td&gt;
+&lt;td&gt;会&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;READ COMMITTED（RC）&lt;/td&gt;
+&lt;td&gt;不会&lt;/td&gt;
+&lt;td&gt;会&lt;/td&gt;
+&lt;td&gt;会&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;REPEATABLE READ（RR，MySQL 默认）&lt;/td&gt;
+&lt;td&gt;不会&lt;/td&gt;
+&lt;td&gt;不会&lt;/td&gt;
+&lt;td&gt;InnoDB 基本不会&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;SERIALIZABLE&lt;/td&gt;
+&lt;td&gt;不会&lt;/td&gt;
+&lt;td&gt;不会&lt;/td&gt;
+&lt;td&gt;不会，但并发极差&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="三种异常各是什么"&gt;三种异常各是什么
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;脏读&lt;/strong&gt;：读到了别人还没提交的数据（对方回滚了，你读到的是假的）&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;不可重复读&lt;/strong&gt;：同一事务内两次读同一行，结果不一样（别人中间改了）&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;幻读&lt;/strong&gt;：同一事务内两次同样的范围查询，第二次多出了新插入的行&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="rc-与-rr-的实际行为差别"&gt;RC 与 RR 的实际行为差别
+&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;RC（读已提交）&lt;/strong&gt;：每次 &lt;code&gt;SELECT&lt;/code&gt; 都拿最新快照，能看到别人已提交的修改。语句级快照，行级记录锁，&lt;strong&gt;没有间隙锁&lt;/strong&gt;。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;RR（可重复读）&lt;/strong&gt;：事务开始时拍一张快照，整个事务内读到的都是这张快照（MVCC）。加锁时用&lt;strong&gt;行级记录锁 + 间隙锁（Next-Key Lock）&lt;/strong&gt;，所以能防住大部分幻读。&lt;/p&gt;
+&lt;p&gt;这解释了为什么很多互联网公司把默认改成 RC：&lt;strong&gt;RR 的间隙锁容易造成死锁&lt;/strong&gt;，而 RC 锁范围小、并发更好。&lt;/p&gt;
+&lt;h2 id="什么时候会用到锁"&gt;什么时候会用到锁
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="SQL"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-sql" data-lang="sql"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="k"&gt;SELECT&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="p"&gt;...&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="k"&gt;FOR&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="k"&gt;UPDATE&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="c1"&gt;-- 排他锁
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="k"&gt;SELECT&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="p"&gt;...&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="k"&gt;LOCK&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="k"&gt;IN&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="k"&gt;SHARE&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="k"&gt;MODE&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="c1"&gt;-- 共享锁（MySQL 8 也支持 FOR SHARE）&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;&lt;code&gt;FOR UPDATE&lt;/code&gt; 在 RR 下会加间隙锁，在 RC 下只锁行——这是死锁排查时的关键差异。&lt;/p&gt;
+&lt;h2 id="排查死锁"&gt;排查死锁
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="SQL"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-sql" data-lang="sql"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="k"&gt;SHOW&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="n"&gt;ENGINE&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="n"&gt;INNODB&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="n"&gt;STATUS&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="c1"&gt;-- 看 LATEST DETECTED DEADLOCK 段&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;里面会给出两个事务分别持有什么锁、在等什么锁。最常见的成因：&lt;strong&gt;两个事务以相反顺序更新同一批行&lt;/strong&gt;。解决办法是统一加锁顺序，或缩短事务。&lt;/p&gt;
+&lt;h2 id="常见误解"&gt;常见误解
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;RR 就没有幻读&lt;/strong&gt;：MVCC 的快照读没有，但 &lt;code&gt;FOR UPDATE&lt;/code&gt; 的当前读在边界条件下仍可能遇到，要靠间隙锁兜住。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;事务越长越好&lt;/strong&gt;：长事务一直持有锁、撑大 undo，是性能杀手。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;改了隔离级别就万事大吉&lt;/strong&gt;：代码里的加锁顺序才是死锁的根因。&lt;/li&gt;
+&lt;/ul&gt;</description></item><item><title>MySQL 数据类型怎么选：六个字段的取舍</title><link>https://www.souljian.cn/p/mysql-data-types/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/mysql-data-types/</guid><description>&lt;h2 id="六个常用类型的选择"&gt;六个常用类型的选择
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;场景&lt;/th&gt;
+&lt;th&gt;推荐&lt;/th&gt;
+&lt;th&gt;别用&lt;/th&gt;
+&lt;th&gt;原因&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;主键/ID&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;BIGINT UNSIGNED&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;INT&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;INT 上限 21 亿，订单类系统几年就爆&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;手机号&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;CHAR(11)&lt;/code&gt; 或 &lt;code&gt;VARCHAR(20)&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;INT&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;前导 0 会丢，且要支持国际号码&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;金额&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;DECIMAL(12,2)&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;FLOAT&lt;/code&gt;/&lt;code&gt;DOUBLE&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;浮点有精度误差，0.1+0.2≠0.3&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;时间&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;DATETIME&lt;/code&gt; 或 &lt;code&gt;TIMESTAMP&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;字符串&lt;/td&gt;
+&lt;td&gt;字符串没法比较、没法建索引排序&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;布尔&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;TINYINT(1)&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;BIT&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;兼容性好，ORM 都认&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;半结构化&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;JSON&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;长 TEXT&lt;/td&gt;
+&lt;td&gt;JSON 能按路径查询、能加函数索引&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="三个必须知道的点"&gt;三个必须知道的点
+&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;一、&lt;code&gt;utf8&lt;/code&gt; 不是 &lt;code&gt;utf8mb4&lt;/code&gt;。&lt;/strong&gt; MySQL 的 &lt;code&gt;utf8&lt;/code&gt; 是三字节，存不了 emoji 和部分生僻字。建库建表统一 &lt;code&gt;utf8mb4&lt;/code&gt;，不然线上会报 &lt;code&gt;Incorrect string value&lt;/code&gt;。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;二、&lt;code&gt;TIMESTAMP&lt;/code&gt; 有时区行为，&lt;code&gt;DATETIME&lt;/code&gt; 没有。&lt;/strong&gt; &lt;code&gt;TIMESTAMP&lt;/code&gt; 存的是 UTC、读的时候按会话时区转；跨时区系统用它，单机系统用 &lt;code&gt;DATETIME&lt;/code&gt; 更省心。另外 &lt;code&gt;TIMESTAMP&lt;/code&gt; 有 2038 年上限。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;三、&lt;code&gt;VARCHAR(n)&lt;/code&gt; 的 n 是字符数不是字节数。&lt;/strong&gt; &lt;code&gt;VARCHAR(64)&lt;/code&gt; 在 utf8mb4 下最多占 256 字节，算行大小时要按字节估。&lt;/p&gt;
+&lt;h2 id="省空间的两条"&gt;省空间的两条
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;能定长就用 &lt;code&gt;CHAR&lt;/code&gt;（如手机号、状态码），比 &lt;code&gt;VARCHAR&lt;/code&gt; 省一个长度指针&lt;/li&gt;
+&lt;li&gt;枚举值用 &lt;code&gt;TINYINT&lt;/code&gt; + 代码映射，别用 &lt;code&gt;VARCHAR&lt;/code&gt; 存 &lt;code&gt;pending&lt;/code&gt; 这种状态词，几百万行下来差几百 MB&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="常见误解"&gt;常见误解
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;用 &lt;code&gt;FLOAT&lt;/code&gt; 存金额&lt;/strong&gt;：算出来对不上账，这类问题排查起来极痛苦&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;用字符串存时间&lt;/strong&gt;：能比较，但排序、时区、索引全都不理想&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;&lt;code&gt;TEXT&lt;/code&gt; 当万能类型&lt;/strong&gt;：&lt;code&gt;TEXT&lt;/code&gt; 不能有默认值、不能直接建索引（要前缀索引），查询也慢&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="安全视角"&gt;安全视角
+&lt;/h2&gt;&lt;p&gt;类型还影响注入：&lt;code&gt;INT&lt;/code&gt; 字段被拼进 SQL 时，&lt;code&gt;1 and 1=1&lt;/code&gt; 这类 payload 会直接语法报错——&lt;strong&gt;类型严格本身就是一层防护&lt;/strong&gt;。所以字段类型用对，不只是性能问题。&lt;/p&gt;</description></item><item><title>MySQL 语句分类：DDL、DML、DQL、DCL 各管什么</title><link>https://www.souljian.cn/p/mysql-statement-types/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/mysql-statement-types/</guid><description>&lt;h2 id="四类按改什么分"&gt;四类，按&amp;quot;改什么&amp;quot;分
 &lt;/h2&gt;&lt;table&gt;
 &lt;thead&gt;
 &lt;tr&gt;
@@ -356,50 +507,4 @@
 &lt;li&gt;权限看《MySQL DCL 与用户管理》&lt;/li&gt;
 &lt;li&gt;类型选择看《MySQL 数据类型怎么选》&lt;/li&gt;
 &lt;li&gt;事务看《MySQL 事务与隔离级别》&lt;/li&gt;
-&lt;/ul&gt;</description></item><item><title>MySQL事务与隔离级别入门</title><link>https://www.souljian.cn/p/mysql-transaction-isolation/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/mysql-transaction-isolation/</guid><description>&lt;h2 id="一四种隔离级别"&gt;一、四种隔离级别
-&lt;/h2&gt;&lt;img src="https://www.souljian.cn/img/mysql-isolation.svg" alt="MySQL 事务隔离级别" /&gt;
-&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;READ UNCOMMITTED：最低，不防任何异常
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;READ COMMITTED：防脏读（PostgreSQL 默认）
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;REPEATABLE READ：防脏读+防不可重复读+防幻读（MySQL 默认）
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;SERIALIZABLE：最严格，串行执行，性能最差&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;h2 id="二三种异常"&gt;二、三种异常
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;1&lt;/span&gt;&lt;span class="cl"&gt;脏读：读到未提交的数据
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;2&lt;/span&gt;&lt;span class="cl"&gt; A 更新但未提交 → B 读到 → A 回滚 → B 读到脏数据
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;3&lt;/span&gt;&lt;span class="cl"&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;4&lt;/span&gt;&lt;span class="cl"&gt;不可重复读：同一事务两次读结果不同
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;5&lt;/span&gt;&lt;span class="cl"&gt; A 读→B 更新→A 再读，值变了
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;6&lt;/span&gt;&lt;span class="cl"&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;7&lt;/span&gt;&lt;span class="cl"&gt;幻读：同一条件两次查询行数不同
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;8&lt;/span&gt;&lt;span class="cl"&gt; A 查询→B 插入→A 再查多了一行&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;h2 id="三innodb-如何实现"&gt;三、InnoDB 如何实现
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;READ COMMITTED：语句级快照 + 行级记录锁（不防幻读，没有间隙锁）
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;REPEATABLE READ：事务级快照（MVCC）+ 间隙锁 / Next-Key Lock（仅当前读加锁）
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;SERIALIZABLE：串行化锁（所有读加共享锁）&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;h2 id="四安全相关"&gt;四、安全相关
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;① 隔离级别过低可能导致数据泄露（读到未提交数据）
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;② 隔离级别过高可能导致性能下降（死锁/超时）
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;③ 正确选择隔离级别是安全与性能的平衡&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;h2 id="五小结"&gt;五、小结
-&lt;/h2&gt;&lt;p&gt;MySQL 默认的 REPEATABLE READ 级别已经能防止大多数并发问题。理解 MVCC 和锁机制是排查数据库问题的关键。&lt;/p&gt;</description></item><item><title>Mysql数据类型</title><link>https://www.souljian.cn/p/mysql-data-types/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/mysql-data-types/</guid><description>&lt;h2 id="一数据类型总览"&gt;一、数据类型总览
-&lt;/h2&gt;&lt;img src="https://www.souljian.cn/img/mysql-data-types.svg" alt="MySQL 数据类型速查" /&gt;
-&lt;h2 id="二数值类型"&gt;二、数值类型
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;整数：TINYINT(1B) · SMALLINT(2B) · INT(4B) · BIGINT(8B)
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;浮点数：FLOAT(4B, 单精度) · DOUBLE(8B, 双精度)
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;精确小数：DECIMAL(M,D) · 金融计算必须用
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;UNSIGNED：范围扩大 2 倍&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;figure class="codeblock" data-lang="SQL"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-sql" data-lang="sql"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="k"&gt;CREATE&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="k"&gt;TABLE&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="n"&gt;orders&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="p"&gt;(&lt;/span&gt;&lt;span class="w"&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="n"&gt;id&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="nb"&gt;BIGINT&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="n"&gt;UNSIGNED&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="k"&gt;PRIMARY&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="k"&gt;KEY&lt;/span&gt;&lt;span class="p"&gt;,&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="c1"&gt;-- 用最小能容纳的类型
-&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="n"&gt;amount&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="nb"&gt;DECIMAL&lt;/span&gt;&lt;span class="p"&gt;(&lt;/span&gt;&lt;span class="mi"&gt;10&lt;/span&gt;&lt;span class="p"&gt;,&lt;/span&gt;&lt;span class="mi"&gt;2&lt;/span&gt;&lt;span class="p"&gt;)&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="c1"&gt;-- 金额必须用 DECIMAL
-&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="p"&gt;);&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;h2 id="三字符串类型"&gt;三、字符串类型
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;CHAR(M)：定长，自动补空格 → 短定长数据（MD5/状态）
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;VARCHAR(M)：变长，按实际长度存储 → 可变长度数据
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;TEXT/BLOB：长文本/二进制数据
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;ENUM/SET：有限选项&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;h2 id="四日期时间类型"&gt;四、日期时间类型
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;DATE：YYYY-MM-DD
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;DATETIME：YYYY-MM-DD HH:MM:SS（与时区无关，8B）
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;TIMESTAMP：YYYY-MM-DD HH:MM:SS（与时区相关，4B，自动更新）
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;TIME：HH:MM:SS&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;h2 id="五小结"&gt;五、小结
-&lt;/h2&gt;&lt;p&gt;正确选择数据类型能节省存储空间、提高查询性能。核心原则：&lt;strong&gt;用最小能容纳的类型&lt;/strong&gt;，数值用整数不用浮点，金额用 DECIMAL，日期用 DATETIME。&lt;/p&gt;</description></item></channel></rss>
+&lt;/ul&gt;</description></item></channel></rss>
