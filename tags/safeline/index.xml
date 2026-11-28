@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>SafeLine on SoulJian小站</title><link>https://www.souljian.cn/tags/safeline/</link><description>Recent content in SafeLine on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 22:40:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/safeline/index.xml" rel="self" type="application/rss+xml"/><item><title>雷池 WAF 搭建：装上之后先别急着开拦截</title><link>https://www.souljian.cn/p/751088321/</link><pubDate>Sat, 28 Nov 2026 22:40:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088321/</guid><description>&lt;h2 id="自建-waf-能解决什么"&gt;自建 WAF 能解决什么
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>SafeLine on SoulJian小站</title><link>https://www.souljian.cn/tags/safeline/</link><description>Recent content in SafeLine on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sun, 29 Nov 2026 13:35:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/safeline/index.xml" rel="self" type="application/rss+xml"/><item><title>雷池 WAF 搭建：从一条安装命令到第一个防护站点</title><link>https://www.souljian.cn/p/751088321/</link><pubDate>Sat, 28 Nov 2026 22:40:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088321/</guid><description>&lt;h2 id="自建-waf-能解决什么"&gt;自建 WAF 能解决什么
 &lt;/h2&gt;&lt;table&gt;
 &lt;thead&gt;
 &lt;tr&gt;
@@ -22,8 +22,26 @@
 &lt;/tbody&gt;
 &lt;/table&gt;
 &lt;p&gt;自建 WAF 的定位是&amp;quot;&lt;strong&gt;低成本补一层通用防护 + 拿攻击日志&lt;/strong&gt;&amp;quot;，不要指望它解决业务漏洞。&lt;/p&gt;
+&lt;h2 id="装一台一条命令"&gt;装一台：一条命令
+&lt;/h2&gt;&lt;p&gt;环境要求不高：Linux x86_64，Docker ≥ 20.10.6、Docker Compose ≥ 2.0.0，1 核 1G 起步。&lt;/p&gt;
+&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;bash -c &lt;span class="s2"&gt;&amp;#34;&lt;/span&gt;&lt;span class="k"&gt;$(&lt;/span&gt;curl -fsSLk https://waf-ce.chaitin.cn/release/latest/setup.sh&lt;span class="k"&gt;)&lt;/span&gt;&lt;span class="s2"&gt;&amp;#34;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;脚本会下载 &lt;code&gt;compose.yaml&lt;/code&gt;、拉镜像、生成 &lt;code&gt;.env&lt;/code&gt;。跑完再确认一下容器起没起来：&lt;/p&gt;
+&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;sudo docker compose up -d &lt;span class="o"&gt;&amp;amp;&amp;amp;&lt;/span&gt; docker ps &lt;span class="p"&gt;|&lt;/span&gt; grep safeline&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;正常情况下能看到一组 &lt;code&gt;safeline-*&lt;/code&gt; 容器（管理、数据库、Redis、检测引擎等）。&lt;/p&gt;
+&lt;p&gt;装完访问控制台：&lt;/p&gt;
+&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;https://&amp;lt;服务器IP&amp;gt;:9443&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;首次登录没有固定口令：按页面提示用支持 TOTP 的认证 App（FreeOTP、Google Authenticator 都行）扫码绑定，之后用动态口令进。管理员忘了就用 &lt;code&gt;docker exec safeline-mgt resetadmin&lt;/code&gt; 重置。&lt;/p&gt;
+&lt;p&gt;三个端口要分清：&lt;code&gt;9443&lt;/code&gt; 是管理控制台，&lt;code&gt;80/443&lt;/code&gt; 是接业务流量的，别搞混。&lt;/p&gt;
+&lt;h2 id="9443-一定不要暴露公网"&gt;9443 一定不要暴露公网
+&lt;/h2&gt;&lt;p&gt;这一步比装本身更重要。雷池的控制台能改所有防护策略，暴露出去等于把开关交给别人。&lt;/p&gt;
+&lt;p&gt;还有个容易踩的坑：&lt;strong&gt;&lt;code&gt;ufw&lt;/code&gt; 管不住 Docker 发布的端口&lt;/strong&gt;。Docker 用 &lt;code&gt;nat/PREROUTING&lt;/code&gt; 直接做 DNAT，绕过了 ufw 所在的 &lt;code&gt;INPUT&lt;/code&gt; 链，所以你 &lt;code&gt;ufw deny 9443&lt;/code&gt; 之后端口照样通。可靠做法是在 &lt;code&gt;.env&lt;/code&gt; 里把管理端口绑到回环，或者在上游安全组/防火墙做源 IP 限制：&lt;/p&gt;
+&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;MGT_PORT=127.0.0.1:9443&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;h2 id="装完接第一个站点"&gt;装完接第一个站点
+&lt;/h2&gt;&lt;p&gt;后台「防护站点 → 添加站点」，填三样：站点域名、上游地址（源站 IP + 端口）、监听端口。提交后先验证回源是否正常：&lt;/p&gt;
+&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;curl -H &lt;span class="s2"&gt;&amp;#34;Host: 你的域名&amp;#34;&lt;/span&gt; http://&amp;lt;WAF_IP&amp;gt;:&amp;lt;监听端口&amp;gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;返回的是源站页面，说明链路通了；返回 502，多半是上游地址或源站防火墙的问题。&lt;/p&gt;
 &lt;h2 id="部署方式"&gt;部署方式
-&lt;/h2&gt;&lt;p&gt;雷池提供 Docker 一键部署，常见三种接入：&lt;/p&gt;
+&lt;/h2&gt;&lt;p&gt;雷池以反向代理接入，常见三种形态：&lt;/p&gt;
 &lt;ol&gt;
 &lt;li&gt;&lt;strong&gt;反向代理&lt;/strong&gt;：WAF 在前，站点在后，改 DNS 指向 WAF。&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;流量镜像/透明代理&lt;/strong&gt;：不改架构，只做检测（观察模式）。&lt;/li&gt;
@@ -80,5 +98,6 @@
 &lt;img src="https://www.souljian.cn/img/waf-chain.svg" alt="雷池 WAF 接入链路：客户端、WAF、源站与日志"&gt;
 &lt;blockquote&gt;
 &lt;p&gt;工具出处：&lt;a class="link" href="https://github.com/chaitin/SafeLine" target="_blank" rel="noopener"
-&gt;雷池 SafeLine&lt;/a&gt;&lt;/p&gt;
+&gt;雷池 SafeLine&lt;/a&gt; · &lt;a class="link" href="https://waf-ce.chaitin.cn/" target="_blank" rel="noopener"
+&gt;官方文档&lt;/a&gt;&lt;/p&gt;
 &lt;/blockquote&gt;</description></item></channel></rss>

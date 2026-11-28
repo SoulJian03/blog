@@ -33,6 +33,15 @@
 &lt;/tbody&gt;
 &lt;/table&gt;
 &lt;p&gt;顺序是&lt;strong&gt;先白名单、再阈值、再聚合、最后分级&lt;/strong&gt;。反了就会把真问题也压掉。&lt;/p&gt;
+&lt;h2 id="落地写法suricata-的-suppress-与-threshold"&gt;落地写法：Suricata 的 suppress 与 threshold
+&lt;/h2&gt;&lt;p&gt;不用改规则本身，单独维护一个 &lt;code&gt;threshold.conf&lt;/code&gt;，Suricata 启动时会加载：&lt;/p&gt;
+&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;# 完全压掉：某台扫描器、某个探测源，永远不报这条规则
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;suppress gen_id 1, sig_id 2000001, track by_src, ip 10.0.0.5
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;# 限流：同源同一规则 300 秒内只报 1 条，多出来的丢弃
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;threshold gen_id 1, sig_id 2000002, type limit, track by_src, count 1, seconds 300&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;&lt;code&gt;gen_id 1&lt;/code&gt; 是 Suricata 自带规则的固定值，&lt;code&gt;sig_id&lt;/code&gt; 换成你自己的规则号。改完 &lt;code&gt;suricata -T -c /etc/suricata/suricata.yaml&lt;/code&gt; 先校验配置，再 reload。&lt;/p&gt;
+&lt;p&gt;写之前先拿历史日志试一遍：把过去 30 天的命中按「源 IP + 规则」聚合，看这条阈值会漏掉多少条真实攻击。压掉的量对不上，说明阈值定紧了。&lt;/p&gt;
 &lt;h2 id="一条可用告警必须带什么"&gt;一条可用告警必须带什么
 &lt;/h2&gt;&lt;p&gt;只有&amp;quot;命中规则 X&amp;quot;的告警等于没有告警。至少要有：&lt;/p&gt;
 &lt;ul&gt;

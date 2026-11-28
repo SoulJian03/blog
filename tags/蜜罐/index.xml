@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>蜜罐 on SoulJian小站</title><link>https://www.souljian.cn/tags/%E8%9C%9C%E7%BD%90/</link><description>Recent content in 蜜罐 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 22:40:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/%E8%9C%9C%E7%BD%90/index.xml" rel="self" type="application/rss+xml"/><item><title>HFish 蜜罐搭建：把诱饵放在该放的位置</title><link>https://www.souljian.cn/p/751088320/</link><pubDate>Sat, 28 Nov 2026 22:40:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088320/</guid><description>&lt;h2 id="蜜罐的价值在哪"&gt;蜜罐的价值在哪
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>蜜罐 on SoulJian小站</title><link>https://www.souljian.cn/tags/%E8%9C%9C%E7%BD%90/</link><description>Recent content in 蜜罐 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sun, 29 Nov 2026 13:20:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/%E8%9C%9C%E7%BD%90/index.xml" rel="self" type="application/rss+xml"/><item><title>HFish 蜜罐搭建：从一条 docker 命令到第一条告警</title><link>https://www.souljian.cn/p/751088320/</link><pubDate>Sat, 28 Nov 2026 22:40:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088320/</guid><description>&lt;h2 id="蜜罐的价值在哪"&gt;蜜罐的价值在哪
 &lt;/h2&gt;&lt;p&gt;不是&amp;quot;抓住黑客&amp;quot;，而是三件事：&lt;strong&gt;提前发现扫描、把攻击者从真资产上引开、拿到攻击者的工具与手法&lt;/strong&gt;。第二点在生产环境里最实际。&lt;/p&gt;
 &lt;h2 id="三种部署位置"&gt;三种部署位置
 &lt;/h2&gt;&lt;table&gt;
@@ -28,13 +28,29 @@
 &lt;/tbody&gt;
 &lt;/table&gt;
 &lt;p&gt;&lt;strong&gt;不要把蜜罐放在和生产资产同一网段且能互通的位置&lt;/strong&gt;，否则蜜罐被拿下就等于给了攻击者一个跳板。&lt;/p&gt;
-&lt;h2 id="hfish-部署要点"&gt;HFish 部署要点
+&lt;h2 id="装一台两条命令"&gt;装一台：两条命令
+&lt;/h2&gt;&lt;p&gt;准备一台 Linux（1 核 1G 够跑管理端），装好 Docker，然后：&lt;/p&gt;
+&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;docker run -itd --name hfish &lt;span class="se"&gt;\
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt; -v /usr/share/hfish:/usr/share/hfish &lt;span class="se"&gt;\
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt; --network host --privileged&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="nb"&gt;true&lt;/span&gt; &lt;span class="se"&gt;\
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt; threatbook/hfish-server:latest&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;&lt;code&gt;--network host&lt;/code&gt; 是为了让蜜罐服务直接用宿主机的端口（22、21、3306 这些），所以&lt;strong&gt;不要同时加 &lt;code&gt;-p&lt;/code&gt;&lt;/strong&gt;，两者会冲突。&lt;/p&gt;
+&lt;p&gt;装完访问：&lt;/p&gt;
+&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;https://&amp;lt;服务器IP&amp;gt;:4433/web/&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;默认账号 &lt;code&gt;admin&lt;/code&gt;、口令 &lt;code&gt;HFish2021&lt;/code&gt;。&lt;/p&gt;
+&lt;p&gt;两个端口必须放通：&lt;code&gt;4433&lt;/code&gt; 是管理端 Web，&lt;code&gt;4434&lt;/code&gt; 是节点与管理端通信。只开 4433 会出现&amp;quot;节点一直离线&amp;quot;。&lt;/p&gt;
+&lt;p&gt;不想用 Docker 也行：官网下载 &lt;code&gt;hfish-3.x-linux-amd64.tgz&lt;/code&gt;，解压后进目录执行 &lt;code&gt;sudo ./install.sh&lt;/code&gt;，效果一样，端口同样是 4433/4434。&lt;/p&gt;
+&lt;h2 id="装完先做三件事别急着加诱饵"&gt;装完先做三件事，别急着加诱饵
 &lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;&lt;strong&gt;管理端与节点分离&lt;/strong&gt;：管理端只对管理网开放（比如只允许你的跳板机 IP 访问 4433）。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;节点用独立主机&lt;/strong&gt;：不要和业务混部，用最小化系统镜像。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;改默认口令 + 关掉不必要的服务&lt;/strong&gt;：蜜罐本身也是一个对外服务，别让它成为新的入口。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;优先低交互&lt;/strong&gt;：多数场景低交互就够拿到扫描特征与 payload，高交互的维护成本很高。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;改默认口令&lt;/strong&gt;。&lt;code&gt;admin / HFish2021&lt;/code&gt; 是公开的，不改等于把蜜罐后台挂在网上。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;限制 4433 的来源&lt;/strong&gt;。用防火墙或安全组只放行你的跳板机 IP，管理端永远不对公网开放。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;加节点&lt;/strong&gt;。后台「节点管理 → 添加节点」，按提示在目标主机上跑命令；节点和管理端要能通 4434。&lt;/li&gt;
 &lt;/ol&gt;
+&lt;p&gt;这三件做完，再谈诱饵。&lt;/p&gt;
+&lt;h2 id="验证它真的在工作"&gt;验证它真的在工作
+&lt;/h2&gt;&lt;p&gt;不用等攻击者。自己制造一次命中：&lt;/p&gt;
+&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;telnet &amp;lt;蜜罐IP&amp;gt; &lt;span class="m"&gt;22&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;后台「攻击实体」里出现一条来自你 IP 的记录，就说明采集链路通了。不出现，先查 4434 和安全组。&lt;/p&gt;
 &lt;h2 id="诱饵怎么选"&gt;诱饵怎么选
 &lt;/h2&gt;&lt;table&gt;
 &lt;thead&gt;
@@ -72,6 +88,7 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
+&lt;p&gt;端口冲突是最常见的坑：宿主机已经跑了 SSH（22）或 MySQL（3306），蜜罐就起不来。到后台把这个服务的端口改成 2222、13306 之类的非标端口即可，诱饵照样有效。&lt;/p&gt;
 &lt;h2 id="告警怎么用"&gt;告警怎么用
 &lt;/h2&gt;&lt;p&gt;蜜罐的价值取决于&amp;rdquo;&lt;strong&gt;告警之后有人看&lt;/strong&gt;&amp;quot;。建议只保留三类告警：&lt;/p&gt;
 &lt;ol&gt;
