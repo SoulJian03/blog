@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>入侵排查 on SoulJian小站</title><link>https://www.souljian.cn/tags/%E5%85%A5%E4%BE%B5%E6%8E%92%E6%9F%A5/</link><description>Recent content in 入侵排查 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sun, 29 Nov 2026 00:10:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/%E5%85%A5%E4%BE%B5%E6%8E%92%E6%9F%A5/index.xml" rel="self" type="application/rss+xml"/><item><title>Linux 应急响应：先止损，再取证，最后清理</title><link>https://www.souljian.cn/p/751088129/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088129/</guid><description>&lt;h2 id="顺序错了会毁证据"&gt;顺序错了会毁证据
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;① 止损（隔离、封 IP） → ② 取证（保全现场） → ③ 分析 → ④ 清理 → ⑤ 加固 → ⑥ 复盘&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;最常见的错误是&lt;strong&gt;一上来就重启或删文件&lt;/strong&gt;：进程没了、内存没了、日志被覆盖，后面什么都查不出来。&lt;/p&gt;
+&lt;h2 id="-止损先做但别破坏现场"&gt;① 止损（先做，但别破坏现场）
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;网络层隔离：把机器从业务网段摘出来，或只封攻击源 IP&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;不要立刻关机/重启&lt;/strong&gt;：内存里的马、进程链、网络连接全在里面&lt;/li&gt;
+&lt;li&gt;必须断网又要留现场时，先做内存镜像&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="-取证的六个方向"&gt;② 取证的六个方向
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;方向&lt;/th&gt;
+&lt;th&gt;看什么&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;进程&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;ps auxf&lt;/code&gt; 看进程树、异常父进程、无路径的进程&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;网络&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;ss -antp&lt;/code&gt; 看外连、监听端口、异常长连接&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;文件&lt;/td&gt;
+&lt;td&gt;近期修改：&lt;code&gt;find / -mtime -3 -type f&lt;/code&gt;；web 目录新增脚本&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;账号&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;/etc/passwd&lt;/code&gt; 新增用户、&lt;code&gt;authorized_keys&lt;/code&gt;、UID 0&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;定时任务&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;crontab -l&lt;/code&gt;、&lt;code&gt;/etc/cron.*&lt;/code&gt;、&lt;code&gt;/var/spool/cron&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;日志&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;auth.log&lt;/code&gt;、&lt;code&gt;secure&lt;/code&gt;、web access.log、&lt;code&gt;/var/log/messages&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;&lt;strong&gt;取证优先看内存态&lt;/strong&gt;：&lt;code&gt;ps&lt;/code&gt;、&lt;code&gt;ss&lt;/code&gt; 这类信息重启就没了，文件可以事后再看。&lt;/p&gt;
+&lt;h2 id="-常见后门位置按出现频率"&gt;③ 常见后门位置（按出现频率）
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;web 目录里的 webshell（含图片目录、缓存目录）&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;~/.ssh/authorized_keys&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;crontab / systemd 服务&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;/etc/rc.local&lt;/code&gt;、&lt;code&gt;/etc/profile.d/&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;被替换的系统命令（&lt;code&gt;ls&lt;/code&gt;、&lt;code&gt;ps&lt;/code&gt;、&lt;code&gt;netstat&lt;/code&gt;），用 &lt;code&gt;rpm -V&lt;/code&gt; 或 &lt;code&gt;dpkg -V&lt;/code&gt; 校验&lt;/li&gt;
+&lt;li&gt;内核模块（&lt;code&gt;lsmod&lt;/code&gt; 里有陌生模块）&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="-清理"&gt;④ 清理
+&lt;/h2&gt;&lt;p&gt;顺序是先堵入口、再删后门：不修入口点，删完马上被重新上传。&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;删 webshell 前先备份样本（算哈希、留文件）&lt;/li&gt;
+&lt;li&gt;改所有可能泄露的口令，包括数据库、SSH、云 AK&lt;/li&gt;
+&lt;li&gt;检查同网段其他机器（横向可能已经发生）&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="三个最容易犯的错"&gt;三个最容易犯的错
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;重启了才想起来取证&lt;/strong&gt;：内存痕迹全丢&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;只清本机&lt;/strong&gt;：入口在另一台机器，清完还会再来&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;删日志&lt;/strong&gt;：把攻击者的痕迹和自己的操作一起删了，复盘无从谈起&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="复盘要产出什么"&gt;复盘要产出什么
+&lt;/h2&gt;&lt;p&gt;时间线（首次入侵、横向、发现时间）、入口点、影响范围、加固项清单。&lt;strong&gt;时间线是复盘的核心&lt;/strong&gt;，它决定到底暴露了多久。&lt;/p&gt;</description></item></channel></rss>

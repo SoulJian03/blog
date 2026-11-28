@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>渗透测试流程 on SoulJian小站</title><link>https://www.souljian.cn/tags/%E6%B8%97%E9%80%8F%E6%B5%8B%E8%AF%95%E6%B5%81%E7%A8%8B/</link><description>Recent content in 渗透测试流程 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sun, 29 Nov 2026 00:10:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/%E6%B8%97%E9%80%8F%E6%B5%8B%E8%AF%95%E6%B5%81%E7%A8%8B/index.xml" rel="self" type="application/rss+xml"/><item><title>渗透思路：一个站从入口到后台的检查顺序</title><link>https://www.souljian.cn/p/751088130/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088130/</guid><description>&lt;h2 id="顺序比工具重要"&gt;顺序比工具重要
+&lt;/h2&gt;&lt;p&gt;新手的问题是上来就扫，老手的问题是扫完不知道下一步。这条顺序按成本最低、收益最高来排。&lt;/p&gt;
+&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;① 认资产 → ② 认技术栈 → ③ 找入口 → ④ 验证 → ⑤ 定级 → ⑥ 报告&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;h2 id="-认资产"&gt;① 认资产
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;主域、子域、端口、指纹（详见《信息收集的顺序》一篇）&lt;/li&gt;
+&lt;li&gt;判断哪些是同一个系统：同一套模板、同一个登录页、同样的报错页&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;产出：一张资产表。没有这张表，后面的发现没法归类。&lt;/p&gt;
+&lt;h2 id="-认技术栈"&gt;② 认技术栈
+&lt;/h2&gt;&lt;p&gt;看三处就够：响应头（&lt;code&gt;Server&lt;/code&gt;、&lt;code&gt;X-Powered-By&lt;/code&gt;）、报错页、静态资源路径（&lt;code&gt;/static/js/app.xxx.js&lt;/code&gt;）。&lt;/p&gt;
+&lt;p&gt;技术栈决定哪个漏洞库有意义：Struts2 项目才去翻 S2，Spring 项目才看 Actuator，ThinkPHP 才看 &lt;code&gt;?s=&lt;/code&gt;。&lt;/p&gt;
+&lt;h2 id="-找入口按性价比排"&gt;③ 找入口（按性价比排）
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;入口&lt;/th&gt;
+&lt;th&gt;为什么优先&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;登录框&lt;/td&gt;
+&lt;td&gt;谁都能访问，逻辑最常自己写&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;上传点&lt;/td&gt;
+&lt;td&gt;直通 getshell&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;搜索/查询参数&lt;/td&gt;
+&lt;td&gt;直通注入&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;API 文档（swagger/actuator）&lt;/td&gt;
+&lt;td&gt;直接给出全部接口&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;老版本页面、测试环境&lt;/td&gt;
+&lt;td&gt;常年没人维护&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;第三方组件版本&lt;/td&gt;
+&lt;td&gt;一个 CVE 打一片&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="-验证只做无害动作"&gt;④ 验证（只做无害动作）
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;注入：布尔差异或时间差，不拖库&lt;/li&gt;
+&lt;li&gt;XSS：弹窗，不偷 Cookie&lt;/li&gt;
+&lt;li&gt;上传：传一个只打印 &lt;code&gt;id&lt;/code&gt; 的文件，不传真木马&lt;/li&gt;
+&lt;li&gt;SSRF：回连自己的服务器，不打内网业务&lt;/li&gt;
+&lt;li&gt;越权：两个自己的账号互换，不看真实用户数据&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;这一步的纪律比技术重要：&lt;strong&gt;验证的目的是证明存在，不是用到底&lt;/strong&gt;。&lt;/p&gt;
+&lt;h2 id="-定级"&gt;⑤ 定级
+&lt;/h2&gt;&lt;p&gt;按能造成什么定，不按用了什么手法定。同一个未授权，能读配置就是高危，只能读版本号就是低危。&lt;/p&gt;
+&lt;h2 id="-报告"&gt;⑥ 报告
+&lt;/h2&gt;&lt;p&gt;一条发现写四件事：位置（URL/参数）、复现步骤（能照做）、影响（能拿到什么）、修复建议（具体到代码/配置）。&lt;/p&gt;
+&lt;h2 id="什么时候该停"&gt;什么时候该停
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;打到了但影响业务（页面 500、服务重启）→ 立刻停，记录时间点&lt;/li&gt;
+&lt;li&gt;发现真实用户数据 → 不继续翻，只截一条做证据&lt;/li&gt;
+&lt;li&gt;摸到内网 → 不横向，报告里写明可进一步&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="一条经验"&gt;一条经验
+&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;一个站的深度，取决于它的入口有多好&lt;/strong&gt;。入口差的时候，把时间花在资产梳理上比死磕一个点更值。&lt;/p&gt;</description></item></channel></rss>

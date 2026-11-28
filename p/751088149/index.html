@@ -1,4 +1,4 @@
-<!doctype html><html lang=zh-cn data-theme=dark><head><script>(function(){try{var e=localStorage.getItem("sj-theme");e!=="light"&&e!=="dark"&&(e="dark"),document.documentElement.dataset.theme=e}catch{document.documentElement.dataset.theme="dark"}})()</script><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>日志分析入门：access.log找攻击痕迹 · SoulJian小站</title><meta name=description content="日志分析完整指南：access.log 攻击痕迹查找、关键词过滤、IP聚类、路径分析、UA分析。"><link rel=canonical href=https://www.souljian.cn/p/751088149/><link rel=stylesheet href=/scss/style.min.68e2f902b91596f4b0a4cbfb359b341936a8983bfb6563381515f4672bd370c9.css><link rel=preload href=/fonts/inter-latin.woff2 as=font type=font/woff2 crossorigin><link rel="shortcut icon" href=/favicon.png><meta property="og:title" content="日志分析入门：access.log找攻击痕迹 · SoulJian小站"><meta property="og:description" content="日志分析完整指南：access.log 攻击痕迹查找、关键词过滤、IP聚类、路径分析、UA分析。"><meta property="og:url" content="https://www.souljian.cn/p/751088149/"><meta property="og:site_name" content="SoulJian小站"><meta property="og:type" content="article"><meta property="og:locale" content="zh_CN"><meta property="article:published_time" content="2026-08-29T14:00:00+08:00"><meta property="article:modified_time" content="2026-08-30T10:00:00+08:00"><meta name=twitter:card content="summary_large_image"><meta name=twitter:title content="日志分析入门：access.log找攻击痕迹 · SoulJian小站"><meta name=twitter:description content="日志分析完整指南：access.log 攻击痕迹查找、关键词过滤、IP聚类、路径分析、UA分析。"></head><body><a class=skip-link href=#main>跳到正文</a><header class=topbar id=topbar><div class=topbar__in><a class=brand href=/><img class=brand__av src=/img/avatar_hu_e163622077040a6d.jpg width=28 height=28 alt><span class=brand__txt>
+<!doctype html><html lang=zh-cn data-theme=dark><head><script>(function(){try{var e=localStorage.getItem("sj-theme");e!=="light"&&e!=="dark"&&(e="dark"),document.documentElement.dataset.theme=e}catch{document.documentElement.dataset.theme="dark"}})()</script><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>access.log 找攻击痕迹：六个必看字段与五类模式 · SoulJian小站</title><meta name=description content="从 access.log 里找攻击痕迹：状态码、UA、请求长度、路径特征怎么组合判断，五类典型攻击的日志长相，以及 awk 常用命令。"><link rel=canonical href=https://www.souljian.cn/p/751088149/><link rel=stylesheet href=/scss/style.min.68e2f902b91596f4b0a4cbfb359b341936a8983bfb6563381515f4672bd370c9.css><link rel=preload href=/fonts/inter-latin.woff2 as=font type=font/woff2 crossorigin><link rel="shortcut icon" href=/favicon.png><meta property="og:title" content="access.log 找攻击痕迹：六个必看字段与五类模式 · SoulJian小站"><meta property="og:description" content="从 access.log 里找攻击痕迹：状态码、UA、请求长度、路径特征怎么组合判断，五类典型攻击的日志长相，以及 awk 常用命令。"><meta property="og:url" content="https://www.souljian.cn/p/751088149/"><meta property="og:site_name" content="SoulJian小站"><meta property="og:type" content="article"><meta property="og:locale" content="zh_CN"><meta property="article:published_time" content="2026-08-29T14:00:00+08:00"><meta property="article:modified_time" content="2026-11-29T00:10:00+08:00"><meta name=twitter:card content="summary_large_image"><meta name=twitter:title content="access.log 找攻击痕迹：六个必看字段与五类模式 · SoulJian小站"><meta name=twitter:description content="从 access.log 里找攻击痕迹：状态码、UA、请求长度、路径特征怎么组合判断，五类典型攻击的日志长相，以及 awk 常用命令。"></head><body><a class=skip-link href=#main>跳到正文</a><header class=topbar id=topbar><div class=topbar__in><a class=brand href=/><img class=brand__av src=/img/avatar_hu_e163622077040a6d.jpg width=28 height=28 alt><span class=brand__txt>
 <span class=brand__n>SoulJian</span>
 <span class=brand__s>安全工程 / 产品</span></span></a><nav class=nav aria-label=主导航><a class=nav__a href=/notes/>笔记</a><a class=nav__a href=/work/>作品</a><a class=nav__a href=/commands/>速查</a></nav><div class=topbar__act><button class=kbdbtn type=button id=cmdkOpen aria-label=打开命令面板（全站搜索）>
 <svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
@@ -12,47 +12,54 @@
 <span class=art__sep>·</span>
 <time datetime=2026-08-29>2026-08-29</time>
 <span class=art__sep>·</span>
-<span>1 分钟</span></div><h1 class=art__title>日志分析入门：access.log找攻击痕迹</h1><p class=art__desc>日志分析完整指南：access.log 攻击痕迹查找、关键词过滤、IP聚类、路径分析、UA分析。</p><div class=art__tags><a class=art__tag href=/tags/%E6%97%A5%E5%BF%97%E5%88%86%E6%9E%90/>日志分析</a>
+<span>1 分钟</span></div><h1 class=art__title>access.log 找攻击痕迹：六个必看字段与五类模式</h1><p class=art__desc>从 access.log 里找攻击痕迹：状态码、UA、请求长度、路径特征怎么组合判断，五类典型攻击的日志长相，以及 awk 常用命令。</p><div class=art__tags><a class=art__tag href=/tags/%E6%97%A5%E5%BF%97%E5%88%86%E6%9E%90/>日志分析</a>
 <a class=art__tag href=/tags/access.log/>access.log</a>
-<a class=art__tag href=/tags/%E5%AE%89%E5%85%A8%E8%BF%90%E7%BB%B4/>安全运维</a>
 <a class=art__tag href=/tags/%E5%BA%94%E6%80%A5%E5%93%8D%E5%BA%94/>应急响应</a>
-<a class=art__tag href=/tags/%E5%8F%96%E8%AF%81/>取证</a></div><details class=tocm><summary class=tocm__sum><span>本篇目录</span>
-<span class=tocm__n>4 节</span></summary><nav class=tocm__list><a class=tocm__link href=#%e4%b8%80%e6%97%a5%e5%bf%97%e5%88%86%e6%9e%90%e6%b5%81%e7%a8%8b><span class=tocm__no>01</span>
-<span>一、日志分析流程</span>
-</a><a class=tocm__link href=#%e4%ba%8c%e5%b8%b8%e7%94%a8%e5%91%bd%e4%bb%a4><span class=tocm__no>02</span>
-<span>二、常用命令</span>
-</a><a class=tocm__link href=#%e4%b8%89%e5%88%86%e6%9e%90%e7%bb%b4%e5%ba%a6><span class=tocm__no>03</span>
-<span>三、分析维度</span>
-</a><a class=tocm__link href=#%e5%9b%9b%e5%b0%8f%e7%bb%93><span class=tocm__no>04</span>
-<span>四、小结</span></a></nav></details><div class=prose id=prose><h2 id=一日志分析流程>一、日志分析流程</h2><figure class=figure-block data-zoom><div class=panel><img src=/img/log-analysis-flow.svg alt=日志分析流程 width=1000 height=480 loading=lazy decoding=async></div><figcaption>日志分析流程</figcaption></figure><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>① 采集日志 → ② 关键词过滤 → ③ IP 聚类 → ④ 路径分析 → ⑤ UA 分析 → ⑥ 取证</span></span></code></pre></div></figure><h2 id=二常用命令>二、常用命令</h2><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=ln> 1</span><span class=cl><span class=c1># SQL 注入</span>
-</span></span><span class=line><span class=ln> 2</span><span class=cl>grep -E <span class=s2>&#34;union|select|sleep&#34;</span> access.log
+<a class=art__tag href=/tags/web%E5%AE%89%E5%85%A8/>Web安全</a></div><details class=tocm><summary class=tocm__sum><span>本篇目录</span>
+<span class=tocm__n>7 节</span></summary><nav class=tocm__list><a class=tocm__link href=#%e9%bb%98%e8%ae%a4%e6%97%a5%e5%bf%97%e9%87%8c%e8%83%bd%e7%9c%8b%e5%87%ba%e4%bb%80%e4%b9%88><span class=tocm__no>01</span>
+<span>默认日志里能看出什么</span>
+</a><a class=tocm__link href=#%e5%85%ad%e4%b8%aa%e5%bf%85%e7%9c%8b%e7%bb%b4%e5%ba%a6><span class=tocm__no>02</span>
+<span>六个必看维度</span>
+</a><a class=tocm__link href=#%e4%ba%94%e7%b1%bb%e6%94%bb%e5%87%bb%e7%9a%84%e6%97%a5%e5%bf%97%e9%95%bf%e7%9b%b8><span class=tocm__no>03</span>
+<span>五类攻击的日志长相</span>
+</a><a class=tocm__link href=#%e5%b8%b8%e7%94%a8%e5%91%bd%e4%bb%a4%e8%83%bd%e7%9b%b4%e6%8e%a5%e8%b7%91><span class=tocm__no>04</span>
+<span>常用命令（能直接跑）</span>
+</a><a class=tocm__link href=#%e5%88%a4%e6%96%ad%e8%a6%81%e7%9c%8b%e4%b8%8a%e4%b8%8b%e6%96%87%e4%b8%8d%e8%a6%81%e7%9c%8b%e5%8d%95%e6%9d%a1><span class=tocm__no>05</span>
+<span>判断要看上下文，不要看单条</span>
+</a><a class=tocm__link href=#%e6%97%a5%e5%bf%97%e6%9c%ac%e8%ba%ab%e7%9a%84%e5%9d%91><span class=tocm__no>06</span>
+<span>日志本身的坑</span>
+</a><a class=tocm__link href=#%e4%bb%8e%e6%97%a5%e5%bf%97%e5%88%b0%e7%bb%93%e8%ae%ba><span class=tocm__no>07</span>
+<span>从日志到结论</span></a></nav></details><div class=prose id=prose><h2 id=默认日志里能看出什么>默认日志里能看出什么</h2><p>一条 Nginx access.log 就是七个字段：IP、时间、方法+路径、状态码、响应大小、Referer、UA。<strong>信息量比想象的大</strong>，关键是组合看。</p><h2 id=六个必看维度>六个必看维度</h2><div class=table-wrap><table><thead><tr><th>维度</th><th>异常特征</th></tr></thead><tbody><tr><td>状态码</td><td>大量 404（扫描）、200 但路径奇怪（webshell）、401/403 集中（爆破）</td></tr><tr><td>请求路径</td><td>带 <code>../</code>、<code>select</code>、<code>union</code>、<code>${</code>、<code>.php</code> 但站点是 Java</td></tr><tr><td>UA</td><td><code>sqlmap</code>、<code>nikto</code>、<code>python-requests</code>、空 UA、与浏览器不符</td></tr><tr><td>请求长度</td><td>POST body 异常大（上传/注入 payload）</td></tr><tr><td>频率</td><td>同一 IP 每秒几十次（爆破、扫描）</td></tr><tr><td>时间分布</td><td>凌晨 2–5 点的集中访问</td></tr></tbody></table></div><h2 id=五类攻击的日志长相>五类攻击的日志长相</h2><ol><li><strong>目录扫描</strong>：同一 IP 短时间大量 404，路径是字典词（<code>admin</code>、<code>backup.zip</code>、<code>.git</code>）。</li><li><strong>SQL 注入</strong>：路径里带 <code>'</code>、<code>and</code>、<code>union</code>、<code>sleep</code>，状态码 200 或 500，响应长度异常。</li><li><strong>WebShell 访问</strong>：一个不存在的路径被反复 POST，200 且响应体很小。</li><li><strong>文件上传</strong>：<code>POST /upload</code> 后紧跟着访问上传目录里的 <code>.php</code>、<code>.jsp</code>。</li><li><strong>越权/遍历</strong>：路径里 id 连续递增（<code>/user/1</code>、<code>/user/2</code>），来自同一 UA。</li></ol><h2 id=常用命令能直接跑>常用命令（能直接跑）</h2><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=ln> 1</span><span class=cl><span class=c1># 1. 状态码分布</span>
+</span></span><span class=line><span class=ln> 2</span><span class=cl>awk <span class=s1>&#39;{print $9}&#39;</span> access.log <span class=p>|</span> sort <span class=p>|</span> uniq -c <span class=p>|</span> sort -rn <span class=p>|</span> head
 </span></span><span class=line><span class=ln> 3</span><span class=cl>
-</span></span><span class=line><span class=ln> 4</span><span class=cl><span class=c1># XSS</span>
-</span></span><span class=line><span class=ln> 5</span><span class=cl>grep -E <span class=s2>&#34;&lt;script|alert\(&#34;</span> access.log
+</span></span><span class=line><span class=ln> 4</span><span class=cl><span class=c1># 2. 访问量 Top IP</span>
+</span></span><span class=line><span class=ln> 5</span><span class=cl>awk <span class=s1>&#39;{print $1}&#39;</span> access.log <span class=p>|</span> sort <span class=p>|</span> uniq -c <span class=p>|</span> sort -rn <span class=p>|</span> head -20
 </span></span><span class=line><span class=ln> 6</span><span class=cl>
-</span></span><span class=line><span class=ln> 7</span><span class=cl><span class=c1># 路径遍历</span>
-</span></span><span class=line><span class=ln> 8</span><span class=cl>grep -E <span class=s2>&#34;\.\./|\.\.\\\\|/etc/passwd&#34;</span> access.log
+</span></span><span class=line><span class=ln> 7</span><span class=cl><span class=c1># 3. 可疑 UA</span>
+</span></span><span class=line><span class=ln> 8</span><span class=cl>grep -Ei <span class=s2>&#34;sqlmap|nikto|nmap|python-requests|curl&#34;</span> access.log <span class=p>|</span> head
 </span></span><span class=line><span class=ln> 9</span><span class=cl>
-</span></span><span class=line><span class=ln>10</span><span class=cl><span class=c1># WebShell</span>
-</span></span><span class=line><span class=ln>11</span><span class=cl>grep -E <span class=s2>&#34;\.jsp\?cmd|cmd=&#34;</span> access.log
+</span></span><span class=line><span class=ln>10</span><span class=cl><span class=c1># 4. 路径里带敏感关键字</span>
+</span></span><span class=line><span class=ln>11</span><span class=cl>grep -Ei <span class=s2>&#34;union|select|\.\./|%27|base64&#34;</span> access.log <span class=p>|</span> head -50
 </span></span><span class=line><span class=ln>12</span><span class=cl>
-</span></span><span class=line><span class=ln>13</span><span class=cl><span class=c1># IP 请求统计</span>
-</span></span><span class=line><span class=ln>14</span><span class=cl>awk <span class=s1>&#39;{print $1}&#39;</span> access.log <span class=p>|</span> sort <span class=p>|</span> uniq -c <span class=p>|</span> sort -rn</span></span></code></pre></div></figure><h2 id=三分析维度>三、分析维度</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>IP 维度：异常高频 IP · 扫描器 IP
-</span></span><span class=line><span class=cl>路径维度：敏感路径访问 · 404 高频
-</span></span><span class=line><span class=cl>UA 维度：扫描器 UA（sqlmap/nikto）
-</span></span><span class=line><span class=cl>时间维度：深夜异常访问 · 频率突变
-</span></span><span class=line><span class=cl>状态码维度：500 错误 · 200/404 比例异常</span></span></code></pre></div></figure><h2 id=四小结>四、小结</h2><p>日志分析是应急响应和安全审计的核心技能。掌握 grep/awk/sort/uniq 组合，可快速定位攻击痕迹和异常行为。</p></div><footer class=art__foot><div class=art__meta2><span class=art__meta2-k>难度</span><span class="badge diff-4">进阶</span></div><div class=art__lic><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
-<span>本站内容仅用于授权测试环境下的安全学习。转载需署名作者并注明出处。</span></div><p class=art__lastmod>最后更新于 2026-08-30 10:00</p><nav class=art__nav aria-label=前后篇><a class=navcard href=/p/751088130/><span class=navcard__d>前一篇</span>
-<span class=navcard__t>渗透思路：上传、输入框、登录窗口三入口</span>
-</a><a class="navcard navcard--next" href=/p/persistence-windows-linux-backdoor/><span class=navcard__d>后一篇</span>
-<span class=navcard__t>权限维持实战：Windows与Linux后门</span></a></nav></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>4</span></p><nav class=toc__list><a class=toc__link href=#%e4%b8%80%e6%97%a5%e5%bf%97%e5%88%86%e6%9e%90%e6%b5%81%e7%a8%8b data-toc-target=一日志分析流程 aria-current=true><span class=toc__no>01</span>
-<span class=toc__txt>一、日志分析流程</span>
-</a><a class=toc__link href=#%e4%ba%8c%e5%b8%b8%e7%94%a8%e5%91%bd%e4%bb%a4 data-toc-target=二常用命令><span class=toc__no>02</span>
-<span class=toc__txt>二、常用命令</span>
-</a><a class=toc__link href=#%e4%b8%89%e5%88%86%e6%9e%90%e7%bb%b4%e5%ba%a6 data-toc-target=三分析维度><span class=toc__no>03</span>
-<span class=toc__txt>三、分析维度</span>
-</a><a class=toc__link href=#%e5%9b%9b%e5%b0%8f%e7%bb%93 data-toc-target=四小结><span class=toc__no>04</span>
-<span class=toc__txt>四、小结</span></a></nav></aside></div><footer class=foot><div class=foot__flow aria-hidden=true><span class=foot__flow-line></span></div><div class=foot__in><div class=foot__row><div class=foot__brand><img class=foot__av src=/img/avatar_hu_14e84bd5e4565321.jpg width=36 height=36 alt><div class=foot__brandtxt><p class=foot__n>SoulJian</p><p class=foot__quote>人生所有的痛苦，皆来自于我执</p></div></div><nav class=foot__nav aria-label=页脚导航><a href=/notes/>笔记</a>
+</span></span><span class=line><span class=ln>13</span><span class=cl><span class=c1># 5. 同一 IP 的 POST</span>
+</span></span><span class=line><span class=ln>14</span><span class=cl>awk <span class=s1>&#39;$6 ~ /POST/ {print $1}&#39;</span> access.log <span class=p>|</span> sort <span class=p>|</span> uniq -c <span class=p>|</span> sort -rn <span class=p>|</span> head</span></span></code></pre></div></figure><h2 id=判断要看上下文不要看单条>判断要看上下文，不要看单条</h2><p>单条 <code>404 /admin</code> 谁都会访问。要看的是：<strong>同一 IP 在 10 分钟内请求了 200 个不存在的路径</strong>。所以分析顺序永远是按 IP 聚合 → 看时间窗 → 看路径序列。</p><h2 id=日志本身的坑>日志本身的坑</h2><ul><li><strong>日志被清</strong>：入侵后的标准动作，所以要实时外送到日志服务器</li><li><strong>只留 7 天</strong>：等保要求 6 个月，实际排查也常需要回溯更久</li><li><strong>反向代理加了一层</strong>：真实 IP 在 <code>X-Forwarded-For</code> 里，直接统计会全算成代理 IP</li><li><strong>日志级别不够</strong>：只记 200 不记 404，扫描就看不见</li></ul><h2 id=从日志到结论>从日志到结论</h2><p>日志只能给可疑，定论要结合另外两样：<strong>服务器上的文件（webshell 是否存在）</strong>、<strong>流量设备上的原始报文（payload 到底是什么）</strong>。三者对上，才算证据链完整。</p></div><footer class=art__foot><div class=art__meta2><span class=art__meta2-k>难度</span><span class="badge diff-4">进阶</span></div><div class=art__lic><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
+<span>本站内容仅用于授权测试环境下的安全学习。转载需署名作者并注明出处。</span></div><p class=art__lastmod>最后更新于 2026-11-29 00:10</p><nav class=art__nav aria-label=前后篇><a class=navcard href=/p/751088153/><span class=navcard__d>前一篇</span>
+<span class=navcard__t>API 安全测试：从 Swagger 泄露到越权批量</span>
+</a><a class="navcard navcard--next" href=/p/751088089/><span class=navcard__d>后一篇</span>
+<span class=navcard__t>Burp Suite 基础（代理拦截与 HTTPS 解密）</span></a></nav></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>7</span></p><nav class=toc__list><a class=toc__link href=#%e9%bb%98%e8%ae%a4%e6%97%a5%e5%bf%97%e9%87%8c%e8%83%bd%e7%9c%8b%e5%87%ba%e4%bb%80%e4%b9%88 data-toc-target=默认日志里能看出什么 aria-current=true><span class=toc__no>01</span>
+<span class=toc__txt>默认日志里能看出什么</span>
+</a><a class=toc__link href=#%e5%85%ad%e4%b8%aa%e5%bf%85%e7%9c%8b%e7%bb%b4%e5%ba%a6 data-toc-target=六个必看维度><span class=toc__no>02</span>
+<span class=toc__txt>六个必看维度</span>
+</a><a class=toc__link href=#%e4%ba%94%e7%b1%bb%e6%94%bb%e5%87%bb%e7%9a%84%e6%97%a5%e5%bf%97%e9%95%bf%e7%9b%b8 data-toc-target=五类攻击的日志长相><span class=toc__no>03</span>
+<span class=toc__txt>五类攻击的日志长相</span>
+</a><a class=toc__link href=#%e5%b8%b8%e7%94%a8%e5%91%bd%e4%bb%a4%e8%83%bd%e7%9b%b4%e6%8e%a5%e8%b7%91 data-toc-target=常用命令能直接跑><span class=toc__no>04</span>
+<span class=toc__txt>常用命令（能直接跑）</span>
+</a><a class=toc__link href=#%e5%88%a4%e6%96%ad%e8%a6%81%e7%9c%8b%e4%b8%8a%e4%b8%8b%e6%96%87%e4%b8%8d%e8%a6%81%e7%9c%8b%e5%8d%95%e6%9d%a1 data-toc-target=判断要看上下文不要看单条><span class=toc__no>05</span>
+<span class=toc__txt>判断要看上下文，不要看单条</span>
+</a><a class=toc__link href=#%e6%97%a5%e5%bf%97%e6%9c%ac%e8%ba%ab%e7%9a%84%e5%9d%91 data-toc-target=日志本身的坑><span class=toc__no>06</span>
+<span class=toc__txt>日志本身的坑</span>
+</a><a class=toc__link href=#%e4%bb%8e%e6%97%a5%e5%bf%97%e5%88%b0%e7%bb%93%e8%ae%ba data-toc-target=从日志到结论><span class=toc__no>07</span>
+<span class=toc__txt>从日志到结论</span></a></nav></aside></div><footer class=foot><div class=foot__flow aria-hidden=true><span class=foot__flow-line></span></div><div class=foot__in><div class=foot__row><div class=foot__brand><img class=foot__av src=/img/avatar_hu_14e84bd5e4565321.jpg width=36 height=36 alt><div class=foot__brandtxt><p class=foot__n>SoulJian</p><p class=foot__quote>人生所有的痛苦，皆来自于我执</p></div></div><nav class=foot__nav aria-label=页脚导航><a href=/notes/>笔记</a>
 <a href=/work/>作品</a>
 <a href=/commands/>速查</a>
 <a href=/about/>关于</a>

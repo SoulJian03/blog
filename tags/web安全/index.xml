@@ -1,4 +1,74 @@
-<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>Web安全 on SoulJian小站</title><link>https://www.souljian.cn/tags/web%E5%AE%89%E5%85%A8/</link><description>Recent content in Web安全 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 23:10:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/web%E5%AE%89%E5%85%A8/index.xml" rel="self" type="application/rss+xml"/><item><title>API 安全测试：从 Swagger 泄露到越权批量</title><link>https://www.souljian.cn/p/751088153/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088153/</guid><description>&lt;h2 id="api-和-web-测试最大的差别"&gt;API 和 Web 测试最大的差别
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>Web安全 on SoulJian小站</title><link>https://www.souljian.cn/tags/web%E5%AE%89%E5%85%A8/</link><description>Recent content in Web安全 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sun, 29 Nov 2026 00:10:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/web%E5%AE%89%E5%85%A8/index.xml" rel="self" type="application/rss+xml"/><item><title>access.log 找攻击痕迹：六个必看字段与五类模式</title><link>https://www.souljian.cn/p/751088149/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088149/</guid><description>&lt;h2 id="默认日志里能看出什么"&gt;默认日志里能看出什么
+&lt;/h2&gt;&lt;p&gt;一条 Nginx access.log 就是七个字段：IP、时间、方法+路径、状态码、响应大小、Referer、UA。&lt;strong&gt;信息量比想象的大&lt;/strong&gt;，关键是组合看。&lt;/p&gt;
+&lt;h2 id="六个必看维度"&gt;六个必看维度
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;维度&lt;/th&gt;
+&lt;th&gt;异常特征&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;状态码&lt;/td&gt;
+&lt;td&gt;大量 404（扫描）、200 但路径奇怪（webshell）、401/403 集中（爆破）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;请求路径&lt;/td&gt;
+&lt;td&gt;带 &lt;code&gt;../&lt;/code&gt;、&lt;code&gt;select&lt;/code&gt;、&lt;code&gt;union&lt;/code&gt;、&lt;code&gt;${&lt;/code&gt;、&lt;code&gt;.php&lt;/code&gt; 但站点是 Java&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;UA&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;sqlmap&lt;/code&gt;、&lt;code&gt;nikto&lt;/code&gt;、&lt;code&gt;python-requests&lt;/code&gt;、空 UA、与浏览器不符&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;请求长度&lt;/td&gt;
+&lt;td&gt;POST body 异常大（上传/注入 payload）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;频率&lt;/td&gt;
+&lt;td&gt;同一 IP 每秒几十次（爆破、扫描）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;时间分布&lt;/td&gt;
+&lt;td&gt;凌晨 2–5 点的集中访问&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="五类攻击的日志长相"&gt;五类攻击的日志长相
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;目录扫描&lt;/strong&gt;：同一 IP 短时间大量 404，路径是字典词（&lt;code&gt;admin&lt;/code&gt;、&lt;code&gt;backup.zip&lt;/code&gt;、&lt;code&gt;.git&lt;/code&gt;）。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;SQL 注入&lt;/strong&gt;：路径里带 &lt;code&gt;'&lt;/code&gt;、&lt;code&gt;and&lt;/code&gt;、&lt;code&gt;union&lt;/code&gt;、&lt;code&gt;sleep&lt;/code&gt;，状态码 200 或 500，响应长度异常。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;WebShell 访问&lt;/strong&gt;：一个不存在的路径被反复 POST，200 且响应体很小。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;文件上传&lt;/strong&gt;：&lt;code&gt;POST /upload&lt;/code&gt; 后紧跟着访问上传目录里的 &lt;code&gt;.php&lt;/code&gt;、&lt;code&gt;.jsp&lt;/code&gt;。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;越权/遍历&lt;/strong&gt;：路径里 id 连续递增（&lt;code&gt;/user/1&lt;/code&gt;、&lt;code&gt;/user/2&lt;/code&gt;），来自同一 UA。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="常用命令能直接跑"&gt;常用命令（能直接跑）
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt; 1&lt;/span&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 1. 状态码分布&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt; 2&lt;/span&gt;&lt;span class="cl"&gt;awk &lt;span class="s1"&gt;&amp;#39;{print $9}&amp;#39;&lt;/span&gt; access.log &lt;span class="p"&gt;|&lt;/span&gt; sort &lt;span class="p"&gt;|&lt;/span&gt; uniq -c &lt;span class="p"&gt;|&lt;/span&gt; sort -rn &lt;span class="p"&gt;|&lt;/span&gt; head
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt; 3&lt;/span&gt;&lt;span class="cl"&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt; 4&lt;/span&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 2. 访问量 Top IP&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt; 5&lt;/span&gt;&lt;span class="cl"&gt;awk &lt;span class="s1"&gt;&amp;#39;{print $1}&amp;#39;&lt;/span&gt; access.log &lt;span class="p"&gt;|&lt;/span&gt; sort &lt;span class="p"&gt;|&lt;/span&gt; uniq -c &lt;span class="p"&gt;|&lt;/span&gt; sort -rn &lt;span class="p"&gt;|&lt;/span&gt; head -20
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt; 6&lt;/span&gt;&lt;span class="cl"&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt; 7&lt;/span&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 3. 可疑 UA&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt; 8&lt;/span&gt;&lt;span class="cl"&gt;grep -Ei &lt;span class="s2"&gt;&amp;#34;sqlmap|nikto|nmap|python-requests|curl&amp;#34;&lt;/span&gt; access.log &lt;span class="p"&gt;|&lt;/span&gt; head
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt; 9&lt;/span&gt;&lt;span class="cl"&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;10&lt;/span&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 4. 路径里带敏感关键字&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;11&lt;/span&gt;&lt;span class="cl"&gt;grep -Ei &lt;span class="s2"&gt;&amp;#34;union|select|\.\./|%27|base64&amp;#34;&lt;/span&gt; access.log &lt;span class="p"&gt;|&lt;/span&gt; head -50
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;12&lt;/span&gt;&lt;span class="cl"&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;13&lt;/span&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 5. 同一 IP 的 POST&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;14&lt;/span&gt;&lt;span class="cl"&gt;awk &lt;span class="s1"&gt;&amp;#39;$6 ~ /POST/ {print $1}&amp;#39;&lt;/span&gt; access.log &lt;span class="p"&gt;|&lt;/span&gt; sort &lt;span class="p"&gt;|&lt;/span&gt; uniq -c &lt;span class="p"&gt;|&lt;/span&gt; sort -rn &lt;span class="p"&gt;|&lt;/span&gt; head&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;h2 id="判断要看上下文不要看单条"&gt;判断要看上下文，不要看单条
+&lt;/h2&gt;&lt;p&gt;单条 &lt;code&gt;404 /admin&lt;/code&gt; 谁都会访问。要看的是：&lt;strong&gt;同一 IP 在 10 分钟内请求了 200 个不存在的路径&lt;/strong&gt;。所以分析顺序永远是按 IP 聚合 → 看时间窗 → 看路径序列。&lt;/p&gt;
+&lt;h2 id="日志本身的坑"&gt;日志本身的坑
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;日志被清&lt;/strong&gt;：入侵后的标准动作，所以要实时外送到日志服务器&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;只留 7 天&lt;/strong&gt;：等保要求 6 个月，实际排查也常需要回溯更久&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;反向代理加了一层&lt;/strong&gt;：真实 IP 在 &lt;code&gt;X-Forwarded-For&lt;/code&gt; 里，直接统计会全算成代理 IP&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;日志级别不够&lt;/strong&gt;：只记 200 不记 404，扫描就看不见&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="从日志到结论"&gt;从日志到结论
+&lt;/h2&gt;&lt;p&gt;日志只能给可疑，定论要结合另外两样：&lt;strong&gt;服务器上的文件（webshell 是否存在）&lt;/strong&gt;、&lt;strong&gt;流量设备上的原始报文（payload 到底是什么）&lt;/strong&gt;。三者对上，才算证据链完整。&lt;/p&gt;</description></item><item><title>API 安全测试：从 Swagger 泄露到越权批量</title><link>https://www.souljian.cn/p/751088153/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088153/</guid><description>&lt;h2 id="api-和-web-测试最大的差别"&gt;API 和 Web 测试最大的差别
 &lt;/h2&gt;&lt;p&gt;Web 靠页面和表单，API 靠接口清单和参数。&lt;strong&gt;先拿到接口清单，测试才有方向。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="六个必查点"&gt;六个必查点
 &lt;/h2&gt;&lt;table&gt;
@@ -791,6 +861,103 @@
 &lt;li&gt;日常抓包改包、插件生态、社区教程：Burp 更成熟。&lt;/li&gt;
 &lt;li&gt;国产化环境、要中文界面、要和 yak 脚本引擎联动、团队协作分发插件：Yakit 更顺。&lt;/li&gt;
 &lt;li&gt;两个都装不冲突，端口错开就行（Burp 8080，Yakit 8083）。&lt;/li&gt;
+&lt;/ul&gt;</description></item><item><title>代码审计入门：先找入口，再顺数据流</title><link>https://www.souljian.cn/p/751088151/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088151/</guid><description>&lt;h2 id="方法和读代码不一样"&gt;方法和读代码不一样
+&lt;/h2&gt;&lt;p&gt;不要从第一行读到最后一行。正确做法是&lt;strong&gt;反向&lt;/strong&gt;：先列出外部可控的输入，再顺着数据流看它最后流到了哪个危险函数。&lt;/p&gt;
+&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;入口（$_GET/$_POST/Header/文件） → 过滤/转义 → sink（SQL/exec/include/反序列化）&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;这条链上&lt;strong&gt;任何一个环节缺失，就是漏洞&lt;/strong&gt;。&lt;/p&gt;
+&lt;h2 id="第一步列入口"&gt;第一步：列入口
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;语言&lt;/th&gt;
+&lt;th&gt;入口&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;PHP&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;$_GET&lt;/code&gt;、&lt;code&gt;$_POST&lt;/code&gt;、&lt;code&gt;$_REQUEST&lt;/code&gt;、&lt;code&gt;$_COOKIE&lt;/code&gt;、&lt;code&gt;$_FILES&lt;/code&gt;、&lt;code&gt;php://input&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Java&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;@RequestParam&lt;/code&gt;、&lt;code&gt;@PathVariable&lt;/code&gt;、&lt;code&gt;getParameter&lt;/code&gt;、&lt;code&gt;getHeader&lt;/code&gt;、&lt;code&gt;MultipartFile&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Python&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;request.args&lt;/code&gt;、&lt;code&gt;request.form&lt;/code&gt;、&lt;code&gt;request.json&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="第二步找-sink"&gt;第二步：找 sink
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;类型&lt;/th&gt;
+&lt;th&gt;PHP&lt;/th&gt;
+&lt;th&gt;Java&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;SQL 注入&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;mysql_query&lt;/code&gt;、&lt;code&gt;PDO::query&lt;/code&gt; 拼串、&lt;code&gt;whereRaw&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;Statement.execute&lt;/code&gt; 拼串、&lt;code&gt;JdbcTemplate&lt;/code&gt; 拼 SQL&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;命令执行&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;system&lt;/code&gt;、&lt;code&gt;exec&lt;/code&gt;、&lt;code&gt;shell_exec&lt;/code&gt;、&lt;code&gt;popen&lt;/code&gt;、反引号&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;Runtime.exec&lt;/code&gt;、&lt;code&gt;ProcessBuilder&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;代码执行&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;eval&lt;/code&gt;、&lt;code&gt;assert&lt;/code&gt;、&lt;code&gt;create_function&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;脚本引擎、&lt;code&gt;SpEL&lt;/code&gt;、&lt;code&gt;OGNL&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;文件包含/读写&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;include&lt;/code&gt;、&lt;code&gt;require&lt;/code&gt;、&lt;code&gt;file_get_contents&lt;/code&gt;、&lt;code&gt;fopen&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;FileInputStream&lt;/code&gt;、&lt;code&gt;Files.read&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;反序列化&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;unserialize&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;ObjectInputStream.readObject&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;XSS&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;echo&lt;/code&gt; 未转义&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;@ResponseBody&lt;/code&gt; 拼 HTML、模板原样输出&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="第三步看过滤是不是真的有效"&gt;第三步：看过滤是不是真的有效
+&lt;/h2&gt;&lt;p&gt;三种假过滤：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;只在前端过滤&lt;/strong&gt;：抓包就绕&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;黑名单&lt;/strong&gt;：永远列不全（&lt;code&gt;&amp;lt;script&amp;gt;&lt;/code&gt; 禁了还有 &lt;code&gt;onerror&lt;/code&gt;）&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;过滤一次但解码两次&lt;/strong&gt;：&lt;code&gt;urldecode&lt;/code&gt; 之后再用，等于没过滤&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;判断标准：&lt;strong&gt;过滤之后是否还有可执行的形态&lt;/strong&gt;。&lt;/p&gt;
+&lt;h2 id="工具怎么用"&gt;工具怎么用
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Semgrep&lt;/strong&gt;：规则化，适合团队统一，误报可控&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;CodeQL&lt;/strong&gt;：数据流分析强，适合 Java/Go，学习成本高&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;商业工具&lt;/strong&gt;：报告好看，误报多&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;手工 + grep&lt;/strong&gt;：小项目最快，&lt;code&gt;grep -rn &amp;quot;eval(&amp;quot; .&lt;/code&gt; 一条命令就能筛&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;工具只把候选点列出来，&lt;strong&gt;能不能利用必须手工确认&lt;/strong&gt;。&lt;/p&gt;
+&lt;h2 id="一条入门路径"&gt;一条入门路径
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;找一个开源 CMS，从入口页顺着看一遍&lt;/li&gt;
+&lt;li&gt;只跟一条链：&lt;code&gt;$_GET['id']&lt;/code&gt; → SQL&lt;/li&gt;
+&lt;li&gt;再看第二条：上传 → 保存路径 → 是否可执行&lt;/li&gt;
+&lt;li&gt;熟悉后再上 CodeQL&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="常见误解"&gt;常见误解
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;用了框架就安全：ORM 也能被 &lt;code&gt;whereRaw&lt;/code&gt; 拼串毁掉。&lt;/li&gt;
+&lt;li&gt;有 WAF 就够：审计看的是代码，WAF 在运行时才生效。&lt;/li&gt;
+&lt;li&gt;工具扫完就完事：工具不判业务逻辑，越权和流程绕过它一律看不到。&lt;/li&gt;
 &lt;/ul&gt;</description></item><item><title>代码执行与命令执行（RCE）：区别、入口与检测</title><link>https://www.souljian.cn/p/751088128/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088128/</guid><description>&lt;p&gt;很多人把&amp;quot;命令执行&amp;quot;和&amp;quot;代码执行&amp;quot;当同一个词用，实际是两个不同的入口：&lt;strong&gt;命令执行是用户输入拼进了 shell，代码执行是用户输入拼进了解释器&lt;/strong&gt;。结果都叫 RCE，但检测规则、白盒审计的关注点、防御手段都不一样。&lt;/p&gt;
 &lt;p&gt;命令拼接那条链的细节在《&lt;a class="link" href="https://www.souljian.cn/p/751088110/" &gt;命令注入原理与防御&lt;/a&gt;》里，这篇只讲怎么区分和两类入口怎么找。&lt;/p&gt;
 &lt;h2 id="一先分清两条完全不同的链"&gt;一、先分清：两条完全不同的链
@@ -944,7 +1111,88 @@
 &lt;li&gt;反序列化：服务端不开 AutoType（Fastjson 的 &lt;code&gt;safeMode&lt;/code&gt;），绝不反序列化不可信输入&lt;/li&gt;
 &lt;/ul&gt;
 &lt;h2 id="小结"&gt;小结
-&lt;/h2&gt;&lt;p&gt;判 RCE 只需回答两个问题：&lt;strong&gt;输入是进了 shell 还是进了解释器&lt;/strong&gt;——进 shell 的查参数拼接，进解释器的查动态求值与模板语法。一个算术表达式（&lt;code&gt;{{7*7}}&lt;/code&gt;）就能把后者试出来，比发一条反弹 shell 干净也快得多。&lt;/p&gt;</description></item><item><title>命令注入原理与防御</title><link>https://www.souljian.cn/p/751088110/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088110/</guid><description>&lt;h2 id="一原理"&gt;一、原理
+&lt;/h2&gt;&lt;p&gt;判 RCE 只需回答两个问题：&lt;strong&gt;输入是进了 shell 还是进了解释器&lt;/strong&gt;——进 shell 的查参数拼接，进解释器的查动态求值与模板语法。一个算术表达式（&lt;code&gt;{{7*7}}&lt;/code&gt;）就能把后者试出来，比发一条反弹 shell 干净也快得多。&lt;/p&gt;</description></item><item><title>登录窗口怎么测：八个检查点</title><link>https://www.souljian.cn/p/751088188/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088188/</guid><description>&lt;h2 id="为什么先看登录框"&gt;为什么先看登录框
+&lt;/h2&gt;&lt;p&gt;登录框是任何人都能合法发请求的地方，也是业务方最常自己写逻辑的地方。它同时暴露认证、会话、跳转三套逻辑。&lt;/p&gt;
+&lt;h2 id="八个检查点"&gt;八个检查点
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;检查点&lt;/th&gt;
+&lt;th&gt;怎么测&lt;/th&gt;
+&lt;th&gt;命中后的价值&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;默认/弱口令&lt;/td&gt;
+&lt;td&gt;常见口令表跑一轮；查厂商默认账号&lt;/td&gt;
+&lt;td&gt;直接进后台&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;万能密钥&lt;/td&gt;
+&lt;td&gt;口令位置试 &lt;code&gt;' or 1=1--&lt;/code&gt;、&lt;code&gt;admin'--&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;SQL 注入或逻辑绕过&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;参数注入&lt;/td&gt;
+&lt;td&gt;用户名/口令分别注入，看报错与盲注差异&lt;/td&gt;
+&lt;td&gt;拖库&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;爆破与锁定&lt;/td&gt;
+&lt;td&gt;连错 10 次看是否锁定、是否只按 IP 限&lt;/td&gt;
+&lt;td&gt;无限爆破&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;验证码&lt;/td&gt;
+&lt;td&gt;空验证码、重复验证码、前端校验&lt;/td&gt;
+&lt;td&gt;爆破前置被破&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;记住我 / token&lt;/td&gt;
+&lt;td&gt;Cookie 里是否明文存用户名、token 可预测&lt;/td&gt;
+&lt;td&gt;免密登录&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;登录后跳转&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;redirect=&lt;/code&gt;、&lt;code&gt;returnUrl=&lt;/code&gt; 改成外站&lt;/td&gt;
+&lt;td&gt;钓鱼、token 泄露&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;多角色越权&lt;/td&gt;
+&lt;td&gt;用普通账号直接登录管理入口&lt;/td&gt;
+&lt;td&gt;垂直越权&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="判万能密钥是不是真有洞"&gt;判万能密钥是不是真有洞
+&lt;/h2&gt;&lt;p&gt;只回登录成功页不等于通。要看三件事：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;是否真的进了内页（能访问需要登录的页面）&lt;/li&gt;
+&lt;li&gt;是否有会话 Cookie 下发&lt;/li&gt;
+&lt;li&gt;退出后重新请求，会话是否失效&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;第一条满足、第二条没有，多半是假的成功页。&lt;/p&gt;
+&lt;h2 id="爆破怎么测才合规"&gt;爆破怎么测才合规
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;只看机制，不做大量请求&lt;/strong&gt;：先测连续失败是否锁定/延迟，用 5–10 次就够判断&lt;/li&gt;
+&lt;li&gt;生产环境不要真跑字典，这属于影响业务&lt;/li&gt;
+&lt;li&gt;结论写「存在无限制爆破风险」，而不是「已爆破成功」&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="常见问题组合"&gt;常见问题组合
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;验证码前端校验 + 无锁定&lt;/strong&gt;：等于可以无限爆破&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;错误提示区分用户不存在/口令错&lt;/strong&gt;：可枚举账号&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;登录成功返回 token 在 URL&lt;/strong&gt;：token 会进日志和 Referer&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="修法"&gt;修法
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;口令统一走参数化查询，错误提示统一&lt;/li&gt;
+&lt;li&gt;失败计数按账号 + IP 双维度，超阈值锁定或加验证码&lt;/li&gt;
+&lt;li&gt;验证码服务端校验，一次性&lt;/li&gt;
+&lt;li&gt;登录后跳转只允许白名单内地址&lt;/li&gt;
+&lt;li&gt;会话 token 用强随机，登录后重新签发&lt;/li&gt;
+&lt;/ol&gt;</description></item><item><title>命令注入原理与防御</title><link>https://www.souljian.cn/p/751088110/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088110/</guid><description>&lt;h2 id="一原理"&gt;一、原理
 &lt;/h2&gt;&lt;p&gt;命令注入的本质是：用户输入拼接到操作系统命令中，被 shell 当作命令执行。&lt;/p&gt;
 &lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;1&lt;/span&gt;&lt;span class="cl"&gt;正常代码：
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;2&lt;/span&gt;&lt;span class="cl"&gt; $ip = $_GET[&amp;#39;ip&amp;#39;];
@@ -1013,7 +1261,145 @@
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;15&lt;/span&gt;&lt;span class="cl"&gt; 禁止 sudo / 敏感命令执行权限
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;16&lt;/span&gt;&lt;span class="cl"&gt; 防火墙限制出站连接&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
 &lt;h2 id="七小结"&gt;七、小结
-&lt;/h2&gt;&lt;p&gt;命令注入的危害比 SQL 注入更直接——能直接执行操作系统命令。防御核心是&lt;strong&gt;不要拼接用户输入到系统命令中&lt;/strong&gt;，使用参数化 API（如 subprocess.run 列表模式）代替字符串拼接。&lt;/p&gt;</description></item><item><title>业务逻辑漏洞：六个最容易出事的点</title><link>https://www.souljian.cn/p/751088131/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088131/</guid><description>&lt;h2 id="它和技术漏洞的区别"&gt;它和&amp;quot;技术漏洞&amp;quot;的区别
+&lt;/h2&gt;&lt;p&gt;命令注入的危害比 SQL 注入更直接——能直接执行操作系统命令。防御核心是&lt;strong&gt;不要拼接用户输入到系统命令中&lt;/strong&gt;，使用参数化 API（如 subprocess.run 列表模式）代替字符串拼接。&lt;/p&gt;</description></item><item><title>渗透思路：一个站从入口到后台的检查顺序</title><link>https://www.souljian.cn/p/751088130/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088130/</guid><description>&lt;h2 id="顺序比工具重要"&gt;顺序比工具重要
+&lt;/h2&gt;&lt;p&gt;新手的问题是上来就扫，老手的问题是扫完不知道下一步。这条顺序按成本最低、收益最高来排。&lt;/p&gt;
+&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;① 认资产 → ② 认技术栈 → ③ 找入口 → ④ 验证 → ⑤ 定级 → ⑥ 报告&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;h2 id="-认资产"&gt;① 认资产
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;主域、子域、端口、指纹（详见《信息收集的顺序》一篇）&lt;/li&gt;
+&lt;li&gt;判断哪些是同一个系统：同一套模板、同一个登录页、同样的报错页&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;产出：一张资产表。没有这张表，后面的发现没法归类。&lt;/p&gt;
+&lt;h2 id="-认技术栈"&gt;② 认技术栈
+&lt;/h2&gt;&lt;p&gt;看三处就够：响应头（&lt;code&gt;Server&lt;/code&gt;、&lt;code&gt;X-Powered-By&lt;/code&gt;）、报错页、静态资源路径（&lt;code&gt;/static/js/app.xxx.js&lt;/code&gt;）。&lt;/p&gt;
+&lt;p&gt;技术栈决定哪个漏洞库有意义：Struts2 项目才去翻 S2，Spring 项目才看 Actuator，ThinkPHP 才看 &lt;code&gt;?s=&lt;/code&gt;。&lt;/p&gt;
+&lt;h2 id="-找入口按性价比排"&gt;③ 找入口（按性价比排）
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;入口&lt;/th&gt;
+&lt;th&gt;为什么优先&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;登录框&lt;/td&gt;
+&lt;td&gt;谁都能访问，逻辑最常自己写&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;上传点&lt;/td&gt;
+&lt;td&gt;直通 getshell&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;搜索/查询参数&lt;/td&gt;
+&lt;td&gt;直通注入&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;API 文档（swagger/actuator）&lt;/td&gt;
+&lt;td&gt;直接给出全部接口&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;老版本页面、测试环境&lt;/td&gt;
+&lt;td&gt;常年没人维护&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;第三方组件版本&lt;/td&gt;
+&lt;td&gt;一个 CVE 打一片&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="-验证只做无害动作"&gt;④ 验证（只做无害动作）
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;注入：布尔差异或时间差，不拖库&lt;/li&gt;
+&lt;li&gt;XSS：弹窗，不偷 Cookie&lt;/li&gt;
+&lt;li&gt;上传：传一个只打印 &lt;code&gt;id&lt;/code&gt; 的文件，不传真木马&lt;/li&gt;
+&lt;li&gt;SSRF：回连自己的服务器，不打内网业务&lt;/li&gt;
+&lt;li&gt;越权：两个自己的账号互换，不看真实用户数据&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;这一步的纪律比技术重要：&lt;strong&gt;验证的目的是证明存在，不是用到底&lt;/strong&gt;。&lt;/p&gt;
+&lt;h2 id="-定级"&gt;⑤ 定级
+&lt;/h2&gt;&lt;p&gt;按能造成什么定，不按用了什么手法定。同一个未授权，能读配置就是高危，只能读版本号就是低危。&lt;/p&gt;
+&lt;h2 id="-报告"&gt;⑥ 报告
+&lt;/h2&gt;&lt;p&gt;一条发现写四件事：位置（URL/参数）、复现步骤（能照做）、影响（能拿到什么）、修复建议（具体到代码/配置）。&lt;/p&gt;
+&lt;h2 id="什么时候该停"&gt;什么时候该停
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;打到了但影响业务（页面 500、服务重启）→ 立刻停，记录时间点&lt;/li&gt;
+&lt;li&gt;发现真实用户数据 → 不继续翻，只截一条做证据&lt;/li&gt;
+&lt;li&gt;摸到内网 → 不横向，报告里写明可进一步&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="一条经验"&gt;一条经验
+&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;一个站的深度，取决于它的入口有多好&lt;/strong&gt;。入口差的时候，把时间花在资产梳理上比死磕一个点更值。&lt;/p&gt;</description></item><item><title>输入框怎么测：从反射到存储的完整检查表</title><link>https://www.souljian.cn/p/751088189/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088189/</guid><description>&lt;h2 id="先判断输入去哪了"&gt;先判断输入去哪了
+&lt;/h2&gt;&lt;p&gt;同一个输入框，测什么取决于它最终被送到哪里：&lt;/p&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;流向&lt;/th&gt;
+&lt;th&gt;该测什么&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;拼进 HTML 回显&lt;/td&gt;
+&lt;td&gt;XSS&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;拼进 SQL&lt;/td&gt;
+&lt;td&gt;SQL 注入&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;拼进系统命令&lt;/td&gt;
+&lt;td&gt;命令注入&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;拼进模板&lt;/td&gt;
+&lt;td&gt;SSTI&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;拼进 URL 去请求&lt;/td&gt;
+&lt;td&gt;SSRF&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;拼进文件路径&lt;/td&gt;
+&lt;td&gt;目录穿越 / LFI&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;拼进 LDAP / XPath&lt;/td&gt;
+&lt;td&gt;注入&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;拼进反序列化&lt;/td&gt;
+&lt;td&gt;反序列化&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;第一步不是发 payload，是&lt;strong&gt;先观察回显与报错&lt;/strong&gt;：输入 &lt;code&gt;aaa'bbb&lt;/code&gt; 这类特殊字符，看页面报什么错、回显成什么样。报错里出现 &lt;code&gt;SQL syntax&lt;/code&gt;、&lt;code&gt;Path&lt;/code&gt;、&lt;code&gt;stack trace&lt;/code&gt;，方向就定了。&lt;/p&gt;
+&lt;h2 id="一个输入框的完整检查顺序"&gt;一个输入框的完整检查顺序
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;① 原样回显？ → 找上下文（HTML/属性/JS）→ XSS
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;② 报数据库错？ → SQL 注入
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;③ 报路径/文件错？ → 目录穿越
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;④ 页面请求了外部地址？ → SSRF
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;⑤ 输入被当成模板算？ → SSTI（试 ${7*7}、{{7*7}}）
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;⑥ 什么都没有但行为变化？ → 盲注、时间盲注&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;h2 id="三类常被漏掉的位置"&gt;三类常被漏掉的位置
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;隐藏字段与自定义 Header&lt;/strong&gt;：&lt;code&gt;X-Forwarded-For&lt;/code&gt;、&lt;code&gt;User-Agent&lt;/code&gt;、&lt;code&gt;Referer&lt;/code&gt; 常被直接写进日志或 SQL&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;JSON 里的深层字段&lt;/strong&gt;：只测了最外层，内层字段没测&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;排序/筛选参数&lt;/strong&gt;：&lt;code&gt;orderBy=&lt;/code&gt;、&lt;code&gt;sort=&lt;/code&gt; 常直接拼进 SQL，且很少做校验&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="判断真的存在的标准"&gt;判断真的存在的标准
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;XSS：弹窗&lt;/li&gt;
+&lt;li&gt;SQL 注入：&lt;code&gt;and 1=1&lt;/code&gt; 与 &lt;code&gt;and 1=2&lt;/code&gt; 结果不同，或时间差可复现&lt;/li&gt;
+&lt;li&gt;命令注入：&lt;code&gt;; sleep 3&lt;/code&gt; 造成稳定延迟（不用写文件、不用回连）&lt;/li&gt;
+&lt;li&gt;SSRF：收到自己服务器的回连记录&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;&lt;strong&gt;回显了 payload 不是结论&lt;/strong&gt;，被转义、被过滤都算安全。&lt;/p&gt;
+&lt;h2 id="常见误解"&gt;常见误解
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;加了长度限制就安全：前端限制可以绕过。&lt;/li&gt;
+&lt;li&gt;有 WAF 就不测了：WAF 是绕过题，不是免测题。&lt;/li&gt;
+&lt;li&gt;只测 GET：POST、JSON、Header 全都要测。&lt;/li&gt;
+&lt;/ul&gt;</description></item><item><title>业务逻辑漏洞：六个最容易出事的点</title><link>https://www.souljian.cn/p/751088131/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088131/</guid><description>&lt;h2 id="它和技术漏洞的区别"&gt;它和&amp;quot;技术漏洞&amp;quot;的区别
 &lt;/h2&gt;&lt;p&gt;SQL 注入、XSS 是代码写错了；业务逻辑漏洞是&lt;strong&gt;代码没错，规则能被绕&lt;/strong&gt;。扫描器完全测不到，只能靠理解和推理。&lt;/p&gt;
 &lt;p&gt;判定的唯一标准：&lt;strong&gt;这个操作的结果，业务上应不应该发生&lt;/strong&gt;。&lt;/p&gt;
 &lt;h2 id="六个最容易出事的点"&gt;六个最容易出事的点

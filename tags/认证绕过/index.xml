@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>认证绕过 on SoulJian小站</title><link>https://www.souljian.cn/tags/%E8%AE%A4%E8%AF%81%E7%BB%95%E8%BF%87/</link><description>Recent content in 认证绕过 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sun, 29 Nov 2026 00:10:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/%E8%AE%A4%E8%AF%81%E7%BB%95%E8%BF%87/index.xml" rel="self" type="application/rss+xml"/><item><title>登录窗口怎么测：八个检查点</title><link>https://www.souljian.cn/p/751088188/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088188/</guid><description>&lt;h2 id="为什么先看登录框"&gt;为什么先看登录框
+&lt;/h2&gt;&lt;p&gt;登录框是任何人都能合法发请求的地方，也是业务方最常自己写逻辑的地方。它同时暴露认证、会话、跳转三套逻辑。&lt;/p&gt;
+&lt;h2 id="八个检查点"&gt;八个检查点
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;检查点&lt;/th&gt;
+&lt;th&gt;怎么测&lt;/th&gt;
+&lt;th&gt;命中后的价值&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;默认/弱口令&lt;/td&gt;
+&lt;td&gt;常见口令表跑一轮；查厂商默认账号&lt;/td&gt;
+&lt;td&gt;直接进后台&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;万能密钥&lt;/td&gt;
+&lt;td&gt;口令位置试 &lt;code&gt;' or 1=1--&lt;/code&gt;、&lt;code&gt;admin'--&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;SQL 注入或逻辑绕过&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;参数注入&lt;/td&gt;
+&lt;td&gt;用户名/口令分别注入，看报错与盲注差异&lt;/td&gt;
+&lt;td&gt;拖库&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;爆破与锁定&lt;/td&gt;
+&lt;td&gt;连错 10 次看是否锁定、是否只按 IP 限&lt;/td&gt;
+&lt;td&gt;无限爆破&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;验证码&lt;/td&gt;
+&lt;td&gt;空验证码、重复验证码、前端校验&lt;/td&gt;
+&lt;td&gt;爆破前置被破&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;记住我 / token&lt;/td&gt;
+&lt;td&gt;Cookie 里是否明文存用户名、token 可预测&lt;/td&gt;
+&lt;td&gt;免密登录&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;登录后跳转&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;redirect=&lt;/code&gt;、&lt;code&gt;returnUrl=&lt;/code&gt; 改成外站&lt;/td&gt;
+&lt;td&gt;钓鱼、token 泄露&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;多角色越权&lt;/td&gt;
+&lt;td&gt;用普通账号直接登录管理入口&lt;/td&gt;
+&lt;td&gt;垂直越权&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="判万能密钥是不是真有洞"&gt;判万能密钥是不是真有洞
+&lt;/h2&gt;&lt;p&gt;只回登录成功页不等于通。要看三件事：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;是否真的进了内页（能访问需要登录的页面）&lt;/li&gt;
+&lt;li&gt;是否有会话 Cookie 下发&lt;/li&gt;
+&lt;li&gt;退出后重新请求，会话是否失效&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;第一条满足、第二条没有，多半是假的成功页。&lt;/p&gt;
+&lt;h2 id="爆破怎么测才合规"&gt;爆破怎么测才合规
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;只看机制，不做大量请求&lt;/strong&gt;：先测连续失败是否锁定/延迟，用 5–10 次就够判断&lt;/li&gt;
+&lt;li&gt;生产环境不要真跑字典，这属于影响业务&lt;/li&gt;
+&lt;li&gt;结论写「存在无限制爆破风险」，而不是「已爆破成功」&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="常见问题组合"&gt;常见问题组合
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;验证码前端校验 + 无锁定&lt;/strong&gt;：等于可以无限爆破&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;错误提示区分用户不存在/口令错&lt;/strong&gt;：可枚举账号&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;登录成功返回 token 在 URL&lt;/strong&gt;：token 会进日志和 Referer&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="修法"&gt;修法
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;口令统一走参数化查询，错误提示统一&lt;/li&gt;
+&lt;li&gt;失败计数按账号 + IP 双维度，超阈值锁定或加验证码&lt;/li&gt;
+&lt;li&gt;验证码服务端校验，一次性&lt;/li&gt;
+&lt;li&gt;登录后跳转只允许白名单内地址&lt;/li&gt;
+&lt;li&gt;会话 token 用强随机，登录后重新签发&lt;/li&gt;
+&lt;/ol&gt;</description></item></channel></rss>
