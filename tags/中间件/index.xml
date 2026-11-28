@@ -1,0 +1,178 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>中间件 on SoulJian小站</title><link>https://www.souljian.cn/tags/%E4%B8%AD%E9%97%B4%E4%BB%B6/</link><description>Recent content in 中间件 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 23:45:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/%E4%B8%AD%E9%97%B4%E4%BB%B6/index.xml" rel="self" type="application/rss+xml"/><item><title>IIS 常见漏洞：短文件名、WebDAV 与 PUT</title><link>https://www.souljian.cn/p/751088337/</link><pubDate>Sat, 28 Nov 2026 23:45:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088337/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id="五类常见问题"&gt;五类常见问题
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;问题&lt;/th&gt;
+&lt;th&gt;条件&lt;/th&gt;
+&lt;th&gt;价值&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;短文件名泄露&lt;/td&gt;
+&lt;td&gt;IIS 8.3 名称未禁用&lt;/td&gt;
+&lt;td&gt;枚举目录下文件，辅助爆破&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;WebDAV 写入&lt;/td&gt;
+&lt;td&gt;开了 WebDAV 且允许 PUT&lt;/td&gt;
+&lt;td&gt;直接上传文件&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;PUT/MOVE 方法开放&lt;/td&gt;
+&lt;td&gt;未限制动词&lt;/td&gt;
+&lt;td&gt;写入或改名&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;解析漏洞&lt;/td&gt;
+&lt;td&gt;老版本 + 特定扩展名映射&lt;/td&gt;
+&lt;td&gt;图片当脚本执行&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;目录列表&lt;/td&gt;
+&lt;td&gt;目录浏览开启&lt;/td&gt;
+&lt;td&gt;暴露文件结构&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="短文件名83-格式"&gt;短文件名（8.3 格式）
+&lt;/h2&gt;&lt;p&gt;Windows 会给长文件名生成一个缩写：&lt;code&gt;database_backup_2024.sql&lt;/code&gt; → &lt;code&gt;DATABA~1.SQL&lt;/code&gt;。IIS 对不存在的 &lt;code&gt;~&lt;/code&gt; 文件返回 404，对存在的返回 400，&lt;strong&gt;用状态码差异就能一位位猜出文件名&lt;/strong&gt;。&lt;/p&gt;
+&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;GET /DATABA~1.SQL → 400（存在）
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;GET /DATABA~2.SQL → 404（不存在）&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;这条的价值不是&amp;quot;直接拿到文件&amp;quot;，而是&lt;strong&gt;知道目录里有什么&lt;/strong&gt;：&lt;code&gt;WEB~1.ASP&lt;/code&gt; 说明有 &lt;code&gt;web.config&lt;/code&gt; 之外的配置，&lt;code&gt;BACKUP~1.ZIP&lt;/code&gt; 说明有备份包。&lt;/p&gt;
+&lt;p&gt;禁用方式：&lt;code&gt;fsutil 8dot3name set 1&lt;/code&gt;（全局），或注册表 &lt;code&gt;NtfsDisable8dot3NameCreation = 1&lt;/code&gt;。&lt;/p&gt;
+&lt;h2 id="webdav-与-put"&gt;WebDAV 与 PUT
+&lt;/h2&gt;&lt;p&gt;IIS 默认允许 &lt;code&gt;PUT&lt;/code&gt; 和 &lt;code&gt;DELETE&lt;/code&gt;（WebDAV 模块安装后）。判断：&lt;/p&gt;
+&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;OPTIONS / → 看 Allow 里是否有 PUT、DELETE、PROPFIND
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;PUT /test.txt → 201 Created 即成功&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;写入 &lt;code&gt;.txt&lt;/code&gt; 成功不代表能执行，要进一步看扩展名映射。&lt;strong&gt;很多老系统把 &lt;code&gt;.config&lt;/code&gt;、&lt;code&gt;.asax&lt;/code&gt; 映射到了 aspnet_isapi&lt;/strong&gt;，这时写 &lt;code&gt;.config&lt;/code&gt; 就可能被解析。&lt;/p&gt;
+&lt;h2 id="解析漏洞的两代"&gt;解析漏洞的两代
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;老版 IIS 6&lt;/strong&gt;：&lt;code&gt;/x.asp/1.jpg&lt;/code&gt; 会按 asp 解析。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;IIS 7.x + PHP&lt;/strong&gt;：&lt;code&gt;/x.jpg/x.php&lt;/code&gt; 在 &lt;code&gt;fix_pathinfo=1&lt;/code&gt; 时会被执行。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;判断方式不同，但共同点是&lt;strong&gt;依赖扩展名映射与 pathinfo 配置&lt;/strong&gt;，不是版本漏洞本身。&lt;/p&gt;
+&lt;h2 id="加固清单"&gt;加固清单
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;项&lt;/th&gt;
+&lt;th&gt;做法&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;短文件名&lt;/td&gt;
+&lt;td&gt;关闭 8.3 名称生成&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;危险动词&lt;/td&gt;
+&lt;td&gt;删除 WebDAV 模块或限制 &lt;code&gt;PUT/DELETE&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;目录浏览&lt;/td&gt;
+&lt;td&gt;关闭&amp;quot;目录浏览&amp;quot;功能&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;请求过滤&lt;/td&gt;
+&lt;td&gt;用 &lt;code&gt;requestFiltering&lt;/code&gt; 禁止 &lt;code&gt;.config&lt;/code&gt;、&lt;code&gt;.bak&lt;/code&gt;、&lt;code&gt;.sql&lt;/code&gt; 访问&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;版本&lt;/td&gt;
+&lt;td&gt;及时打补丁，尤其 &lt;code&gt;HTTP.sys&lt;/code&gt; 相关 CVE&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="一个容易忽略的点"&gt;一个容易忽略的点
+&lt;/h2&gt;&lt;p&gt;IIS 的&lt;strong&gt;详细错误页&lt;/strong&gt;会把物理路径、模块名、甚至 SQL 连接串打出来。生产环境必须关掉：&lt;/p&gt;
+&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&amp;lt;httpErrors errorMode=&amp;#34;Custom&amp;#34; existingResponse=&amp;#34;Replace&amp;#34;&amp;gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088336/" &gt;Nginx 配置安全&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088176/" &gt;文件上传：绕过手法与不可执行的落地方式&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088174/" &gt;Windows 提权&lt;/a&gt;&lt;/p&gt;</description></item><item><title>Nginx 配置安全：alias 穿越、CRLF 与解析错位</title><link>https://www.souljian.cn/p/751088336/</link><pubDate>Sat, 28 Nov 2026 23:45:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088336/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id="四类问题全是配置引起的"&gt;四类问题，全是配置引起的
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;问题&lt;/th&gt;
+&lt;th&gt;成因&lt;/th&gt;
+&lt;th&gt;后果&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;alias 目录穿越&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;location /files&lt;/code&gt; 配 &lt;code&gt;alias /data/;&lt;/code&gt; 时路径拼接不当&lt;/td&gt;
+&lt;td&gt;读到 alias 上级目录&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;CRLF 注入&lt;/td&gt;
+&lt;td&gt;配置里把用户输入拼进 header&lt;/td&gt;
+&lt;td&gt;响应头注入、缓存投毒&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;解析错位&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;location ~ \.php$&lt;/code&gt; 与 &lt;code&gt;fastcgi_pass&lt;/code&gt; 配合不当&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;.jpg/x.php&lt;/code&gt; 被当 PHP 执行&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;目录列表&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;autoindex on&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;暴露全部文件名&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;这些都不是 Nginx 的漏洞，是&lt;strong&gt;配置写法&lt;/strong&gt;的问题，所以版本升级解决不了。&lt;/p&gt;
+&lt;h2 id="alias-穿越怎么判断"&gt;alias 穿越怎么判断
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;location /static/ {
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt; alias /var/www/static/;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;}&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;问题出在&lt;strong&gt;末尾斜杠&lt;/strong&gt;：&lt;code&gt;/static/&lt;/code&gt; 配 &lt;code&gt;alias /var/www/static/&lt;/code&gt; 时，请求 &lt;code&gt;/static../etc/passwd&lt;/code&gt; 能跳出目录。正确写法是 &lt;code&gt;location /static/ { alias /var/www/static/; }&lt;/code&gt; 且&lt;strong&gt;两侧斜杠必须一致&lt;/strong&gt;，或者干脆用 &lt;code&gt;root&lt;/code&gt;：&lt;/p&gt;
+&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;location /static/ { root /var/www; } # 实际路径 /var/www/static/&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;&lt;code&gt;root&lt;/code&gt; 会拼上 location 路径，&lt;code&gt;alias&lt;/code&gt; 是直接替换，两者混用是最常见的错误来源。&lt;/p&gt;
+&lt;h2 id="crlf-与缓存投毒"&gt;CRLF 与缓存投毒
+&lt;/h2&gt;&lt;p&gt;如果配置里出现 &lt;code&gt;add_header X-Backend $arg_host;&lt;/code&gt; 这类把查询参数写入响应头的写法，攻击者传 &lt;code&gt;?host=a%0d%0aSet-Cookie:...&lt;/code&gt; 就能注入响应头。配合 CDN 缓存，还能把恶意响应缓存给所有用户。&lt;/p&gt;
+&lt;p&gt;判断方法：请求带 &lt;code&gt;%0d%0a&lt;/code&gt; 的参数，看响应头是否多出字段。&lt;/p&gt;
+&lt;h2 id="解析错位历史问题但仍常见"&gt;解析错位（历史问题，但仍常见）
+&lt;/h2&gt;&lt;p&gt;&lt;code&gt;location ~ \.php$ { fastcgi_pass ... }&lt;/code&gt; 只匹配以 &lt;code&gt;.php&lt;/code&gt; 结尾的 URI。老版本 Nginx + PHP-FPM 存在 &lt;code&gt;cgi.fix_pathinfo=1&lt;/code&gt; 导致的 &lt;code&gt;/upload/x.jpg/x.php&lt;/code&gt; 被执行的问题。修法两条：&lt;code&gt;cgi.fix_pathinfo=0&lt;/code&gt;，以及 &lt;code&gt;location ~ \.php$&lt;/code&gt; 后面加 &lt;code&gt;try_files $uri =404;&lt;/code&gt;。&lt;/p&gt;
+&lt;h2 id="一份可以照着对的安全配置"&gt;一份可以照着对的安全配置
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;项&lt;/th&gt;
+&lt;th&gt;写法&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;隐藏版本&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;server_tokens off;&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;限制方法&lt;/td&gt;
+&lt;td&gt;`if ($request_method !~ ^(GET&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;禁止列目录&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;autoindex off;&lt;/code&gt;（默认就是 off，别手动打开）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;上传目录不解析&lt;/td&gt;
+&lt;td&gt;单独 location，只允许静态返回&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;敏感路径&lt;/td&gt;
+&lt;td&gt;`location ~ /.(git&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;请求体限制&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;client_max_body_size 10m;&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="怎么自查"&gt;怎么自查
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;nginx -t &lt;span class="c1"&gt;# 语法检查&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;grep -rn &lt;span class="s2"&gt;&amp;#34;alias&amp;#34;&lt;/span&gt; /etc/nginx &lt;span class="c1"&gt;# 逐个核对斜杠&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;grep -rn &lt;span class="s2"&gt;&amp;#34;autoindex on&amp;#34;&lt;/span&gt; &lt;span class="c1"&gt;# 是否有人打开&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;grep -rn &lt;span class="s2"&gt;&amp;#34;add_header.*\$arg&amp;#34;&lt;/span&gt; &lt;span class="c1"&gt;# 是否把参数写进头&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;四条 grep 基本能覆盖上面四类问题的大部分实例。&lt;/p&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088168/" &gt;WAF 原理&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088337/" &gt;IIS 常见漏洞&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088305/" &gt;Tomcat AJP&lt;/a&gt;&lt;/p&gt;
+&lt;img src="https://www.souljian.cn/img/nginx-config-pitfalls.svg" alt="Nginx 四类配置问题的成因与正确写法"&gt;</description></item></channel></rss>

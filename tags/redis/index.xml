@@ -1,4 +1,89 @@
-<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>Redis on SoulJian小站</title><link>https://www.souljian.cn/tags/redis/</link><description>Recent content in Redis on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 23:10:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/redis/index.xml" rel="self" type="application/rss+xml"/><item><title>Redis 未授权：四种拿 shell 的方式与配置加固</title><link>https://www.souljian.cn/p/751088136/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088136/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>Redis on SoulJian小站</title><link>https://www.souljian.cn/tags/redis/</link><description>Recent content in Redis on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 23:45:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/redis/index.xml" rel="self" type="application/rss+xml"/><item><title>Redis 主从复制 RCE 与 Lua 沙箱：未授权之外的两种打法</title><link>https://www.souljian.cn/p/751088335/</link><pubDate>Sat, 28 Nov 2026 23:45:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088335/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id="先分清三条路"&gt;先分清三条路
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;路径&lt;/th&gt;
+&lt;th&gt;前提&lt;/th&gt;
+&lt;th&gt;结果&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;写文件&lt;/td&gt;
+&lt;td&gt;未授权 + 有可写目录（Web 根、cron、SSH 公钥）&lt;/td&gt;
+&lt;td&gt;落地 webshell 或命令执行&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;主从复制&lt;/td&gt;
+&lt;td&gt;未授权 + 能出网（或能反向连）&lt;/td&gt;
+&lt;td&gt;加载恶意模块，执行命令&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Lua 沙箱逃逸&lt;/td&gt;
+&lt;td&gt;未授权 + 可执行 &lt;code&gt;EVAL&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;5.1 版本里可绕过沙箱读文件/执行&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;&lt;a class="link" href="https://www.souljian.cn/p/751088136/" &gt;Redis 未授权&lt;/a&gt; 那篇讲的是第一条，这里讲后两条。&lt;/p&gt;
+&lt;h2 id="主从复制-rce-的原理"&gt;主从复制 RCE 的原理
+&lt;/h2&gt;&lt;p&gt;Redis 支持主从同步：从节点连上主节点后，主节点会把 RDB 快照推给它。攻击者扮演&amp;quot;主节点&amp;quot;，把一个&lt;strong&gt;恶意 &lt;code&gt;.so&lt;/code&gt; 模块&lt;/strong&gt;塞进 RDB，从节点加载后 &lt;code&gt;MODULE LOAD&lt;/code&gt; 就执行了任意代码。&lt;/p&gt;
+&lt;p&gt;四步：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;起一个伪造的 Redis 主节点（&lt;code&gt;redis-rogue-server&lt;/code&gt; 这类工具）。&lt;/li&gt;
+&lt;li&gt;让目标 &lt;code&gt;SLAVEOF &amp;lt;你的IP&amp;gt; 6379&lt;/code&gt;。&lt;/li&gt;
+&lt;li&gt;目标同步到恶意 RDB，模块落到磁盘。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;MODULE LOAD /path/exp.so&lt;/code&gt;，然后 &lt;code&gt;system.exec &amp;quot;id&amp;quot;&lt;/code&gt;。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;关键限制：&lt;strong&gt;目标必须能连到你&lt;/strong&gt;。纯内网隔离的环境里，这条链走不通，需要反向或 SSRF 中转（见 &lt;a class="link" href="https://www.souljian.cn/p/751088187/" &gt;SSRF 打 Redis&lt;/a&gt;）。&lt;/p&gt;
+&lt;h2 id="lua-沙箱在什么版本有效"&gt;Lua 沙箱在什么版本有效
+&lt;/h2&gt;&lt;p&gt;Redis 2.6 起支持 &lt;code&gt;EVAL&lt;/code&gt;，早期版本（尤其 2.8/3.x 及部分 5.1 编译环境）存在沙箱逃逸，可通过 &lt;code&gt;string.rep&lt;/code&gt; + &lt;code&gt;loadstring&lt;/code&gt; 之类的组合跳出受限环境。&lt;/p&gt;
+&lt;p&gt;4.0 之后 Lua 沙箱加固，5.0 之后多数逃逸手法失效。所以看到&amp;quot;Lua 沙箱逃逸&amp;quot;的 exp，&lt;strong&gt;先确认 Redis 版本&lt;/strong&gt;，别在 6.x 上白试。&lt;/p&gt;
+&lt;h2 id="版本与暴露面的判断"&gt;版本与暴露面的判断
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;redis-cli -h &amp;lt;ip&amp;gt; -p &lt;span class="m"&gt;6379&lt;/span&gt; ping &lt;span class="c1"&gt;# PONG 即未授权可达&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;redis-cli -h &amp;lt;ip&amp;gt; info server &lt;span class="p"&gt;|&lt;/span&gt; head &lt;span class="c1"&gt;# 版本、运行模式、配置路径&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;redis-cli -h &amp;lt;ip&amp;gt; config get dir &lt;span class="c1"&gt;# 可写目录（决定能否写文件）&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;redis-cli -h &amp;lt;ip&amp;gt; module list &lt;span class="c1"&gt;# 已加载模块&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;&lt;code&gt;config get dir&lt;/code&gt; 是最有价值的一条：它直接告诉你&amp;quot;能不能写文件、写到哪&amp;quot;。&lt;/p&gt;
+&lt;h2 id="防守侧"&gt;防守侧
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;项&lt;/th&gt;
+&lt;th&gt;做法&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;暴露面&lt;/td&gt;
+&lt;td&gt;只监听 127.0.0.1 或内网，禁止公网 6379&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;认证&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;requirepass&lt;/code&gt; 强口令；6.0+ 用 ACL 分权&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;危险命令&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;rename-command&lt;/code&gt; 禁用 &lt;code&gt;CONFIG&lt;/code&gt;、&lt;code&gt;MODULE&lt;/code&gt;、&lt;code&gt;SLAVEOF&lt;/code&gt;、&lt;code&gt;EVAL&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;运行身份&lt;/td&gt;
+&lt;td&gt;用低权限账号跑，别用 root&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;检测&lt;/td&gt;
+&lt;td&gt;监控 &lt;code&gt;SLAVEOF&lt;/code&gt;、&lt;code&gt;MODULE LOAD&lt;/code&gt;、&lt;code&gt;CONFIG SET dir&lt;/code&gt; 的调用&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;最后一条最实用：正常的 Redis 业务几乎不会调用 &lt;code&gt;SLAVEOF&lt;/code&gt; 和 &lt;code&gt;MODULE LOAD&lt;/code&gt;，出现就值得查。&lt;/p&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088136/" &gt;Redis 未授权：四种拿 shell 的方式与配置加固&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088187/" &gt;SSRF 打 Redis&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088334/" &gt;MSSQL 从弱口令到 xp_cmdshell&lt;/a&gt;&lt;/p&gt;
+&lt;blockquote&gt;
+&lt;p&gt;工具出处：&lt;a class="link" href="https://github.com/n0b0dyCN/redis-rogue-server" target="_blank" rel="noopener"
+&gt;redis-rogue-server&lt;/a&gt; · &lt;a class="link" href="https://redis.io/downloads/" target="_blank" rel="noopener"
+&gt;Redis 官方下载&lt;/a&gt;&lt;/p&gt;
+&lt;/blockquote&gt;</description></item><item><title>Redis 未授权：四种拿 shell 的方式与配置加固</title><link>https://www.souljian.cn/p/751088136/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088136/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="为什么-6379-暴露就等于失守"&gt;为什么 6379 暴露就等于失守
 &lt;/h2&gt;&lt;p&gt;Redis 默认不设密码、默认监听所有网卡（老版本 &lt;code&gt;bind 0.0.0.0&lt;/code&gt;、&lt;code&gt;protected-mode no&lt;/code&gt;）。它支持写文件、支持执行 Lua、支持主从复制——这三件事叠加，就能从「能连上」走到「拿 shell」。&lt;/p&gt;
 &lt;p&gt;判法一条命令：&lt;/p&gt;

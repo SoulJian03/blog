@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>Vulhub on SoulJian小站</title><link>https://www.souljian.cn/tags/vulhub/</link><description>Recent content in Vulhub on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 23:45:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/vulhub/index.xml" rel="self" type="application/rss+xml"/><item><title>Docker + Vulhub 靶场：一台机器跑起整套练习环境</title><link>https://www.souljian.cn/p/751088332/</link><pubDate>Sat, 28 Nov 2026 23:45:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088332/</guid><description>&lt;h2 id="为什么用-vulhub"&gt;为什么用 Vulhub
+&lt;/h2&gt;&lt;p&gt;手搭环境最容易死在&amp;quot;版本不对、依赖装不上、配置差一点&amp;quot;。Vulhub 把每套漏洞对应的镜像版本和配置都固化在 &lt;code&gt;docker-compose.yml&lt;/code&gt; 里，&lt;code&gt;docker compose up -d&lt;/code&gt; 就能起，出错也能一键重来。&lt;/p&gt;
+&lt;h2 id="环境要求"&gt;环境要求
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;项&lt;/th&gt;
+&lt;th&gt;建议&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;系统&lt;/td&gt;
+&lt;td&gt;Linux（Ubuntu 22.04 最省事）；macOS/Windows 用 Docker Desktop&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;内存&lt;/td&gt;
+&lt;td&gt;4G 起，起两套环境建议 8G&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;磁盘&lt;/td&gt;
+&lt;td&gt;30G 以上（镜像占空间）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;网络&lt;/td&gt;
+&lt;td&gt;只在本地/内网监听，不要暴露公网&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="装-docker"&gt;装 Docker
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;curl -fsSL https://get.docker.com &lt;span class="p"&gt;|&lt;/span&gt; sh
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;sudo systemctl &lt;span class="nb"&gt;enable&lt;/span&gt; --now docker&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;装完给当前用户加权限，避免每次都 sudo：&lt;/p&gt;
+&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;sudo usermod -aG docker &lt;span class="nv"&gt;$USER&lt;/span&gt; &lt;span class="c1"&gt;# 重新登录后生效&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;h2 id="拉-vulhub"&gt;拉 Vulhub
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;git clone --depth &lt;span class="m"&gt;1&lt;/span&gt; https://github.com/vulhub/vulhub.git
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nb"&gt;cd&lt;/span&gt; vulhub/struts2/s2-045
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;docker compose up -d
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;docker compose ps&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;&lt;code&gt;--depth 1&lt;/code&gt; 只拉最新一层，省一半时间。&lt;code&gt;docker compose ps&lt;/code&gt; 看端口映射，访问 &lt;code&gt;http://&amp;lt;你的IP&amp;gt;:&amp;lt;映射端口&amp;gt;&lt;/code&gt; 即可。&lt;/p&gt;
+&lt;h2 id="三个最容易卡住的地方"&gt;三个最容易卡住的地方
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;端口冲突&lt;/strong&gt;：Vulhub 默认用 8080/8081 等常见端口。改 &lt;code&gt;docker-compose.yml&lt;/code&gt; 里的 &lt;code&gt;&amp;quot;8080:8080&amp;quot;&lt;/code&gt; 为 &lt;code&gt;&amp;quot;18080:8080&amp;quot;&lt;/code&gt; 即可，&lt;strong&gt;只改冒号左边&lt;/strong&gt;。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;镜像拉不动&lt;/strong&gt;：给 Docker 配国内镜像加速，或先 &lt;code&gt;docker pull&lt;/code&gt; 单个基础镜像看网络是否通。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;访问不到&lt;/strong&gt;：确认是 &lt;code&gt;0.0.0.0&lt;/code&gt; 监听、防火墙放通、以及你在同一网段。别一开始就查漏洞，先 &lt;code&gt;curl -I&lt;/code&gt; 看有没有响应。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="清理"&gt;清理
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nb"&gt;cd&lt;/span&gt; vulhub/struts2/s2-045
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;docker compose down &lt;span class="c1"&gt;# 停容器并删&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;docker compose down -v &lt;span class="c1"&gt;# 连数据卷一起删&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;docker image prune -a &lt;span class="c1"&gt;# 清理无用镜像（谨慎：会删所有未使用镜像）&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;&lt;strong&gt;每套环境用完就 down&lt;/strong&gt;，同时开一堆环境最容易把机器拖死。&lt;/p&gt;
+&lt;h2 id="靶场使用的边界"&gt;靶场使用的边界
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;只在&lt;strong&gt;本地或自己的内网&lt;/strong&gt;跑，不要把端口映射到公网。&lt;/li&gt;
+&lt;li&gt;环境里有真实可利用的漏洞，一旦出网就是现成的攻击源，云主机上开靶场要额外注意安全组。&lt;/li&gt;
+&lt;li&gt;练习完记得 &lt;code&gt;down&lt;/code&gt;，别让环境长期挂着。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088333/" &gt;靶场清单与练习路径&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088204/" &gt;Docker 与 K8s 的暴露面&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088325/" &gt;容器逃逸五条路&lt;/a&gt;&lt;/p&gt;
+&lt;blockquote&gt;
+&lt;p&gt;工具出处：&lt;a class="link" href="https://github.com/vulhub/vulhub" target="_blank" rel="noopener"
+&gt;Vulhub&lt;/a&gt; · &lt;a class="link" href="https://get.docker.com/" target="_blank" rel="noopener"
+&gt;Docker 官方安装脚本&lt;/a&gt;&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;img src="https://www.souljian.cn/img/vulhub-lab.svg" alt="Vulhub 靶场：本机 Docker 与练习环境的隔离关系"&gt;</description></item><item><title>靶场清单与练习路径：按漏洞类型选环境</title><link>https://www.souljian.cn/p/751088333/</link><pubDate>Sat, 28 Nov 2026 23:45:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088333/</guid><description>&lt;h2 id="常用靶场对照"&gt;常用靶场对照
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;靶场&lt;/th&gt;
+&lt;th&gt;类型&lt;/th&gt;
+&lt;th&gt;适合练什么&lt;/th&gt;
+&lt;th&gt;难度&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;Vulhub&lt;/td&gt;
+&lt;td&gt;漏洞复现集合&lt;/td&gt;
+&lt;td&gt;单个 CVE 的版本条件与 payload&lt;/td&gt;
+&lt;td&gt;入门&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;DVWA&lt;/td&gt;
+&lt;td&gt;Web 综合&lt;/td&gt;
+&lt;td&gt;SQL 注入、XSS、文件上传的基础手法&lt;/td&gt;
+&lt;td&gt;入门&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;sqli-labs&lt;/td&gt;
+&lt;td&gt;注入专项&lt;/td&gt;
+&lt;td&gt;盲注、报错注入、绕过 WAF&lt;/td&gt;
+&lt;td&gt;入门到进阶&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;upload-labs&lt;/td&gt;
+&lt;td&gt;上传专项&lt;/td&gt;
+&lt;td&gt;后缀、内容、解析、竞争条件&lt;/td&gt;
+&lt;td&gt;入门到进阶&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;XSS-Labs&lt;/td&gt;
+&lt;td&gt;XSS 专项&lt;/td&gt;
+&lt;td&gt;反射/存储/DOM 与各种绕过&lt;/td&gt;
+&lt;td&gt;入门&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;WebGoat&lt;/td&gt;
+&lt;td&gt;综合教学&lt;/td&gt;
+&lt;td&gt;带讲解的业务逻辑与安全编码&lt;/td&gt;
+&lt;td&gt;入门&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Hack The Box / TryHackMe&lt;/td&gt;
+&lt;td&gt;综合靶机&lt;/td&gt;
+&lt;td&gt;完整渗透链（外网到提权）&lt;/td&gt;
+&lt;td&gt;进阶&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;VulnHub&lt;/td&gt;
+&lt;td&gt;综合靶机&lt;/td&gt;
+&lt;td&gt;离线综合练习&lt;/td&gt;
+&lt;td&gt;进阶&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;域环境靶场（GOAD 等）&lt;/td&gt;
+&lt;td&gt;域渗透&lt;/td&gt;
+&lt;td&gt;AD 攻击链、横向、ADCS&lt;/td&gt;
+&lt;td&gt;进阶&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="四段练习路径"&gt;四段练习路径
+&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;第一段：单点复现（2–4 周）&lt;/strong&gt;
+Vulhub 挑 10 个高频漏洞：Struts2、Log4j2、Fastjson、Shiro、WebLogic、ThinkPHP、Tomcat AJP、Redis 未授权、Nacos、Confluence。每个只做三件事：判版本、打最小 payload、写一句&amp;quot;为什么能打通&amp;quot;。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;第二段：Web 分类打法（4–6 周）&lt;/strong&gt;
+DVWA + sqli-labs + upload-labs + XSS-Labs，把注入、上传、XSS、文件包含四类的&lt;strong&gt;手工手法&lt;/strong&gt;过一遍。这一段的目的是形成&amp;quot;看到参数就知道该试什么&amp;quot;的条件反射。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;第三段：完整链路（1–2 月）&lt;/strong&gt;
+HTB/TryHackMe 的 easy 机器，要求自己写完整个流程：信息收集 → 入口 → 提权 → 拿 flag，每一步都记录命令与判断依据。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;第四段：域与内网（2 月+）&lt;/strong&gt;
+GOAD 这类域靶场，练 AD 信息收集、Kerberoast、ACL 滥用、ADCS、横向。这一段最接近真实项目。&lt;/p&gt;
+&lt;h2 id="选择靶场的三个原则"&gt;选择靶场的三个原则
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;能复现的优先&lt;/strong&gt;：环境起不来、版本对不上，练的是耐心不是技术。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;一次只练一个点&lt;/strong&gt;：同时开五个靶场，最后哪个都没打通。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;必须写记录&lt;/strong&gt;：每个靶场留一段&amp;quot;我卡在哪、怎么解决的&amp;quot;，这比打通本身有价值。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="一个现实的提醒"&gt;一个现实的提醒
+&lt;/h2&gt;&lt;p&gt;靶场打多了会产生错觉：真实环境里没有&amp;quot;提示框&amp;quot;、没有&amp;quot;flag 路径&amp;quot;、没有刚好合适的版本。所以靶场之后一定要做&lt;strong&gt;真实授权项目&lt;/strong&gt;或&lt;strong&gt;自己搭的仿真环境&lt;/strong&gt;（一两台 Web + 一台数据库 + 一台域控），落差感才是真正的学习点。&lt;/p&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088332/" &gt;Docker + Vulhub 靶场&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088139/" &gt;一次授权渗透测试的完整流程&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088141/" &gt;OWASP Top 10&lt;/a&gt;&lt;/p&gt;</description></item></channel></rss>

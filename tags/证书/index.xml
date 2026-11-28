@@ -1,4 +1,75 @@
-<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>证书 on SoulJian小站</title><link>https://www.souljian.cn/tags/%E8%AF%81%E4%B9%A6/</link><description>Recent content in 证书 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 21:20:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/%E8%AF%81%E4%B9%A6/index.xml" rel="self" type="application/rss+xml"/><item><title>TLS 握手与证书：抓到一个 HTTPS 连接后看什么</title><link>https://www.souljian.cn/p/751088303/</link><pubDate>Sat, 28 Nov 2026 21:20:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088303/</guid><description>&lt;h2 id="它干什么"&gt;它干什么
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>证书 on SoulJian小站</title><link>https://www.souljian.cn/tags/%E8%AF%81%E4%B9%A6/</link><description>Recent content in 证书 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 22:05:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/%E8%AF%81%E4%B9%A6/index.xml" rel="self" type="application/rss+xml"/><item><title>ADCS 证书攻击：ESC1 到 ESC8 怎么判、怎么打</title><link>https://www.souljian.cn/p/751088313/</link><pubDate>Sat, 28 Nov 2026 22:05:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088313/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id="先理解它在干什么"&gt;先理解它在干什么
+&lt;/h2&gt;&lt;p&gt;ADCS 是域里的证书颁发机构（CA）。域用户可以向 CA 申请证书，证书里带着身份。问题在于：&lt;strong&gt;如果模板允许申请人在证书里指定主体（SAN），那这张证书就等于任意用户的身份凭证&lt;/strong&gt;——包括域控的机器账号。&lt;/p&gt;
+&lt;p&gt;拿到域控机器账号的证书，就能用它申请 Kerberos 票据，直接 DCSync。&lt;/p&gt;
+&lt;h2 id="八类错误配置"&gt;八类错误配置
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;编号&lt;/th&gt;
+&lt;th&gt;条件&lt;/th&gt;
+&lt;th&gt;能拿到谁&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;ESC1&lt;/td&gt;
+&lt;td&gt;模板允许&amp;quot;在请求中指定主体&amp;quot;，且申请权限对普通用户开放&lt;/td&gt;
+&lt;td&gt;任意用户（填域管 SAN）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;ESC2&lt;/td&gt;
+&lt;td&gt;模板用途是&amp;quot;任意目的&amp;quot;&lt;/td&gt;
+&lt;td&gt;同 ESC1 的变体&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;ESC3&lt;/td&gt;
+&lt;td&gt;有&amp;quot;注册代理&amp;quot;证书模板可申请&lt;/td&gt;
+&lt;td&gt;代理他人申请&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;ESC4&lt;/td&gt;
+&lt;td&gt;普通用户对模板有写权限&lt;/td&gt;
+&lt;td&gt;改模板成 ESC1&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;ESC5&lt;/td&gt;
+&lt;td&gt;PKI 对象（CA 容器、模板容器）ACL 过宽&lt;/td&gt;
+&lt;td&gt;间接控制 CA&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;ESC6&lt;/td&gt;
+&lt;td&gt;CA 开了 &lt;code&gt;EditFlags&lt;/code&gt; 允许 SAN&lt;/td&gt;
+&lt;td&gt;任意 SAN&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;ESC7&lt;/td&gt;
+&lt;td&gt;CA 管理员权限可被普通用户获取&lt;/td&gt;
+&lt;td&gt;批准被拒的请求&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;ESC8&lt;/td&gt;
+&lt;td&gt;CA 的 HTTP 注册接口允许 NTLM 中继&lt;/td&gt;
+&lt;td&gt;中继域控认证拿证书&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="侦察与利用"&gt;侦察与利用
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;certipy find -u user@corp.local -p pass -dc-ip 10.0.0.10 -vulnerable
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;certipy req -u user@corp.local -p pass -ca CORP-CA -template User -upn administrator@corp.local
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;certipy auth -pfx administrator.pfx -dc-ip 10.0.0.10&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;第一条只读不写，把可利用模板列出来；第二条申请；第三条把证书换成票据。&lt;strong&gt;只读侦察在任何授权评估里都是第一步&lt;/strong&gt;。&lt;/p&gt;
+&lt;p&gt;ESC8 的中继思路：&lt;code&gt;ntlmrelayx.py -t http://ca/certsrv/certfnsh.asp -smb2support --adcs&lt;/code&gt;，等域控来认证（打印机漏洞、或强制认证手段），换回一张域控证书。&lt;/p&gt;
+&lt;h2 id="检测特征"&gt;检测特征
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;证书申请日志&lt;/strong&gt;：CA 上的事件 4886/4887，看模板名和 SAN 是否异常。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;SAN 里出现高权限账号&lt;/strong&gt;：正常的用户证书不会带 &lt;code&gt;administrator@&lt;/code&gt; 或 &lt;code&gt;DC01$&lt;/code&gt;。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;&lt;code&gt;certipy&lt;/code&gt;/&lt;code&gt;Certify&lt;/code&gt; 的落地&lt;/strong&gt;：EDR 对这两个工具的特征识别得比较准。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;CA 的 HTTP 注册接口暴露&lt;/strong&gt;：这是配置问题，不是攻击痕迹，靠资产梳理发现。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;一句话结论：&lt;strong&gt;ADCS 的价值不在漏洞多深，而在&amp;quot;合法流程 + 错误配置&amp;quot;&lt;/strong&gt;，它看起来像正常申请证书，很多环境不会为此告警。&lt;/p&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088312/" &gt;ACL 与委派滥用&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088166/" &gt;黄金票据、白银票据与 DCSync&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088309/" &gt;AD 域基础&lt;/a&gt;&lt;/p&gt;
+&lt;img src="https://www.souljian.cn/img/adcs-esc-chain.svg" alt="ADCS 证书攻击链：从模板错误配置到域控票据"&gt;</description></item><item><title>TLS 握手与证书：抓到一个 HTTPS 连接后看什么</title><link>https://www.souljian.cn/p/751088303/</link><pubDate>Sat, 28 Nov 2026 21:20:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088303/</guid><description>&lt;h2 id="它干什么"&gt;它干什么
 &lt;/h2&gt;&lt;p&gt;在不可信的信道上，让两端确认&amp;quot;对方是谁&amp;quot;，并协商出一把只有双方知道的会话密钥。身份靠证书，密钥靠握手。&lt;/p&gt;
 &lt;h2 id="握手走了哪几步"&gt;握手走了哪几步
 &lt;/h2&gt;&lt;table&gt;

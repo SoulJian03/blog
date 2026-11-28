@@ -1,4 +1,69 @@
-<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>权限提升 on SoulJian小站</title><link>https://www.souljian.cn/tags/%E6%9D%83%E9%99%90%E6%8F%90%E5%8D%87/</link><description>Recent content in 权限提升 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 23:30:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/%E6%9D%83%E9%99%90%E6%8F%90%E5%8D%87/index.xml" rel="self" type="application/rss+xml"/><item><title>Windows 提权：先查配置，再谈漏洞</title><link>https://www.souljian.cn/p/751088174/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088174/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>权限提升 on SoulJian小站</title><link>https://www.souljian.cn/tags/%E6%9D%83%E9%99%90%E6%8F%90%E5%8D%87/</link><description>Recent content in 权限提升 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 23:30:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/%E6%9D%83%E9%99%90%E6%8F%90%E5%8D%87/index.xml" rel="self" type="application/rss+xml"/><item><title>ACL 与委派滥用：能改别人，就能接管别人</title><link>https://www.souljian.cn/p/751088312/</link><pubDate>Sat, 28 Nov 2026 22:05:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088312/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id="六类最常被滥用的权限"&gt;六类最常被滥用的权限
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;权限&lt;/th&gt;
+&lt;th&gt;能干什么&lt;/th&gt;
+&lt;th&gt;利用方式&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;GenericAll&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;对目标对象的完全控制&lt;/td&gt;
+&lt;td&gt;改密码、加 SPN 做 Kerberoast、写 msDS-KeyCredentialLink&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;GenericWrite&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;写目标属性&lt;/td&gt;
+&lt;td&gt;给用户加 SPN、改 &lt;code&gt;userPrincipalName&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;WriteDacl&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;改目标的 ACL&lt;/td&gt;
+&lt;td&gt;给自己加一条 &lt;code&gt;DCSync&lt;/code&gt; 权限，然后直接拖 &lt;code&gt;NTDS&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;WriteOwner&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;改目标的所有者&lt;/td&gt;
+&lt;td&gt;把自己设为 Owner，再改 DACL&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;ForceChangePassword&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;不改旧密码直接改&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;bloodyAD set password&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;AddMember&lt;/code&gt; / &lt;code&gt;AddSelf&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;加组&lt;/td&gt;
+&lt;td&gt;把自己加进 &lt;code&gt;Domain Admins&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;还有一类不是 ACL 而是&lt;strong&gt;委派&lt;/strong&gt;：&lt;code&gt;TrustedToAuthForDelegation&lt;/code&gt;（无约束委派）和 &lt;code&gt;msDS-AllowedToDelegateTo&lt;/code&gt;（约束委派）。前者配合打印机漏洞（SpoolSample）能直接拿到域控票据。&lt;/p&gt;
+&lt;h2 id="用-bloodyad-落地"&gt;用 bloodyAD 落地
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;bloodyAD -d corp.local -u user -p pass --host dc01 get writable
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;bloodyAD -d corp.local -u user -p pass --host dc01 &lt;span class="nb"&gt;set&lt;/span&gt; password target &lt;span class="s1"&gt;&amp;#39;NewPass123!&amp;#39;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;bloodyAD -d corp.local -u user -p pass --host dc01 add dcsync target&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;&lt;code&gt;get writable&lt;/code&gt; 把&amp;quot;我对谁有写权限&amp;quot;一次性列出来，比手工翻 ACL 快得多。&lt;/p&gt;
+&lt;h2 id="为什么生产环境里真的有这些"&gt;为什么生产环境里真的有这些
+&lt;/h2&gt;&lt;p&gt;不是管理员故意配的，通常是四类历史操作留下的：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;老系统上线时的临时授权&lt;/strong&gt;：给某个服务账号 &lt;code&gt;GenericAll&lt;/code&gt; 方便部署，上线后忘了收。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;OU 委派&lt;/strong&gt;：把&amp;quot;重置部门用户密码&amp;quot;的权限委给 IT 值班账号，范围写成了整个 OU。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;迁移遗留&lt;/strong&gt;：域迁移工具为了省事给了 &lt;code&gt;WriteDacl&lt;/code&gt;。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;配置错误&lt;/strong&gt;：脚本批量建用户时把 &lt;code&gt;AddSelf&lt;/code&gt; 加到了所有人。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="检测看什么"&gt;检测看什么
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;4662&lt;/strong&gt;：对目录对象的写操作，重点看 &lt;code&gt;Properties&lt;/code&gt; 里是否出现 &lt;code&gt;1131f6ad-9c07-11d1-f79f-00c04fc2dcd2&lt;/code&gt;（DCSync 相关权限 GUID）。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;4724 / 4738&lt;/strong&gt;：密码重置、账号属性修改。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;&lt;code&gt;msDS-KeyCredentialLink&lt;/code&gt; 被写&lt;/strong&gt;：影子凭据攻击，Windows 里几乎没有正常业务会写这个属性。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;一个简单判据：&lt;strong&gt;普通账号对高权限对象发起了写操作，且操作时间不在变更窗口&lt;/strong&gt;，就值得查。&lt;/p&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088310/" &gt;域内信息收集&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088166/" &gt;黄金票据、白银票据与 DCSync&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088311/" &gt;域内横向三种通道&lt;/a&gt;&lt;/p&gt;
+&lt;img src="https://www.souljian.cn/img/acl-abuse-paths.svg" alt="五类可滥用 ACL 权限对应的接管路径"&gt;</description></item><item><title>Windows 提权：先查配置，再谈漏洞</title><link>https://www.souljian.cn/p/751088174/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088174/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="顺序反了会白干半天"&gt;顺序反了会白干半天
 &lt;/h2&gt;&lt;p&gt;很多人一上来找内核 EXP，结果目标早打了补丁。正确顺序是：&lt;strong&gt;配置错误 → 权限令牌 → 最后才是内核漏洞&lt;/strong&gt;。&lt;/p&gt;
 &lt;p&gt;因为配置错误最常见，也最稳（不依赖版本、不蓝屏）。&lt;/p&gt;

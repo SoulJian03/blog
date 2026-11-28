@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>Exchange on SoulJian小站</title><link>https://www.souljian.cn/tags/exchange/</link><description>Recent content in Exchange on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 22:05:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/exchange/index.xml" rel="self" type="application/rss+xml"/><item><title>域内五个常见入口：从 Exchange 到打印服务</title><link>https://www.souljian.cn/p/751088314/</link><pubDate>Sat, 28 Nov 2026 22:05:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088314/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id="五个入口按出问题的概率排"&gt;五个入口，按&amp;quot;出问题的概率&amp;quot;排
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;入口&lt;/th&gt;
+&lt;th&gt;为什么容易被打开&lt;/th&gt;
+&lt;th&gt;先看什么&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;Exchange / OWA&lt;/td&gt;
+&lt;td&gt;对外发布、账号口令可爆破、历史漏洞多&lt;/td&gt;
+&lt;td&gt;是否出网、补丁级别、EWS 是否开放&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;ADFS&lt;/td&gt;
+&lt;td&gt;联邦认证，证书与签名配置复杂&lt;/td&gt;
+&lt;td&gt;是否有弱签名算法、是否允许外部访问&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;打印服务 (PrintNightmare)&lt;/td&gt;
+&lt;td&gt;域内打印机默认允许普通用户装驱动&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;spoolsv&lt;/code&gt; 是否打补丁、是否禁用 PointAndPrint&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;SMB 共享 / NETLOGON&lt;/td&gt;
+&lt;td&gt;老系统靠脚本分发、目录可写&lt;/td&gt;
+&lt;td&gt;是否有可写共享、脚本目录权限&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;VPN / 堡垒机&lt;/td&gt;
+&lt;td&gt;员工入口、弱口令与默认口令多&lt;/td&gt;
+&lt;td&gt;是否开双因素、是否有默认管理账号&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;这五类的共同点：&lt;strong&gt;它们都需要域身份，也都可能直接给出域身份&lt;/strong&gt;。评估顺序通常是 Exchange → 共享 → 打印 → ADFS → VPN。&lt;/p&gt;
+&lt;h2 id="exchange-三个可查点"&gt;Exchange 三个可查点
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;是否可以从外网访问 &lt;code&gt;/owa/&lt;/code&gt;、&lt;code&gt;/ews/&lt;/code&gt;&lt;/strong&gt;：能访问就意味着口令爆破面暴露在公网。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;补丁级别&lt;/strong&gt;：Exchange 的历史漏洞（ProxyLogon、ProxyShell）都能直接读邮件、写 webshell。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;EWS 是否允许普通用户&lt;/strong&gt;：拿到一个普通邮箱账号后，能否通过 EWS 读全组织邮件。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="打印服务为什么危险"&gt;打印服务为什么危险
+&lt;/h2&gt;&lt;p&gt;&lt;code&gt;PrintNightmare&lt;/code&gt;（CVE-2021-34527）的核心是：&lt;strong&gt;普通域用户可以在域内任意机器上加载打印驱动&lt;/strong&gt;，而驱动以 SYSTEM 运行。即使单机补丁齐全，只要域内还有一台没打补丁的机器，就能从那台机器拿 SYSTEM。&lt;/p&gt;
+&lt;p&gt;判断方法：&lt;/p&gt;
+&lt;figure class="codeblock" data-lang="PowerShell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-powershell" data-lang="powershell"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nb"&gt;Get-Service&lt;/span&gt; &lt;span class="n"&gt;Spooler&lt;/span&gt; &lt;span class="p"&gt;|&lt;/span&gt; &lt;span class="nb"&gt;Select &lt;/span&gt;&lt;span class="n"&gt;Status&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="n"&gt;reg&lt;/span&gt; &lt;span class="n"&gt;query&lt;/span&gt; &lt;span class="s2"&gt;&amp;#34;HKLM\Software\Policies\Microsoft\Windows NT\Printers\PointAndPrint&amp;#34;&lt;/span&gt; &lt;span class="p"&gt;/&lt;/span&gt;&lt;span class="n"&gt;v&lt;/span&gt; &lt;span class="n"&gt;RestrictDriverInstallationToAdministrators&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;&lt;code&gt;RestrictDriverInstallationToAdministrators = 1&lt;/code&gt; 才是安全配置。&lt;/p&gt;
+&lt;h2 id="共享目录的两种玩法"&gt;共享目录的两种玩法
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;可写共享 + 计划任务&lt;/strong&gt;：往脚本目录写一个 &lt;code&gt;.bat&lt;/code&gt;，等管理员登录执行。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;可写共享 + DLL 劫持&lt;/strong&gt;：往目录放同名 DLL，等进程加载。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;这两种都不需要漏洞，靠的是&lt;strong&gt;配置错误&lt;/strong&gt;，所以在真实环境里比 CVE 更常见。&lt;/p&gt;
+&lt;h2 id="评估时的顺序建议"&gt;评估时的顺序建议
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;先做资产与服务盘点，确认这五类各有多少套、哪些出网。&lt;/li&gt;
+&lt;li&gt;再看补丁与配置，判断&amp;quot;哪个入口是开着的&amp;quot;。&lt;/li&gt;
+&lt;li&gt;最后才动手验证，且每个入口只做最小验证（能读到一个文件、能拿到一次回连就停）。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088309/" &gt;AD 域基础&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088310/" &gt;域内信息收集&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088311/" &gt;域内横向三种通道&lt;/a&gt;&lt;/p&gt;
+&lt;img src="https://www.souljian.cn/img/domain-entry-surfaces.svg" alt="域内五类常见入口与服务面"&gt;</description></item></channel></rss>

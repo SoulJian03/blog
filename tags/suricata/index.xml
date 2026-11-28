@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>Suricata on SoulJian小站</title><link>https://www.souljian.cn/tags/suricata/</link><description>Recent content in Suricata on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 22:40:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/suricata/index.xml" rel="self" type="application/rss+xml"/><item><title>Suricata 与 Zeek 规则：从流量到一条能用的告警</title><link>https://www.souljian.cn/p/751088315/</link><pubDate>Sat, 28 Nov 2026 22:40:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088315/</guid><description>&lt;h2 id="两者不是替代关系"&gt;两者不是替代关系
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;&lt;/th&gt;
+&lt;th&gt;Suricata&lt;/th&gt;
+&lt;th&gt;Zeek&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;定位&lt;/td&gt;
+&lt;td&gt;特征匹配 IDS/IPS&lt;/td&gt;
+&lt;td&gt;协议解析 + 行为日志&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;输入&lt;/td&gt;
+&lt;td&gt;规则（Snort 语法）&lt;/td&gt;
+&lt;td&gt;脚本（Zeek 语言）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;输出&lt;/td&gt;
+&lt;td&gt;告警（&lt;code&gt;eve.json&lt;/code&gt;）&lt;/td&gt;
+&lt;td&gt;连接、DNS、HTTP、文件等结构化日志&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;擅长&lt;/td&gt;
+&lt;td&gt;已知特征、威胁情报命中&lt;/td&gt;
+&lt;td&gt;统计异常、长期行为、取证&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;不擅长&lt;/td&gt;
+&lt;td&gt;没见过的手法&lt;/td&gt;
+&lt;td&gt;单包精确匹配&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;实践里常见组合：&lt;strong&gt;Suricata 出告警，Zeek 出上下文&lt;/strong&gt;。一条告警说&amp;quot;命中了某个 C2 域名&amp;quot;，Zeek 日志能告诉你&amp;quot;这台机器还连了哪些域名、传了多少字节&amp;quot;。&lt;/p&gt;
+&lt;h2 id="一条规则长什么样"&gt;一条规则长什么样
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;alert http $HOME_NET any -&amp;gt; $EXTERNAL_NET any (msg:&amp;#34;可疑 CobaltStrike 默认 Beacon 心跳&amp;#34;; flow:established,to_server; content:&amp;#34;|00 00 00 00|&amp;#34;; http_header; content:&amp;#34;Mozilla/5.0 (Windows NT 6.1; WOW64)&amp;#34;; http_header; distance:0; sid:1000001; rev:1;)&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;拆开看四段：&lt;strong&gt;动作 + 协议 + 方向&lt;/strong&gt;（alert http 内网 → 外网）、&lt;strong&gt;匹配条件&lt;/strong&gt;（&lt;code&gt;content&lt;/code&gt;、&lt;code&gt;flow&lt;/code&gt;、&lt;code&gt;pcre&lt;/code&gt;）、&lt;strong&gt;元数据&lt;/strong&gt;（&lt;code&gt;msg&lt;/code&gt;、&lt;code&gt;sid&lt;/code&gt;、&lt;code&gt;rev&lt;/code&gt;）、&lt;strong&gt;优先级&lt;/strong&gt;（&lt;code&gt;classtype&lt;/code&gt;、&lt;code&gt;priority&lt;/code&gt;）。&lt;/p&gt;
+&lt;p&gt;新手最容易犯的错：把 &lt;code&gt;content&lt;/code&gt; 写成过于宽泛的字符串（比如 &lt;code&gt;content:&amp;quot;cmd.exe&amp;quot;&lt;/code&gt;），一上线几千条告警，最后整条规则被关掉。&lt;/p&gt;
+&lt;h2 id="规则怎么写才不误报"&gt;规则怎么写才不误报
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;先定场景再定特征&lt;/strong&gt;：要抓的是&amp;quot;内网主机访问陌生域名&amp;quot;，还是&amp;quot;POST 到非常规路径&amp;quot;。前者用 Zeek 统计更合适。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;加方向约束&lt;/strong&gt;：&lt;code&gt;$HOME_NET -&amp;gt; $EXTERNAL_NET&lt;/code&gt; 能砍掉一半噪声。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;加 &lt;code&gt;flow&lt;/code&gt; 和 &lt;code&gt;threshold&lt;/code&gt;&lt;/strong&gt;：同一源 IP 一分钟 200 次才算，单次不算。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;先只记录不阻断&lt;/strong&gt;：&lt;code&gt;alert&lt;/code&gt; 跑一周，看命中量，再考虑 &lt;code&gt;drop&lt;/code&gt;。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="上线前必须做的三件事"&gt;上线前必须做的三件事
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;检查&lt;/th&gt;
+&lt;th&gt;做法&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;规则语法&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;suricata -T -c /etc/suricata/suricata.yaml&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;误报基线&lt;/td&gt;
+&lt;td&gt;空跑一周，统计 &lt;code&gt;sid&lt;/code&gt; 命中分布，命中量 &amp;gt;100/天 的规则逐条审&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;性能损耗&lt;/td&gt;
+&lt;td&gt;看 &lt;code&gt;stats.log&lt;/code&gt; 里的 &lt;code&gt;capture.kernel_drops&lt;/code&gt;，丢包率不为 0 就说明跑不动&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="zeek-更适合的问题"&gt;Zeek 更适合的问题
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;长连接与外联&lt;/strong&gt;：&lt;code&gt;conn.log&lt;/code&gt; 里 &lt;code&gt;duration&lt;/code&gt; 很长、&lt;code&gt;bytes&lt;/code&gt; 很大的外联。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;DNS 异常&lt;/strong&gt;：&lt;code&gt;dns.log&lt;/code&gt; 里查询长度异常、TXT 记录占比高（隧道特征）。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;证书异常&lt;/strong&gt;：&lt;code&gt;ssl.log&lt;/code&gt; 里自签证书、JA3 指纹集中。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;文件落地&lt;/strong&gt;：&lt;code&gt;files.log&lt;/code&gt; 里内网下载的 exe/ps1。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;这些问题的共同点是&amp;quot;&lt;strong&gt;没有固定特征，只有统计上的异常&lt;/strong&gt;&amp;quot;，Suricata 规则写不出来，Zeek 一条脚本就能统计。&lt;/p&gt;
+&lt;h2 id="一个务实的建设顺序"&gt;一个务实的建设顺序
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;先上 Zeek，把 &lt;code&gt;conn/dns/http/ssl&lt;/code&gt; 四类日志落到 ELK（见 &lt;a class="link" href="https://www.souljian.cn/p/751088316/" &gt;ELK 日志平台搭建&lt;/a&gt;）。&lt;/li&gt;
+&lt;li&gt;有了一周基线，再写 Suricata 规则，规则只覆盖&amp;quot;已知木马家族 + 情报 IOC&amp;quot;。&lt;/li&gt;
+&lt;li&gt;最后才是&amp;quot;行为规则&amp;quot;，且每条规则都必须有对应的处置动作（封 IP？隔离主机？），没有处置动作的规则不要上。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088087/" &gt;IDS/IPS 专项&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088316/" &gt;ELK 日志平台搭建&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088317/" &gt;告警降噪与误报处置&lt;/a&gt;&lt;/p&gt;
+&lt;img src="https://www.souljian.cn/img/suricata-zeek-pipeline.svg" alt="Suricata 与 Zeek 的分工：一个出告警、一个出上下文"&gt;
+&lt;blockquote&gt;
+&lt;p&gt;工具出处：&lt;a class="link" href="https://suricata.io/download/" target="_blank" rel="noopener"
+&gt;Suricata&lt;/a&gt; · &lt;a class="link" href="https://zeek.org/get-zeek/" target="_blank" rel="noopener"
+&gt;Zeek&lt;/a&gt;&lt;/p&gt;
+&lt;/blockquote&gt;</description></item></channel></rss>

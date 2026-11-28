@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>运营 on SoulJian小站</title><link>https://www.souljian.cn/tags/%E8%BF%90%E8%90%A5/</link><description>Recent content in 运营 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 22:40:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/%E8%BF%90%E8%90%A5/index.xml" rel="self" type="application/rss+xml"/><item><title>告警降噪与误报处置：让告警量降到能看的程度</title><link>https://www.souljian.cn/p/751088317/</link><pubDate>Sat, 28 Nov 2026 22:40:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088317/</guid><description>&lt;h2 id="先承认一个事实"&gt;先承认一个事实
+&lt;/h2&gt;&lt;p&gt;新上的 IDS/WAF/EDR，第一天告警量通常是&lt;strong&gt;几千到几万条&lt;/strong&gt;，其中真问题个位数。不降噪，两周后所有人都会关掉告警——这才是最大的风险。&lt;/p&gt;
+&lt;h2 id="降噪的四种手段按性价比排"&gt;降噪的四种手段，按性价比排
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;手段&lt;/th&gt;
+&lt;th&gt;做法&lt;/th&gt;
+&lt;th&gt;适用&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;白名单&lt;/td&gt;
+&lt;td&gt;排除已知业务（备份流量、监控探活、漏洞扫描器自身）&lt;/td&gt;
+&lt;td&gt;误报集中在少数固定源&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;抑制 / 阈值&lt;/td&gt;
+&lt;td&gt;同源同规则 N 分钟内只报一次&lt;/td&gt;
+&lt;td&gt;扫描类、爆破类洪水&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;聚合&lt;/td&gt;
+&lt;td&gt;多条合成一条事件（同源、同时段、同目标）&lt;/td&gt;
+&lt;td&gt;攻击链需要连续动作才能看懂&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;分级&lt;/td&gt;
+&lt;td&gt;只把&amp;quot;高危 + 已确认&amp;quot;推到值班，其余进待研判池&lt;/td&gt;
+&lt;td&gt;人手有限&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;顺序是&lt;strong&gt;先白名单、再阈值、再聚合、最后分级&lt;/strong&gt;。反了就会把真问题也压掉。&lt;/p&gt;
+&lt;h2 id="一条可用告警必须带什么"&gt;一条可用告警必须带什么
+&lt;/h2&gt;&lt;p&gt;只有&amp;quot;命中规则 X&amp;quot;的告警等于没有告警。至少要有：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;谁&lt;/strong&gt;：源 IP / 账号 / 主机名，以及这个资产的重要性（是不是域控、是不是对外 Web）。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;做了什么&lt;/strong&gt;：命中的原始请求或命令行，不要只给规则名。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;上下文&lt;/strong&gt;：同源 IP 前 24 小时还打了什么、这台主机最近有没有异常外联。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;建议动作&lt;/strong&gt;：封 IP、隔离主机、加白、继续观察——四选一。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="分级的实操口径"&gt;分级的实操口径
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;级别&lt;/th&gt;
+&lt;th&gt;判断&lt;/th&gt;
+&lt;th&gt;处置时限&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;P1&lt;/td&gt;
+&lt;td&gt;已确认落地（webshell、C2 回连、账号被改）&lt;/td&gt;
+&lt;td&gt;立即&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;P2&lt;/td&gt;
+&lt;td&gt;高置信攻击尝试（成功回显、批量爆破成功）&lt;/td&gt;
+&lt;td&gt;1 小时&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;P3&lt;/td&gt;
+&lt;td&gt;可疑但未确认（扫描、异常 UA）&lt;/td&gt;
+&lt;td&gt;当班&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;P4&lt;/td&gt;
+&lt;td&gt;已知误报模式&lt;/td&gt;
+&lt;td&gt;记录，不进值班队列&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;关键是 &lt;strong&gt;P1/P2 的判定口径要写下来&lt;/strong&gt;，否则每个人标准不同，交接就乱。&lt;/p&gt;
+&lt;h2 id="误报要归档不要只关掉"&gt;误报要归档，不要只关掉
+&lt;/h2&gt;&lt;p&gt;误报的正确处理是&amp;quot;&lt;strong&gt;记录原因 + 改规则或加白 + 留一条可追溯记录&lt;/strong&gt;&amp;quot;。直接 &lt;code&gt;disable&lt;/code&gt; 规则的后果是：半年后没人记得为什么关的，同样的攻击再来时也不会响。&lt;/p&gt;
+&lt;h2 id="一个可以照做的周节奏"&gt;一个可以照做的周节奏
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;每天：清 P1/P2，P3 抽样 20 条。&lt;/li&gt;
+&lt;li&gt;每周：统计命中 Top10 的规则，命中量异常的逐条审。&lt;/li&gt;
+&lt;li&gt;每月：复盘一次&amp;quot;漏报&amp;quot;——从真实事件倒推哪条规则应该响但没响。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088315/" &gt;Suricata 与 Zeek 规则&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088316/" &gt;ELK 日志平台搭建&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088087/" &gt;EDR 专项&lt;/a&gt;&lt;/p&gt;
+&lt;img src="https://www.souljian.cn/img/alert-triage-flow.svg" alt="告警分级与降噪的处理流程"&gt;</description></item></channel></rss>

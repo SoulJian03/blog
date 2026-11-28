@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>脱壳 on SoulJian小站</title><link>https://www.souljian.cn/tags/%E8%84%B1%E5%A3%B3/</link><description>Recent content in 脱壳 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 23:15:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/%E8%84%B1%E5%A3%B3/index.xml" rel="self" type="application/rss+xml"/><item><title>APK 反编译与脱壳：从 jadx 到 frida-dexdump</title><link>https://www.souljian.cn/p/751088330/</link><pubDate>Sat, 28 Nov 2026 23:15:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088330/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有应用或已获书面授权的目标分析，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id="apk-里有什么"&gt;APK 里有什么
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;文件&lt;/th&gt;
+&lt;th&gt;内容&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;classes.dex&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;Java/Kotlin 字节码，可能有多份&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;AndroidManifest.xml&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;权限、组件、入口 Activity&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;res/&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;资源、布局、字符串&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;lib/&amp;lt;abi&amp;gt;/&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;native 库（.so），加固与核心逻辑常在这里&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;META-INF/&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;签名信息&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;assets/&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;配置、加固后的壳文件&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="第一步先看有没有加固"&gt;第一步：先看有没有加固
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;特征&lt;/th&gt;
+&lt;th&gt;判断&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;lib/&lt;/code&gt; 下有 &lt;code&gt;libjiagu*.so&lt;/code&gt;、&lt;code&gt;libshell*.so&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;360/腾讯/梆梆等加固&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;classes.dex&lt;/code&gt; 很小（几 KB）&lt;/td&gt;
+&lt;td&gt;壳 dex，真实代码被加密&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;assets/&lt;/code&gt; 里有大体积 &lt;code&gt;.bin&lt;/code&gt;/&lt;code&gt;.dat&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;加密的原始 dex&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;反编译后大量 &lt;code&gt;StubApp&lt;/code&gt;、&lt;code&gt;AppGuard&lt;/code&gt; 类&lt;/td&gt;
+&lt;td&gt;明确是壳&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;没加固就直接 &lt;code&gt;jadx&lt;/code&gt; 打开，加固就得先脱壳。&lt;/p&gt;
+&lt;h2 id="jadx-能拿到什么"&gt;jadx 能拿到什么
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;jadx-gui app.apk # 图形界面，适合人工翻
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;jadx -d out app.apk # 命令行导出源码&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;重点看四处：&lt;code&gt;AndroidManifest.xml&lt;/code&gt; 里的 &lt;code&gt;exported&lt;/code&gt; 组件、&lt;code&gt;network_security_config&lt;/code&gt;、硬编码的密钥与接口地址、&lt;code&gt;WebView&lt;/code&gt; 的 &lt;code&gt;addJavascriptInterface&lt;/code&gt;。&lt;/p&gt;
+&lt;h2 id="脱壳的三条路"&gt;脱壳的三条路
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;方式&lt;/th&gt;
+&lt;th&gt;做法&lt;/th&gt;
+&lt;th&gt;适用&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;内存 dump&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;frida-dexdump -U -f &amp;lt;包名&amp;gt;&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;大多数一代壳&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;主动调用&lt;/td&gt;
+&lt;td&gt;Frida 脚本在 &lt;code&gt;Application&lt;/code&gt; 加载完后 dump&lt;/td&gt;
+&lt;td&gt;壳有反调试时&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;动态调试&lt;/td&gt;
+&lt;td&gt;附加后找 &lt;code&gt;DexFile&lt;/code&gt; 在内存中的起始地址手动 dump&lt;/td&gt;
+&lt;td&gt;定制壳&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;&lt;code&gt;frida-dexdump&lt;/code&gt; 的流程：起一个 root 设备或模拟器 → 启动 frida-server → &lt;code&gt;frida-dexdump -U -f com.target.app&lt;/code&gt; → 得到多个 dex，用 jadx 逐个打开，找方法数最多的那个。&lt;/p&gt;
+&lt;h2 id="四个常见的坑"&gt;四个常见的坑
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;多 dex 只 dump 了一个&lt;/strong&gt;：加固会把真实代码分散到多个 dex，要全部导出再合并搜索。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;反调试&lt;/strong&gt;：壳会检测 &lt;code&gt;frida-server&lt;/code&gt; 端口、&lt;code&gt;/proc/self/maps&lt;/code&gt; 里的 frida 段名，需要改端口或改名。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;模拟器检测&lt;/strong&gt;：很多应用在模拟器里直接退出，需真机或改属性。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;脱出来的 dex 校验失败&lt;/strong&gt;：部分壳会校验 dex 完整性，dump 后要修复头部。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="分析边界"&gt;分析边界
+&lt;/h2&gt;&lt;p&gt;分析自有应用是为了搞清&amp;quot;自己的防护是否有效&amp;quot;，比如：接口密钥是否硬编码、&lt;code&gt;exported&lt;/code&gt; 组件是否可被外部调用、WebView 是否开了 &lt;code&gt;addJavascriptInterface&lt;/code&gt;。这些结论直接对应可修复的问题。&lt;/p&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088331/" &gt;Frida hook 入门&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088222/" &gt;手机 APP 抓包&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088106/" &gt;小程序渗透测试实战&lt;/a&gt;&lt;/p&gt;
+&lt;blockquote&gt;
+&lt;p&gt;工具出处：&lt;a class="link" href="https://github.com/skylot/jadx" target="_blank" rel="noopener"
+&gt;jadx&lt;/a&gt; · &lt;a class="link" href="https://github.com/hluwa/frida-dexdump" target="_blank" rel="noopener"
+&gt;frida-dexdump&lt;/a&gt;&lt;/p&gt;
+&lt;/blockquote&gt;</description></item></channel></rss>

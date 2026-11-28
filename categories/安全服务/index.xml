@@ -1,4 +1,424 @@
-<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>安全服务 on SoulJian小站</title><link>https://www.souljian.cn/categories/%E5%AE%89%E5%85%A8%E6%9C%8D%E5%8A%A1/</link><description>Recent content in 安全服务 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sun, 29 Nov 2026 00:10:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/categories/%E5%AE%89%E5%85%A8%E6%9C%8D%E5%8A%A1/index.xml" rel="self" type="application/rss+xml"/><item><title>PoC、Exp、Payload、木马、大马小马：这些词到底指什么</title><link>https://www.souljian.cn/p/751088307/</link><pubDate>Sat, 28 Nov 2026 23:10:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088307/</guid><description>&lt;h2 id="一页对照"&gt;一页对照
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>安全服务 on SoulJian小站</title><link>https://www.souljian.cn/categories/%E5%AE%89%E5%85%A8%E6%9C%8D%E5%8A%A1/</link><description>Recent content in 安全服务 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sun, 29 Nov 2026 00:10:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/categories/%E5%AE%89%E5%85%A8%E6%9C%8D%E5%8A%A1/index.xml" rel="self" type="application/rss+xml"/><item><title>Docker + Vulhub 靶场：一台机器跑起整套练习环境</title><link>https://www.souljian.cn/p/751088332/</link><pubDate>Sat, 28 Nov 2026 23:45:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088332/</guid><description>&lt;h2 id="为什么用-vulhub"&gt;为什么用 Vulhub
+&lt;/h2&gt;&lt;p&gt;手搭环境最容易死在&amp;quot;版本不对、依赖装不上、配置差一点&amp;quot;。Vulhub 把每套漏洞对应的镜像版本和配置都固化在 &lt;code&gt;docker-compose.yml&lt;/code&gt; 里，&lt;code&gt;docker compose up -d&lt;/code&gt; 就能起，出错也能一键重来。&lt;/p&gt;
+&lt;h2 id="环境要求"&gt;环境要求
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;项&lt;/th&gt;
+&lt;th&gt;建议&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;系统&lt;/td&gt;
+&lt;td&gt;Linux（Ubuntu 22.04 最省事）；macOS/Windows 用 Docker Desktop&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;内存&lt;/td&gt;
+&lt;td&gt;4G 起，起两套环境建议 8G&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;磁盘&lt;/td&gt;
+&lt;td&gt;30G 以上（镜像占空间）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;网络&lt;/td&gt;
+&lt;td&gt;只在本地/内网监听，不要暴露公网&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="装-docker"&gt;装 Docker
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;curl -fsSL https://get.docker.com &lt;span class="p"&gt;|&lt;/span&gt; sh
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;sudo systemctl &lt;span class="nb"&gt;enable&lt;/span&gt; --now docker&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;装完给当前用户加权限，避免每次都 sudo：&lt;/p&gt;
+&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;sudo usermod -aG docker &lt;span class="nv"&gt;$USER&lt;/span&gt; &lt;span class="c1"&gt;# 重新登录后生效&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;h2 id="拉-vulhub"&gt;拉 Vulhub
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;git clone --depth &lt;span class="m"&gt;1&lt;/span&gt; https://github.com/vulhub/vulhub.git
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nb"&gt;cd&lt;/span&gt; vulhub/struts2/s2-045
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;docker compose up -d
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;docker compose ps&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;&lt;code&gt;--depth 1&lt;/code&gt; 只拉最新一层，省一半时间。&lt;code&gt;docker compose ps&lt;/code&gt; 看端口映射，访问 &lt;code&gt;http://&amp;lt;你的IP&amp;gt;:&amp;lt;映射端口&amp;gt;&lt;/code&gt; 即可。&lt;/p&gt;
+&lt;h2 id="三个最容易卡住的地方"&gt;三个最容易卡住的地方
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;端口冲突&lt;/strong&gt;：Vulhub 默认用 8080/8081 等常见端口。改 &lt;code&gt;docker-compose.yml&lt;/code&gt; 里的 &lt;code&gt;&amp;quot;8080:8080&amp;quot;&lt;/code&gt; 为 &lt;code&gt;&amp;quot;18080:8080&amp;quot;&lt;/code&gt; 即可，&lt;strong&gt;只改冒号左边&lt;/strong&gt;。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;镜像拉不动&lt;/strong&gt;：给 Docker 配国内镜像加速，或先 &lt;code&gt;docker pull&lt;/code&gt; 单个基础镜像看网络是否通。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;访问不到&lt;/strong&gt;：确认是 &lt;code&gt;0.0.0.0&lt;/code&gt; 监听、防火墙放通、以及你在同一网段。别一开始就查漏洞，先 &lt;code&gt;curl -I&lt;/code&gt; 看有没有响应。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="清理"&gt;清理
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nb"&gt;cd&lt;/span&gt; vulhub/struts2/s2-045
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;docker compose down &lt;span class="c1"&gt;# 停容器并删&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;docker compose down -v &lt;span class="c1"&gt;# 连数据卷一起删&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;docker image prune -a &lt;span class="c1"&gt;# 清理无用镜像（谨慎：会删所有未使用镜像）&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;&lt;strong&gt;每套环境用完就 down&lt;/strong&gt;，同时开一堆环境最容易把机器拖死。&lt;/p&gt;
+&lt;h2 id="靶场使用的边界"&gt;靶场使用的边界
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;只在&lt;strong&gt;本地或自己的内网&lt;/strong&gt;跑，不要把端口映射到公网。&lt;/li&gt;
+&lt;li&gt;环境里有真实可利用的漏洞，一旦出网就是现成的攻击源，云主机上开靶场要额外注意安全组。&lt;/li&gt;
+&lt;li&gt;练习完记得 &lt;code&gt;down&lt;/code&gt;，别让环境长期挂着。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088333/" &gt;靶场清单与练习路径&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088204/" &gt;Docker 与 K8s 的暴露面&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088325/" &gt;容器逃逸五条路&lt;/a&gt;&lt;/p&gt;
+&lt;blockquote&gt;
+&lt;p&gt;工具出处：&lt;a class="link" href="https://github.com/vulhub/vulhub" target="_blank" rel="noopener"
+&gt;Vulhub&lt;/a&gt; · &lt;a class="link" href="https://get.docker.com/" target="_blank" rel="noopener"
+&gt;Docker 官方安装脚本&lt;/a&gt;&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;img src="https://www.souljian.cn/img/vulhub-lab.svg" alt="Vulhub 靶场：本机 Docker 与练习环境的隔离关系"&gt;</description></item><item><title>靶场清单与练习路径：按漏洞类型选环境</title><link>https://www.souljian.cn/p/751088333/</link><pubDate>Sat, 28 Nov 2026 23:45:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088333/</guid><description>&lt;h2 id="常用靶场对照"&gt;常用靶场对照
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;靶场&lt;/th&gt;
+&lt;th&gt;类型&lt;/th&gt;
+&lt;th&gt;适合练什么&lt;/th&gt;
+&lt;th&gt;难度&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;Vulhub&lt;/td&gt;
+&lt;td&gt;漏洞复现集合&lt;/td&gt;
+&lt;td&gt;单个 CVE 的版本条件与 payload&lt;/td&gt;
+&lt;td&gt;入门&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;DVWA&lt;/td&gt;
+&lt;td&gt;Web 综合&lt;/td&gt;
+&lt;td&gt;SQL 注入、XSS、文件上传的基础手法&lt;/td&gt;
+&lt;td&gt;入门&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;sqli-labs&lt;/td&gt;
+&lt;td&gt;注入专项&lt;/td&gt;
+&lt;td&gt;盲注、报错注入、绕过 WAF&lt;/td&gt;
+&lt;td&gt;入门到进阶&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;upload-labs&lt;/td&gt;
+&lt;td&gt;上传专项&lt;/td&gt;
+&lt;td&gt;后缀、内容、解析、竞争条件&lt;/td&gt;
+&lt;td&gt;入门到进阶&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;XSS-Labs&lt;/td&gt;
+&lt;td&gt;XSS 专项&lt;/td&gt;
+&lt;td&gt;反射/存储/DOM 与各种绕过&lt;/td&gt;
+&lt;td&gt;入门&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;WebGoat&lt;/td&gt;
+&lt;td&gt;综合教学&lt;/td&gt;
+&lt;td&gt;带讲解的业务逻辑与安全编码&lt;/td&gt;
+&lt;td&gt;入门&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Hack The Box / TryHackMe&lt;/td&gt;
+&lt;td&gt;综合靶机&lt;/td&gt;
+&lt;td&gt;完整渗透链（外网到提权）&lt;/td&gt;
+&lt;td&gt;进阶&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;VulnHub&lt;/td&gt;
+&lt;td&gt;综合靶机&lt;/td&gt;
+&lt;td&gt;离线综合练习&lt;/td&gt;
+&lt;td&gt;进阶&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;域环境靶场（GOAD 等）&lt;/td&gt;
+&lt;td&gt;域渗透&lt;/td&gt;
+&lt;td&gt;AD 攻击链、横向、ADCS&lt;/td&gt;
+&lt;td&gt;进阶&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="四段练习路径"&gt;四段练习路径
+&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;第一段：单点复现（2–4 周）&lt;/strong&gt;
+Vulhub 挑 10 个高频漏洞：Struts2、Log4j2、Fastjson、Shiro、WebLogic、ThinkPHP、Tomcat AJP、Redis 未授权、Nacos、Confluence。每个只做三件事：判版本、打最小 payload、写一句&amp;quot;为什么能打通&amp;quot;。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;第二段：Web 分类打法（4–6 周）&lt;/strong&gt;
+DVWA + sqli-labs + upload-labs + XSS-Labs，把注入、上传、XSS、文件包含四类的&lt;strong&gt;手工手法&lt;/strong&gt;过一遍。这一段的目的是形成&amp;quot;看到参数就知道该试什么&amp;quot;的条件反射。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;第三段：完整链路（1–2 月）&lt;/strong&gt;
+HTB/TryHackMe 的 easy 机器，要求自己写完整个流程：信息收集 → 入口 → 提权 → 拿 flag，每一步都记录命令与判断依据。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;第四段：域与内网（2 月+）&lt;/strong&gt;
+GOAD 这类域靶场，练 AD 信息收集、Kerberoast、ACL 滥用、ADCS、横向。这一段最接近真实项目。&lt;/p&gt;
+&lt;h2 id="选择靶场的三个原则"&gt;选择靶场的三个原则
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;能复现的优先&lt;/strong&gt;：环境起不来、版本对不上，练的是耐心不是技术。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;一次只练一个点&lt;/strong&gt;：同时开五个靶场，最后哪个都没打通。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;必须写记录&lt;/strong&gt;：每个靶场留一段&amp;quot;我卡在哪、怎么解决的&amp;quot;，这比打通本身有价值。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="一个现实的提醒"&gt;一个现实的提醒
+&lt;/h2&gt;&lt;p&gt;靶场打多了会产生错觉：真实环境里没有&amp;quot;提示框&amp;quot;、没有&amp;quot;flag 路径&amp;quot;、没有刚好合适的版本。所以靶场之后一定要做&lt;strong&gt;真实授权项目&lt;/strong&gt;或&lt;strong&gt;自己搭的仿真环境&lt;/strong&gt;（一两台 Web + 一台数据库 + 一台域控），落差感才是真正的学习点。&lt;/p&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088332/" &gt;Docker + Vulhub 靶场&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088139/" &gt;一次授权渗透测试的完整流程&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088141/" &gt;OWASP Top 10&lt;/a&gt;&lt;/p&gt;</description></item><item><title>Volatility 内存取证：拿到一个镜像先跑这六个插件</title><link>https://www.souljian.cn/p/751088327/</link><pubDate>Sat, 28 Nov 2026 23:15:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088327/</guid><description>&lt;h2 id="内存取证为什么优先"&gt;内存取证为什么优先
+&lt;/h2&gt;&lt;p&gt;磁盘可以被清理，内存不会。进程列表、网络连接、注入的代码、解密后的配置、内存里的凭据，都只在内存里存在。&lt;strong&gt;机器还开着的时候，先取内存，再关机。&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id="取镜像"&gt;取镜像
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;环境&lt;/th&gt;
+&lt;th&gt;方式&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;Windows&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;winpmem.exe memory.raw&lt;/code&gt;（WinPmem 驱动）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Linux&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;avml /dev/mem &amp;gt; memory.raw&lt;/code&gt; 或 LiME&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;虚拟机&lt;/td&gt;
+&lt;td&gt;直接在宿主机挂起后取 &lt;code&gt;.vmem&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;云主机&lt;/td&gt;
+&lt;td&gt;多数需通过快照 + 平台工具，先确认合规&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;取完立刻算哈希并记录：&lt;code&gt;sha256sum memory.raw&lt;/code&gt;。&lt;strong&gt;哈希是后续所有结论的可信基础&lt;/strong&gt;。&lt;/p&gt;
+&lt;h2 id="volatility-3-的六个必跑插件"&gt;Volatility 3 的六个必跑插件
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;插件&lt;/th&gt;
+&lt;th&gt;看什么&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;windows.pslist&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;进程列表，父子关系是否异常&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;windows.pstree&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;进程树，找&amp;quot;正常程序起了 cmd/powershell&amp;quot;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;windows.netscan&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;当时的网络连接，找外联与监听&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;windows.malfind&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;可疑内存段（&lt;code&gt;PAGE_EXECUTE_READWRITE&lt;/code&gt; 且无文件映射）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;windows.cmdline&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;所有进程的命令行&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;windows.dlllist&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;某进程加载了哪些 DLL，找侧加载&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;Linux 侧对应 &lt;code&gt;linux.pslist&lt;/code&gt;、&lt;code&gt;linux.bash&lt;/code&gt;（历史命令）、&lt;code&gt;linux.check_syscall&lt;/code&gt;。&lt;/p&gt;
+&lt;h2 id="结果怎么读"&gt;结果怎么读
+&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;malfind 是最直接的信号&lt;/strong&gt;：它列出&amp;quot;有可执行权限但没有对应文件&amp;quot;的内存段，正常程序极少出现。命中之后：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;用 &lt;code&gt;windows.dumpfiles&lt;/code&gt; 或 &lt;code&gt;windows.vadinfo&lt;/code&gt; 把那段内存 dump 出来。&lt;/li&gt;
+&lt;li&gt;看是否有 MZ 头（PE），有就说明注入了可执行代码。&lt;/li&gt;
+&lt;li&gt;对照 &lt;code&gt;netscan&lt;/code&gt; 看该进程连接了哪个地址。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;&lt;strong&gt;进程树的三个异常模式&lt;/strong&gt;：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;w3wp.exe&lt;/code&gt; / &lt;code&gt;nginx&lt;/code&gt; 起了 &lt;code&gt;cmd.exe&lt;/code&gt;（Web 应用被 getshell）&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;services.exe&lt;/code&gt; 的子进程不是 svchost 之类（服务被替换）&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;explorer.exe&lt;/code&gt; 起了 &lt;code&gt;rundll32&lt;/code&gt; 且命令行带远程 URL（钓鱼执行）&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="一个完整的分析顺序"&gt;一个完整的分析顺序
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;&lt;code&gt;pslist&lt;/code&gt; + &lt;code&gt;pstree&lt;/code&gt;：圈出可疑进程。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;netscan&lt;/code&gt;：圈出可疑连接与外联 IP。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;malfind&lt;/code&gt;：验证是否注入。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;cmdline&lt;/code&gt;：拿到完整的执行命令。&lt;/li&gt;
+&lt;li&gt;取哈希去情报库比对。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;顺序不要反：先 &lt;code&gt;malfind&lt;/code&gt; 会得到一堆需要解释的内存段，反而拖慢。&lt;/p&gt;
+&lt;h2 id="常见坑"&gt;常见坑
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;镜像版本不匹配&lt;/strong&gt;：Volatility 2 需要正确的 profile，Volatility 3 用符号表，但老系统可能缺符号。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;边分析边写盘&lt;/strong&gt;：分析机与被分析的镜像要分开，镜像只读挂载。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;只看进程不看驱动&lt;/strong&gt;：内核驱动型后门不在 &lt;code&gt;pslist&lt;/code&gt; 里，要看 &lt;code&gt;windows.modules&lt;/code&gt;。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088129/" &gt;Linux 应急响应&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088328/" &gt;磁盘镜像与时间线&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088329/" &gt;时间线分析&lt;/a&gt;&lt;/p&gt;
+&lt;blockquote&gt;
+&lt;p&gt;工具出处：&lt;a class="link" href="https://github.com/volatilityfoundation/volatility3" target="_blank" rel="noopener"
+&gt;Volatility 3&lt;/a&gt; · &lt;a class="link" href="https://github.com/Velocidex/WinPmem" target="_blank" rel="noopener"
+&gt;WinPmem&lt;/a&gt;&lt;/p&gt;
+&lt;/blockquote&gt;</description></item><item><title>磁盘镜像与文件恢复：出事之后别急着删</title><link>https://www.souljian.cn/p/751088328/</link><pubDate>Sat, 28 Nov 2026 23:15:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088328/</guid><description>&lt;h2 id="四条纪律"&gt;四条纪律
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;先镜像，后分析&lt;/strong&gt;：所有操作都在副本上做，原始盘只读。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;记录哈希&lt;/strong&gt;：镜像完成后立即 &lt;code&gt;sha256sum&lt;/code&gt;，写进报告。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;记录操作&lt;/strong&gt;：谁、什么时候、用什么工具做了什么，全部留痕。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;不重启、不清理&lt;/strong&gt;：重启会丢内存，清理会毁证据。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="取镜像"&gt;取镜像
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;场景&lt;/th&gt;
+&lt;th&gt;方式&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;物理机&lt;/td&gt;
+&lt;td&gt;拆盘接写保护器，&lt;code&gt;ddrescue&lt;/code&gt; 取镜像（能处理坏道）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;虚拟机&lt;/td&gt;
+&lt;td&gt;直接复制磁盘文件，注意先关机或做快照&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;云主机&lt;/td&gt;
+&lt;td&gt;平台快照 + 导出，注意保留快照 ID&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;只取关键目录&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;tar&lt;/code&gt; + 哈希，适用于时间紧、盘很大&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;&lt;code&gt;ddrescue&lt;/code&gt; 比 &lt;code&gt;dd&lt;/code&gt; 更适合有坏道的盘，且能断点续传。&lt;/p&gt;
+&lt;h2 id="删除不等于消失"&gt;删除不等于消失
+&lt;/h2&gt;&lt;p&gt;文件被删时，通常只是&lt;strong&gt;目录项被标记为可删、数据块释放&lt;/strong&gt;。能否恢复取决于：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;文件系统（NTFS/ext4 的日志与 MFT 保留更多痕迹）&lt;/li&gt;
+&lt;li&gt;删除后是否有新写入（覆盖是恢复的最大杀手）&lt;/li&gt;
+&lt;li&gt;是否 SSD + TRIM（TRIM 后基本无望）&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;&lt;strong&gt;所以第一条纪律是&amp;quot;别往那块盘里写东西&amp;quot;&lt;/strong&gt;。很多人一出事就在原机上装恢复工具，等于自己把证据覆盖掉。&lt;/p&gt;
+&lt;h2 id="时间戳要分清四种"&gt;时间戳要分清四种
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;时间&lt;/th&gt;
+&lt;th&gt;含义&lt;/th&gt;
+&lt;th&gt;谁改它&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;mtime&lt;/td&gt;
+&lt;td&gt;内容修改时间&lt;/td&gt;
+&lt;td&gt;写文件时&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;atime&lt;/td&gt;
+&lt;td&gt;访问时间&lt;/td&gt;
+&lt;td&gt;读文件时（很多系统关掉了）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;ctime&lt;/td&gt;
+&lt;td&gt;元数据变更（inode 变化）&lt;/td&gt;
+&lt;td&gt;改权限、改名&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;birthtime&lt;/td&gt;
+&lt;td&gt;创建时间&lt;/td&gt;
+&lt;td&gt;仅部分文件系统支持&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;攻击者常用 &lt;code&gt;touch -r&lt;/code&gt; 把 mtime 改成正常文件的时间，但 &lt;strong&gt;ctime 改不了&lt;/strong&gt;——所以&amp;quot;mtime 很早、ctime 很新&amp;quot;是典型的伪造时间痕迹。&lt;/p&gt;
+&lt;h2 id="恢复工具与取舍"&gt;恢复工具与取舍
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;工具&lt;/th&gt;
+&lt;th&gt;平台&lt;/th&gt;
+&lt;th&gt;特点&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;photorec&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;跨平台&lt;/td&gt;
+&lt;td&gt;按文件签名恢复，不依赖目录项，碎片多时效果好&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;testdisk&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;跨平台&lt;/td&gt;
+&lt;td&gt;修分区表、恢复目录结构&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Autopsy&lt;/td&gt;
+&lt;td&gt;Windows/Linux&lt;/td&gt;
+&lt;td&gt;图形化，带时间线视图&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;extundelete&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;Linux&lt;/td&gt;
+&lt;td&gt;专对 ext3/ext4&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;优先用&amp;quot;按目录项恢复&amp;quot;，失败再&amp;quot;按签名恢复&amp;quot;。签名恢复会得到大量无名字的文件，后续归类比恢复本身更费时间。&lt;/p&gt;
+&lt;h2 id="镜像之后做什么"&gt;镜像之后做什么
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;算镜像哈希，与原始盘哈希比对。&lt;/li&gt;
+&lt;li&gt;提取关键目录（Web 根目录、日志、用户目录、启动项）。&lt;/li&gt;
+&lt;li&gt;建立文件时间线，找&amp;quot;事件时间窗内的新增与修改&amp;quot;。&lt;/li&gt;
+&lt;li&gt;与内存取证结果交叉验证。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088327/" &gt;Volatility 内存取证&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088329/" &gt;时间线分析&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088129/" &gt;Linux 应急响应&lt;/a&gt;&lt;/p&gt;
+&lt;blockquote&gt;
+&lt;p&gt;工具出处：&lt;a class="link" href="https://www.cgsecurity.org/wiki/TestDisk_Download" target="_blank" rel="noopener"
+&gt;TestDisk / PhotoRec&lt;/a&gt; · &lt;a class="link" href="https://www.autopsy.com/download/" target="_blank" rel="noopener"
+&gt;Autopsy&lt;/a&gt;&lt;/p&gt;
+&lt;/blockquote&gt;</description></item><item><title>时间线分析：把日志、文件、注册表排成一条线</title><link>https://www.souljian.cn/p/751088329/</link><pubDate>Sat, 28 Nov 2026 23:15:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088329/</guid><description>&lt;h2 id="时间线解决什么问题"&gt;时间线解决什么问题
+&lt;/h2&gt;&lt;p&gt;单看一个日志，只能说&amp;quot;这里有个异常&amp;quot;。把日志、文件、进程、注册表按时间排成一条线，才能回答：&lt;strong&gt;谁先动了什么、下一步是什么、最早的那一下在哪&lt;/strong&gt;。&lt;/p&gt;
+&lt;h2 id="三个数据源"&gt;三个数据源
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;来源&lt;/th&gt;
+&lt;th&gt;精度&lt;/th&gt;
+&lt;th&gt;覆盖什么&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;系统/安全日志&lt;/td&gt;
+&lt;td&gt;秒&lt;/td&gt;
+&lt;td&gt;登录、进程创建、服务安装、账号变更&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;文件系统时间戳&lt;/td&gt;
+&lt;td&gt;秒&lt;/td&gt;
+&lt;td&gt;落地文件、修改配置、删除&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;注册表/浏览器/邮件&lt;/td&gt;
+&lt;td&gt;秒&lt;/td&gt;
+&lt;td&gt;持久化、访问痕迹、钓鱼入口&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;三者的时间都依赖 &lt;strong&gt;NTP&lt;/strong&gt;。时间不准的环境里，先做偏移校准（拿一个已知事件对齐），否则整条线会错位。&lt;/p&gt;
+&lt;h2 id="归一化的四个字段"&gt;归一化的四个字段
+&lt;/h2&gt;&lt;p&gt;任何事件都压成四列：&lt;code&gt;时间 | 主机 | 来源类型 | 描述&lt;/code&gt;。多源时间统一到 UTC 或统一到本地时区，&lt;strong&gt;只能选一个&lt;/strong&gt;，混着用必然出错。&lt;/p&gt;
+&lt;h2 id="怎么读一条线"&gt;怎么读一条线
+&lt;/h2&gt;&lt;p&gt;以&amp;quot;Web 服务器被入侵&amp;quot;为例，正确的时间线读起来是这样：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;code&gt;T-3天&lt;/code&gt; 一条扫描日志，几百个 404——踩点。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;T-2天&lt;/code&gt; 一次 POST 到上传接口，返回 200 且文件大小异常——落地。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;T-2天&lt;/code&gt; 同一分钟，Web 目录出现 &lt;code&gt;x.jsp&lt;/code&gt;，mtime 与上一步一致。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;T-2天 +5min&lt;/code&gt; Web 进程起了 &lt;code&gt;bash&lt;/code&gt;——执行。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;T-1天&lt;/code&gt; 出现对外连接，目标非常规端口——外联。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;T&lt;/code&gt; 同一账号在凌晨登录其他主机——横向。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;关键不是&amp;quot;有没有异常&amp;quot;，而是 &lt;strong&gt;事件之间的因果与间隔&lt;/strong&gt;。间隔 5 分钟的&amp;quot;落地→执行&amp;quot;几乎肯定是同一次操作；间隔 3 天的同名文件则可能只是巧合。&lt;/p&gt;
+&lt;h2 id="三个易错点"&gt;三个易错点
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;只做单机时间线&lt;/strong&gt;：横向事件必须跨主机合并，否则看不到&amp;quot;从 A 到 B&amp;quot;。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;把日志缺口当成没发生&lt;/strong&gt;：日志被清过、或采集断过，时间线上会出现空白段，空白要标注，不能当作&amp;quot;无事发生&amp;quot;。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;精度混用&lt;/strong&gt;：文件时间只到秒，日志到毫秒，排序时不要因为精度差异误判先后。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="产出物"&gt;产出物
+&lt;/h2&gt;&lt;p&gt;一份能给别人看的时间线，应当包含：时间轴图（一张）、事件表（带原始日志引用）、结论段（起点、手法、影响范围）。&lt;strong&gt;每个结论都能追溯到一条原始记录&lt;/strong&gt;，这是取证报告和猜测的分界线。&lt;/p&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088327/" &gt;Volatility 内存取证&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088328/" &gt;磁盘镜像与文件恢复&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088149/" &gt;access.log 找攻击痕迹&lt;/a&gt;&lt;/p&gt;
+&lt;img src="https://www.souljian.cn/img/forensic-timeline.svg" alt="时间线分析：多源事件归一化后读因果"&gt;</description></item><item><title>PoC、Exp、Payload、木马、大马小马：这些词到底指什么</title><link>https://www.souljian.cn/p/751088307/</link><pubDate>Sat, 28 Nov 2026 23:10:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088307/</guid><description>&lt;h2 id="一页对照"&gt;一页对照
 &lt;/h2&gt;&lt;table&gt;
 &lt;thead&gt;
 &lt;tr&gt;
@@ -152,6 +572,588 @@
 &lt;p&gt;这些词是用来读告警、写报告、给样本分类的，不是造东西的说明书。&lt;/p&gt;
 &lt;blockquote&gt;
 &lt;p&gt;本文提到的工具与方法，仅对自有靶场或已获书面授权的目标使用。&lt;/p&gt;
+&lt;/blockquote&gt;</description></item><item><title>ELK 日志平台搭建：采集、索引、检索三步落地</title><link>https://www.souljian.cn/p/751088316/</link><pubDate>Sat, 28 Nov 2026 22:40:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088316/</guid><description>&lt;h2 id="先明确要不要-elk"&gt;先明确要不要 ELK
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;方案&lt;/th&gt;
+&lt;th&gt;适合&lt;/th&gt;
+&lt;th&gt;不适合&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;ELK / OpenSearch&lt;/td&gt;
+&lt;td&gt;日志量大、要自定义字段与看板&lt;/td&gt;
+&lt;td&gt;只有几台机器、只想看告警&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Loki + Grafana&lt;/td&gt;
+&lt;td&gt;轻量、按标签检索、和监控在一起&lt;/td&gt;
+&lt;td&gt;需要复杂聚合与关联分析&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;syslog 落文件 + grep&lt;/td&gt;
+&lt;td&gt;临时排查&lt;/td&gt;
+&lt;td&gt;超过 5 台、跨天检索&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;个人或小团队做应急，&lt;strong&gt;Loki 往往比 ELK 更省事&lt;/strong&gt;；但只要涉及&amp;quot;多源关联、字段聚合、留存取证&amp;quot;，ELK 的结构化优势就出来了。&lt;/p&gt;
+&lt;h2 id="最小可用架构"&gt;最小可用架构
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;采集&lt;/strong&gt;：&lt;code&gt;filebeat&lt;/code&gt; 或 &lt;code&gt;winlogbeat&lt;/code&gt; 装在源端，只读不写。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;解析&lt;/strong&gt;：&lt;code&gt;logstash&lt;/code&gt; 用 &lt;code&gt;grok&lt;/code&gt; 把非结构化行拆成字段。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;存储&lt;/strong&gt;：&lt;code&gt;elasticsearch&lt;/code&gt; 单节点够用，注意 &lt;code&gt;index&lt;/code&gt; 按天滚动。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;展示&lt;/strong&gt;：&lt;code&gt;kibana&lt;/code&gt; 建索引模式，先做三个看板（认证失败、外联异常、Web 攻击）。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="采集端要收哪几类"&gt;采集端要收哪几类
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;来源&lt;/th&gt;
+&lt;th&gt;关键事件&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;Windows 安全日志&lt;/td&gt;
+&lt;td&gt;4624/4625（登录）、4688（进程）、4720/4726（账号）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Windows Sysmon&lt;/td&gt;
+&lt;td&gt;1（进程）、3（网络）、7（镜像加载）、11（文件创建）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Linux auditd&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;EXECVE&lt;/code&gt;、&lt;code&gt;USER_AUTH&lt;/code&gt;、&lt;code&gt;CONFIG_CHANGE&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Web 中间件&lt;/td&gt;
+&lt;td&gt;access.log、error.log&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;网络设备&lt;/td&gt;
+&lt;td&gt;防火墙会话日志、IDS 告警&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;最少要收 &lt;strong&gt;Sysmon + Web access.log&lt;/strong&gt; 这两类，其余的按事件复盘需求加。&lt;/p&gt;
+&lt;h2 id="三个最容易卡住的点"&gt;三个最容易卡住的点
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;时间不同步&lt;/strong&gt;：所有源必须走 NTP。日志时间差 8 小时，后面所有关联都是错的。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;字段不统一&lt;/strong&gt;：Windows 的 &lt;code&gt;TargetUserName&lt;/code&gt; 和 Linux 的 &lt;code&gt;user&lt;/code&gt; 要映射到同一字段（比如 &lt;code&gt;user.name&lt;/code&gt;），否则查一次要写两次查询。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;索引爆炸&lt;/strong&gt;：不分片、不设 &lt;code&gt;ILM&lt;/code&gt;，两周就把磁盘写满。按天建索引 + 保留 30/90 天两级。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="检索的三个常用姿势"&gt;检索的三个常用姿势
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;event.code:4625 and winlog.event_data.TargetUserName:* # 爆破
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;process.name:&amp;#34;powershell.exe&amp;#34; and process.command_line:*EncodedCommand* # 编码命令
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;destination.ip:* and not destination.ip:(10.0.0.0/8 or 192.168.0.0/16) # 外联&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;第三个是最有用的：&lt;strong&gt;&amp;ldquo;内网机器连了非内网地址&amp;rdquo;&lt;/strong&gt;，几乎所有 C2 都会在这条查询里露头。&lt;/p&gt;
+&lt;h2 id="落地顺序建议"&gt;落地顺序建议
+&lt;/h2&gt;&lt;p&gt;先只收 Sysmon 的进程创建与网络连接，跑通&amp;quot;采集 → 解析 → 检索&amp;quot;整条链，再逐步加源。一次把 10 类日志接进来，最后通常是一堆解析失败的字段和没人看的看板。&lt;/p&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088315/" &gt;Suricata 与 Zeek 规则&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088317/" &gt;告警降噪与误报处置&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088149/" &gt;access.log 找攻击痕迹&lt;/a&gt;&lt;/p&gt;
+&lt;img src="https://www.souljian.cn/img/elk-pipeline.svg" alt="ELK 日志链路：采集、解析、索引、检索四段"&gt;
+&lt;blockquote&gt;
+&lt;p&gt;工具出处：&lt;a class="link" href="https://www.elastic.co/downloads" target="_blank" rel="noopener"
+&gt;Elastic 官方下载&lt;/a&gt; · &lt;a class="link" href="https://learn.microsoft.com/sysinternals/downloads/sysmon" target="_blank" rel="noopener"
+&gt;Sysmon&lt;/a&gt;&lt;/p&gt;
+&lt;/blockquote&gt;</description></item><item><title>HFish 蜜罐搭建：把诱饵放在该放的位置</title><link>https://www.souljian.cn/p/751088320/</link><pubDate>Sat, 28 Nov 2026 22:40:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088320/</guid><description>&lt;h2 id="蜜罐的价值在哪"&gt;蜜罐的价值在哪
+&lt;/h2&gt;&lt;p&gt;不是&amp;quot;抓住黑客&amp;quot;，而是三件事：&lt;strong&gt;提前发现扫描、把攻击者从真资产上引开、拿到攻击者的工具与手法&lt;/strong&gt;。第二点在生产环境里最实际。&lt;/p&gt;
+&lt;h2 id="三种部署位置"&gt;三种部署位置
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;位置&lt;/th&gt;
+&lt;th&gt;放什么&lt;/th&gt;
+&lt;th&gt;目的&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;DMZ / 公网&lt;/td&gt;
+&lt;td&gt;Web 蜜罐、SSH/Telnet 弱口令蜜罐&lt;/td&gt;
+&lt;td&gt;接住互联网上的自动化扫描&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;办公网&lt;/td&gt;
+&lt;td&gt;SMB 蜜罐、RDP 蜜罐&lt;/td&gt;
+&lt;td&gt;发现内网横向的早期试探&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;服务器区&lt;/td&gt;
+&lt;td&gt;高交互蜜罐（数据库、工控协议）&lt;/td&gt;
+&lt;td&gt;观察定向攻击的手法&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;&lt;strong&gt;不要把蜜罐放在和生产资产同一网段且能互通的位置&lt;/strong&gt;，否则蜜罐被拿下就等于给了攻击者一个跳板。&lt;/p&gt;
+&lt;h2 id="hfish-部署要点"&gt;HFish 部署要点
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;管理端与节点分离&lt;/strong&gt;：管理端只对管理网开放（比如只允许你的跳板机 IP 访问 4433）。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;节点用独立主机&lt;/strong&gt;：不要和业务混部，用最小化系统镜像。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;改默认口令 + 关掉不必要的服务&lt;/strong&gt;：蜜罐本身也是一个对外服务，别让它成为新的入口。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;优先低交互&lt;/strong&gt;：多数场景低交互就够拿到扫描特征与 payload，高交互的维护成本很高。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="诱饵怎么选"&gt;诱饵怎么选
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;诱饵类型&lt;/th&gt;
+&lt;th&gt;放在哪&lt;/th&gt;
+&lt;th&gt;命中率&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;弱口令 SSH&lt;/td&gt;
+&lt;td&gt;公网、办公网&lt;/td&gt;
+&lt;td&gt;高（自动化爆破常年在线）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;SMB 共享（含&amp;quot;财务&amp;quot;&amp;ldquo;备份&amp;quot;字样）&lt;/td&gt;
+&lt;td&gt;办公网&lt;/td&gt;
+&lt;td&gt;中高（横向探测常扫共享）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Web 后台登录页&lt;/td&gt;
+&lt;td&gt;DMZ&lt;/td&gt;
+&lt;td&gt;中&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Redis/MySQL 默认端口&lt;/td&gt;
+&lt;td&gt;服务器区&lt;/td&gt;
+&lt;td&gt;中（未授权扫描量大）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;假凭据文件（&lt;code&gt;passwords.xlsx&lt;/code&gt;）&lt;/td&gt;
+&lt;td&gt;文件服务器&lt;/td&gt;
+&lt;td&gt;低但价值高（说明有人工介入）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="告警怎么用"&gt;告警怎么用
+&lt;/h2&gt;&lt;p&gt;蜜罐的价值取决于&amp;rdquo;&lt;strong&gt;告警之后有人看&lt;/strong&gt;&amp;quot;。建议只保留三类告警：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;内网 IP 主动连蜜罐&lt;/strong&gt;：这是最有价值的信号——内网已经有一台机器被控了。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;蜜罐被成功登录&lt;/strong&gt;：说明对方在尝试真实交互。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;蜜罐下载/上传了文件&lt;/strong&gt;：可以直接取样本。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;公网扫描器的海量告警应当聚合，按源 IP 统计，不要逐条推。&lt;/p&gt;
+&lt;h2 id="一个现实提醒"&gt;一个现实提醒
+&lt;/h2&gt;&lt;p&gt;刚上线的一周，99% 的命中来自互联网扫描器（尤其是 Telnet/SSH 爆破）。判断&amp;quot;有没有人真的进来&amp;quot;的简单方法是看&lt;strong&gt;源 IP 是不是内网&lt;/strong&gt;，以及&lt;strong&gt;行为是否超出扫描&lt;/strong&gt;（登录成功后执行了命令）。&lt;/p&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088198/" &gt;蜜罐：它抓什么，又抓不到什么&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088317/" &gt;告警降噪与误报处置&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088088/" &gt;防火墙专项&lt;/a&gt;&lt;/p&gt;
+&lt;img src="https://www.souljian.cn/img/honeypot-topology.svg" alt="蜜罐部署位置：DMZ、办公网、服务器区三类诱饵"&gt;
+&lt;blockquote&gt;
+&lt;p&gt;工具出处：&lt;a class="link" href="https://github.com/hacklcx/HFish" target="_blank" rel="noopener"
+&gt;HFish（开源蜜罐）&lt;/a&gt;&lt;/p&gt;
+&lt;/blockquote&gt;</description></item><item><title>Suricata 与 Zeek 规则：从流量到一条能用的告警</title><link>https://www.souljian.cn/p/751088315/</link><pubDate>Sat, 28 Nov 2026 22:40:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088315/</guid><description>&lt;h2 id="两者不是替代关系"&gt;两者不是替代关系
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;&lt;/th&gt;
+&lt;th&gt;Suricata&lt;/th&gt;
+&lt;th&gt;Zeek&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;定位&lt;/td&gt;
+&lt;td&gt;特征匹配 IDS/IPS&lt;/td&gt;
+&lt;td&gt;协议解析 + 行为日志&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;输入&lt;/td&gt;
+&lt;td&gt;规则（Snort 语法）&lt;/td&gt;
+&lt;td&gt;脚本（Zeek 语言）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;输出&lt;/td&gt;
+&lt;td&gt;告警（&lt;code&gt;eve.json&lt;/code&gt;）&lt;/td&gt;
+&lt;td&gt;连接、DNS、HTTP、文件等结构化日志&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;擅长&lt;/td&gt;
+&lt;td&gt;已知特征、威胁情报命中&lt;/td&gt;
+&lt;td&gt;统计异常、长期行为、取证&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;不擅长&lt;/td&gt;
+&lt;td&gt;没见过的手法&lt;/td&gt;
+&lt;td&gt;单包精确匹配&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;实践里常见组合：&lt;strong&gt;Suricata 出告警，Zeek 出上下文&lt;/strong&gt;。一条告警说&amp;quot;命中了某个 C2 域名&amp;quot;，Zeek 日志能告诉你&amp;quot;这台机器还连了哪些域名、传了多少字节&amp;quot;。&lt;/p&gt;
+&lt;h2 id="一条规则长什么样"&gt;一条规则长什么样
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;alert http $HOME_NET any -&amp;gt; $EXTERNAL_NET any (msg:&amp;#34;可疑 CobaltStrike 默认 Beacon 心跳&amp;#34;; flow:established,to_server; content:&amp;#34;|00 00 00 00|&amp;#34;; http_header; content:&amp;#34;Mozilla/5.0 (Windows NT 6.1; WOW64)&amp;#34;; http_header; distance:0; sid:1000001; rev:1;)&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;拆开看四段：&lt;strong&gt;动作 + 协议 + 方向&lt;/strong&gt;（alert http 内网 → 外网）、&lt;strong&gt;匹配条件&lt;/strong&gt;（&lt;code&gt;content&lt;/code&gt;、&lt;code&gt;flow&lt;/code&gt;、&lt;code&gt;pcre&lt;/code&gt;）、&lt;strong&gt;元数据&lt;/strong&gt;（&lt;code&gt;msg&lt;/code&gt;、&lt;code&gt;sid&lt;/code&gt;、&lt;code&gt;rev&lt;/code&gt;）、&lt;strong&gt;优先级&lt;/strong&gt;（&lt;code&gt;classtype&lt;/code&gt;、&lt;code&gt;priority&lt;/code&gt;）。&lt;/p&gt;
+&lt;p&gt;新手最容易犯的错：把 &lt;code&gt;content&lt;/code&gt; 写成过于宽泛的字符串（比如 &lt;code&gt;content:&amp;quot;cmd.exe&amp;quot;&lt;/code&gt;），一上线几千条告警，最后整条规则被关掉。&lt;/p&gt;
+&lt;h2 id="规则怎么写才不误报"&gt;规则怎么写才不误报
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;先定场景再定特征&lt;/strong&gt;：要抓的是&amp;quot;内网主机访问陌生域名&amp;quot;，还是&amp;quot;POST 到非常规路径&amp;quot;。前者用 Zeek 统计更合适。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;加方向约束&lt;/strong&gt;：&lt;code&gt;$HOME_NET -&amp;gt; $EXTERNAL_NET&lt;/code&gt; 能砍掉一半噪声。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;加 &lt;code&gt;flow&lt;/code&gt; 和 &lt;code&gt;threshold&lt;/code&gt;&lt;/strong&gt;：同一源 IP 一分钟 200 次才算，单次不算。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;先只记录不阻断&lt;/strong&gt;：&lt;code&gt;alert&lt;/code&gt; 跑一周，看命中量，再考虑 &lt;code&gt;drop&lt;/code&gt;。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="上线前必须做的三件事"&gt;上线前必须做的三件事
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;检查&lt;/th&gt;
+&lt;th&gt;做法&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;规则语法&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;suricata -T -c /etc/suricata/suricata.yaml&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;误报基线&lt;/td&gt;
+&lt;td&gt;空跑一周，统计 &lt;code&gt;sid&lt;/code&gt; 命中分布，命中量 &amp;gt;100/天 的规则逐条审&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;性能损耗&lt;/td&gt;
+&lt;td&gt;看 &lt;code&gt;stats.log&lt;/code&gt; 里的 &lt;code&gt;capture.kernel_drops&lt;/code&gt;，丢包率不为 0 就说明跑不动&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="zeek-更适合的问题"&gt;Zeek 更适合的问题
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;长连接与外联&lt;/strong&gt;：&lt;code&gt;conn.log&lt;/code&gt; 里 &lt;code&gt;duration&lt;/code&gt; 很长、&lt;code&gt;bytes&lt;/code&gt; 很大的外联。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;DNS 异常&lt;/strong&gt;：&lt;code&gt;dns.log&lt;/code&gt; 里查询长度异常、TXT 记录占比高（隧道特征）。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;证书异常&lt;/strong&gt;：&lt;code&gt;ssl.log&lt;/code&gt; 里自签证书、JA3 指纹集中。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;文件落地&lt;/strong&gt;：&lt;code&gt;files.log&lt;/code&gt; 里内网下载的 exe/ps1。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;这些问题的共同点是&amp;quot;&lt;strong&gt;没有固定特征，只有统计上的异常&lt;/strong&gt;&amp;quot;，Suricata 规则写不出来，Zeek 一条脚本就能统计。&lt;/p&gt;
+&lt;h2 id="一个务实的建设顺序"&gt;一个务实的建设顺序
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;先上 Zeek，把 &lt;code&gt;conn/dns/http/ssl&lt;/code&gt; 四类日志落到 ELK（见 &lt;a class="link" href="https://www.souljian.cn/p/751088316/" &gt;ELK 日志平台搭建&lt;/a&gt;）。&lt;/li&gt;
+&lt;li&gt;有了一周基线，再写 Suricata 规则，规则只覆盖&amp;quot;已知木马家族 + 情报 IOC&amp;quot;。&lt;/li&gt;
+&lt;li&gt;最后才是&amp;quot;行为规则&amp;quot;，且每条规则都必须有对应的处置动作（封 IP？隔离主机？），没有处置动作的规则不要上。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088087/" &gt;IDS/IPS 专项&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088316/" &gt;ELK 日志平台搭建&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088317/" &gt;告警降噪与误报处置&lt;/a&gt;&lt;/p&gt;
+&lt;img src="https://www.souljian.cn/img/suricata-zeek-pipeline.svg" alt="Suricata 与 Zeek 的分工：一个出告警、一个出上下文"&gt;
+&lt;blockquote&gt;
+&lt;p&gt;工具出处：&lt;a class="link" href="https://suricata.io/download/" target="_blank" rel="noopener"
+&gt;Suricata&lt;/a&gt; · &lt;a class="link" href="https://zeek.org/get-zeek/" target="_blank" rel="noopener"
+&gt;Zeek&lt;/a&gt;&lt;/p&gt;
+&lt;/blockquote&gt;</description></item><item><title>告警降噪与误报处置：让告警量降到能看的程度</title><link>https://www.souljian.cn/p/751088317/</link><pubDate>Sat, 28 Nov 2026 22:40:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088317/</guid><description>&lt;h2 id="先承认一个事实"&gt;先承认一个事实
+&lt;/h2&gt;&lt;p&gt;新上的 IDS/WAF/EDR，第一天告警量通常是&lt;strong&gt;几千到几万条&lt;/strong&gt;，其中真问题个位数。不降噪，两周后所有人都会关掉告警——这才是最大的风险。&lt;/p&gt;
+&lt;h2 id="降噪的四种手段按性价比排"&gt;降噪的四种手段，按性价比排
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;手段&lt;/th&gt;
+&lt;th&gt;做法&lt;/th&gt;
+&lt;th&gt;适用&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;白名单&lt;/td&gt;
+&lt;td&gt;排除已知业务（备份流量、监控探活、漏洞扫描器自身）&lt;/td&gt;
+&lt;td&gt;误报集中在少数固定源&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;抑制 / 阈值&lt;/td&gt;
+&lt;td&gt;同源同规则 N 分钟内只报一次&lt;/td&gt;
+&lt;td&gt;扫描类、爆破类洪水&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;聚合&lt;/td&gt;
+&lt;td&gt;多条合成一条事件（同源、同时段、同目标）&lt;/td&gt;
+&lt;td&gt;攻击链需要连续动作才能看懂&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;分级&lt;/td&gt;
+&lt;td&gt;只把&amp;quot;高危 + 已确认&amp;quot;推到值班，其余进待研判池&lt;/td&gt;
+&lt;td&gt;人手有限&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;顺序是&lt;strong&gt;先白名单、再阈值、再聚合、最后分级&lt;/strong&gt;。反了就会把真问题也压掉。&lt;/p&gt;
+&lt;h2 id="一条可用告警必须带什么"&gt;一条可用告警必须带什么
+&lt;/h2&gt;&lt;p&gt;只有&amp;quot;命中规则 X&amp;quot;的告警等于没有告警。至少要有：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;谁&lt;/strong&gt;：源 IP / 账号 / 主机名，以及这个资产的重要性（是不是域控、是不是对外 Web）。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;做了什么&lt;/strong&gt;：命中的原始请求或命令行，不要只给规则名。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;上下文&lt;/strong&gt;：同源 IP 前 24 小时还打了什么、这台主机最近有没有异常外联。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;建议动作&lt;/strong&gt;：封 IP、隔离主机、加白、继续观察——四选一。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="分级的实操口径"&gt;分级的实操口径
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;级别&lt;/th&gt;
+&lt;th&gt;判断&lt;/th&gt;
+&lt;th&gt;处置时限&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;P1&lt;/td&gt;
+&lt;td&gt;已确认落地（webshell、C2 回连、账号被改）&lt;/td&gt;
+&lt;td&gt;立即&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;P2&lt;/td&gt;
+&lt;td&gt;高置信攻击尝试（成功回显、批量爆破成功）&lt;/td&gt;
+&lt;td&gt;1 小时&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;P3&lt;/td&gt;
+&lt;td&gt;可疑但未确认（扫描、异常 UA）&lt;/td&gt;
+&lt;td&gt;当班&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;P4&lt;/td&gt;
+&lt;td&gt;已知误报模式&lt;/td&gt;
+&lt;td&gt;记录，不进值班队列&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;关键是 &lt;strong&gt;P1/P2 的判定口径要写下来&lt;/strong&gt;，否则每个人标准不同，交接就乱。&lt;/p&gt;
+&lt;h2 id="误报要归档不要只关掉"&gt;误报要归档，不要只关掉
+&lt;/h2&gt;&lt;p&gt;误报的正确处理是&amp;quot;&lt;strong&gt;记录原因 + 改规则或加白 + 留一条可追溯记录&lt;/strong&gt;&amp;quot;。直接 &lt;code&gt;disable&lt;/code&gt; 规则的后果是：半年后没人记得为什么关的，同样的攻击再来时也不会响。&lt;/p&gt;
+&lt;h2 id="一个可以照做的周节奏"&gt;一个可以照做的周节奏
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;每天：清 P1/P2，P3 抽样 20 条。&lt;/li&gt;
+&lt;li&gt;每周：统计命中 Top10 的规则，命中量异常的逐条审。&lt;/li&gt;
+&lt;li&gt;每月：复盘一次&amp;quot;漏报&amp;quot;——从真实事件倒推哪条规则应该响但没响。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088315/" &gt;Suricata 与 Zeek 规则&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088316/" &gt;ELK 日志平台搭建&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088087/" &gt;EDR 专项&lt;/a&gt;&lt;/p&gt;
+&lt;img src="https://www.souljian.cn/img/alert-triage-flow.svg" alt="告警分级与降噪的处理流程"&gt;</description></item><item><title>雷池 WAF 搭建：装上之后先别急着开拦截</title><link>https://www.souljian.cn/p/751088321/</link><pubDate>Sat, 28 Nov 2026 22:40:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088321/</guid><description>&lt;h2 id="自建-waf-能解决什么"&gt;自建 WAF 能解决什么
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;能&lt;/th&gt;
+&lt;th&gt;不能&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;挡住 SQL 注入、XSS、命令注入等通用攻击&lt;/td&gt;
+&lt;td&gt;挡住业务逻辑漏洞（越权、支付篡改）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;给没有防护的老系统加一层&lt;/td&gt;
+&lt;td&gt;挡住已经拿到合法凭据的横向&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;记录攻击 payload，方便复盘&lt;/td&gt;
+&lt;td&gt;替代代码层的输入校验&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;自建 WAF 的定位是&amp;quot;&lt;strong&gt;低成本补一层通用防护 + 拿攻击日志&lt;/strong&gt;&amp;quot;，不要指望它解决业务漏洞。&lt;/p&gt;
+&lt;h2 id="部署方式"&gt;部署方式
+&lt;/h2&gt;&lt;p&gt;雷池提供 Docker 一键部署，常见三种接入：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;反向代理&lt;/strong&gt;：WAF 在前，站点在后，改 DNS 指向 WAF。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;流量镜像/透明代理&lt;/strong&gt;：不改架构，只做检测（观察模式）。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Nginx upstream 串联&lt;/strong&gt;：适合单站点，改动最小。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;个人或小团队建议从&lt;strong&gt;观察模式&lt;/strong&gt;开始：只记录不拦截，跑一周看误拦率。&lt;/p&gt;
+&lt;h2 id="上线顺序这一步最容易被跳过"&gt;上线顺序（这一步最容易被跳过）
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;接入站点，&lt;strong&gt;关闭拦截&lt;/strong&gt;，只开记录。&lt;/li&gt;
+&lt;li&gt;观察 3–7 天，统计被规则命中的请求：哪些是真实攻击、哪些是正常业务（富文本编辑器、API 的 JSON body、带 SQL 关键字的搜索词）。&lt;/li&gt;
+&lt;li&gt;对误拦的业务路径加白（按 URL + 参数，不要按整个域名加白）。&lt;/li&gt;
+&lt;li&gt;再把高频误拦的规则调成&amp;quot;记录不拦截&amp;quot;。&lt;/li&gt;
+&lt;li&gt;最后才开拦截，并从低危规则逐步放开。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="常见误拦"&gt;常见误拦
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;现象&lt;/th&gt;
+&lt;th&gt;原因&lt;/th&gt;
+&lt;th&gt;处理&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;后台富文本保存失败&lt;/td&gt;
+&lt;td&gt;XSS 规则命中 HTML 标签&lt;/td&gt;
+&lt;td&gt;对该接口按路径放行或只做记录&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;搜索功能报 403&lt;/td&gt;
+&lt;td&gt;搜索词里带单引号或 &lt;code&gt;select&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;参数级白名单 + 规则调低&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;API 上传大文件被断&lt;/td&gt;
+&lt;td&gt;请求体大小限制&lt;/td&gt;
+&lt;td&gt;调 &lt;code&gt;client_max_body_size&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;微信/支付宝回调失败&lt;/td&gt;
+&lt;td&gt;回调 IP 被当攻击源&lt;/td&gt;
+&lt;td&gt;加可信源&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="边界与风险"&gt;边界与风险
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;WAF 不能替代补丁&lt;/strong&gt;：它挡的是&amp;quot;已知 payload 形态&amp;quot;，绕过手法（编码、分块、协议畸形）一直存在。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;WAF 本身是单点&lt;/strong&gt;：串接模式下 WAF 挂了站点就挂了，要做健康检查与旁路预案。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;日志要留存&lt;/strong&gt;：WAF 的最大价值是攻击日志，建议保留 90 天并接入 ELK。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088168/" &gt;WAF 原理：它拦什么，又拦不住什么&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088317/" &gt;告警降噪与误报处置&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088316/" &gt;ELK 日志平台搭建&lt;/a&gt;&lt;/p&gt;
+&lt;img src="https://www.souljian.cn/img/waf-chain.svg" alt="雷池 WAF 接入链路：客户端、WAF、源站与日志"&gt;
+&lt;blockquote&gt;
+&lt;p&gt;工具出处：&lt;a class="link" href="https://github.com/chaitin/SafeLine" target="_blank" rel="noopener"
+&gt;雷池 SafeLine&lt;/a&gt;&lt;/p&gt;
+&lt;/blockquote&gt;</description></item><item><title>威胁情报落地：IOC 收到之后怎么用</title><link>https://www.souljian.cn/p/751088319/</link><pubDate>Sat, 28 Nov 2026 22:40:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088319/</guid><description>&lt;h2 id="情报分三层用法完全不同"&gt;情报分三层，用法完全不同
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;层次&lt;/th&gt;
+&lt;th&gt;内容&lt;/th&gt;
+&lt;th&gt;生命周期&lt;/th&gt;
+&lt;th&gt;怎么用&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;IOC&lt;/td&gt;
+&lt;td&gt;IP、域名、哈希、URL&lt;/td&gt;
+&lt;td&gt;几小时到几周&lt;/td&gt;
+&lt;td&gt;直接匹配：封禁、告警、查历史日志&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;TTP&lt;/td&gt;
+&lt;td&gt;攻击手法（ATT&amp;amp;CK 技术编号）&lt;/td&gt;
+&lt;td&gt;几个月到几年&lt;/td&gt;
+&lt;td&gt;写检测规则、设计狩猎假设&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;组织/背景&lt;/td&gt;
+&lt;td&gt;谁在打、为什么打&lt;/td&gt;
+&lt;td&gt;长期&lt;/td&gt;
+&lt;td&gt;决定响应级别与对外通报&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;只收 IOC 是最常见的误区：IOC 三天就过期，而没有 TTP 就无法回答&amp;quot;他们还会怎么来&amp;quot;。&lt;/p&gt;
+&lt;h2 id="ioc-落地三步"&gt;IOC 落地三步
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;先查历史&lt;/strong&gt;：拿到一个恶意 IP，第一件事是在 ELK 里查过去 30 天有没有内网主机连过它。这一步经常直接发现问题主机。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;再上实时&lt;/strong&gt;：把 IOC 喂给 Suricata 的 &lt;code&gt;reputation&lt;/code&gt; 列表或防火墙黑名单，做实时阻断/告警。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;最后留档&lt;/strong&gt;：IOC 要带来源、时间、置信度。没有置信度的 IOC 等于噪声，一周后没人敢用。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="ttp-落地从情报到狩猎假设"&gt;TTP 落地：从情报到狩猎假设
+&lt;/h2&gt;&lt;p&gt;以&amp;quot;某组织惯用 &lt;code&gt;certutil&lt;/code&gt; 下载载荷&amp;quot;为例：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;假设&lt;/strong&gt;：内网出现 &lt;code&gt;certutil -urlcache -f http://... exe&lt;/code&gt; 就应该告警。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;数据源&lt;/strong&gt;：Sysmon 事件 1 的 &lt;code&gt;CommandLine&lt;/code&gt;。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;验证&lt;/strong&gt;：先在历史日志里跑一遍，看正常运维是否也用 &lt;code&gt;certutil&lt;/code&gt;（经常是）。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;收窄&lt;/strong&gt;：加上&amp;quot;URL 指向非内网、且下载的是 exe/dll&amp;quot;。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;这条链走完，得到的是&lt;strong&gt;一条可长期使用的检测规则&lt;/strong&gt;，而不是一个三天就过期的 IP。&lt;/p&gt;
+&lt;h2 id="attck-的正确用法"&gt;ATT&amp;amp;CK 的正确用法
+&lt;/h2&gt;&lt;p&gt;不要试图&amp;quot;覆盖全部技术&amp;quot;。按你的实际暴露面挑 10–15 个技术，每个技术对应 1–2 条检测，能答出&amp;quot;这个技术在我们环境里长什么样&amp;quot;，比画一张全绿的覆盖率热力图有用得多。&lt;/p&gt;
+&lt;p&gt;优先挑：初始访问（钓鱼附件、暴露服务）、执行（PowerShell、WMI）、持久化（计划任务、服务）、凭据访问（LSASS 访问）、横向（SMB/WMI）、外传（大流量外联）。&lt;/p&gt;
+&lt;h2 id="常见踩坑"&gt;常见踩坑
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;IOC 无限期使用&lt;/strong&gt;：三个月前的 C2 IP 早换了主人，继续封会误伤。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;只封不查&lt;/strong&gt;：封了 IP 但不排查已经中招的机器，等于关掉了烟雾报警器。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;情报不落库&lt;/strong&gt;：情报在聊天群里传，复盘时找不到来源。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088316/" &gt;ELK 日志平台搭建&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088315/" &gt;Suricata 与 Zeek 规则&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088318/" &gt;样本初判&lt;/a&gt;&lt;/p&gt;
+&lt;img src="https://www.souljian.cn/img/intel-to-detection.svg" alt="威胁情报三层到检测规则的落地路径"&gt;</description></item><item><title>样本初判：拿到一个可疑文件，先看这六项</title><link>https://www.souljian.cn/p/751088318/</link><pubDate>Sat, 28 Nov 2026 22:40:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088318/</guid><description>&lt;h2 id="六项检查按顺序做"&gt;六项检查，按顺序做
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;顺序&lt;/th&gt;
+&lt;th&gt;看什么&lt;/th&gt;
+&lt;th&gt;怎么快速看&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;1&lt;/td&gt;
+&lt;td&gt;真实文件类型&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;file&lt;/code&gt; 或查文件头，别看扩展名&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;2&lt;/td&gt;
+&lt;td&gt;数字签名&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;sigcheck -a&lt;/code&gt;，看签名者与是否被吊销&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;3&lt;/td&gt;
+&lt;td&gt;字符串&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;strings -n 8&lt;/code&gt;，找 URL、IP、命令、注册表路径&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;4&lt;/td&gt;
+&lt;td&gt;导入表&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;objdump -p&lt;/code&gt; 或 CFF Explorer，找 &lt;code&gt;VirtualAlloc&lt;/code&gt;、&lt;code&gt;CreateRemoteThread&lt;/code&gt;、&lt;code&gt;WriteProcessMemory&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;5&lt;/td&gt;
+&lt;td&gt;编译时间与版本信息&lt;/td&gt;
+&lt;td&gt;PE 头 &lt;code&gt;TimeDateStamp&lt;/code&gt;，注意是否被改&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;6&lt;/td&gt;
+&lt;td&gt;有无加壳&lt;/td&gt;
+&lt;td&gt;区段名异常（&lt;code&gt;.upx&lt;/code&gt;、&lt;code&gt;.aspack&lt;/code&gt;）、熵值接近 7.9&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;这六项全部做完通常 5 分钟，能挡掉大部分&amp;quot;一看就是正常软件&amp;quot;的误报。&lt;/p&gt;
+&lt;h2 id="三个最容易看错的地方"&gt;三个最容易看错的地方
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;看扩展名判断类型&lt;/strong&gt;：&lt;code&gt;.jpg&lt;/code&gt; 实际是 PE 的情况非常常见（双扩展名 &lt;code&gt;invoice.pdf.exe&lt;/code&gt;，或改文件头）。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;签名就代表安全&lt;/strong&gt;：签名只能说明&amp;quot;谁签的&amp;quot;，不能说明&amp;quot;没被利用&amp;quot;。被滥用的合法签名（窃取的证书）是绕过白名单的常用手段。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;沙箱没行为就当成干净&lt;/strong&gt;：样本会检测虚拟环境（查 CPU 核数、内存、用户名、是否在 VMware 里），发现沙箱就休眠。这种情况要做的是&lt;strong&gt;换环境再跑&lt;/strong&gt;，不是下结论。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="加壳与混淆的判断"&gt;加壳与混淆的判断
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;现象&lt;/th&gt;
+&lt;th&gt;含义&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;区段名 &lt;code&gt;.upx0/.upx1&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;UPX 壳，&lt;code&gt;upx -d&lt;/code&gt; 能直接脱&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;熵值 &amp;gt;7.5 且区段大小异常&lt;/td&gt;
+&lt;td&gt;加密壳或内嵌载荷&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;导入表只有 &lt;code&gt;LoadLibrary&lt;/code&gt;/&lt;code&gt;GetProcAddress&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;动态解析 API，典型的内存加载器&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;VirtualAllocEx&lt;/code&gt; + &lt;code&gt;WriteProcessMemory&lt;/code&gt; + &lt;code&gt;CreateRemoteThread&lt;/code&gt; 同现&lt;/td&gt;
+&lt;td&gt;进程注入&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="落地建议"&gt;落地建议
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;先静态后动态&lt;/strong&gt;：静态能拿到 80% 的信息，且不会触发样本的反分析。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;动态在隔离环境&lt;/strong&gt;：独立网段、无共享目录、无域凭据、快照可回滚。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;保留原始样本与哈希&lt;/strong&gt;：&lt;code&gt;sha256&lt;/code&gt; 是后续情报比对的唯一可靠标识。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="报告里怎么写"&gt;报告里怎么写
+&lt;/h2&gt;&lt;p&gt;不要写&amp;quot;疑似木马&amp;quot;。写清楚三件事：&lt;strong&gt;做了什么（行为）、连了哪里（网络）、落地在哪（路径）&lt;/strong&gt;。取证的价值在于可复核，不在于形容词。&lt;/p&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088199/" &gt;Linux/Windows 入侵排查指南&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088319/" &gt;威胁情报落地&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088182/" &gt;WebShell 流量特征&lt;/a&gt;&lt;/p&gt;
+&lt;img src="https://www.souljian.cn/img/sample-triage.svg" alt="样本初判的六项检查与判断依据"&gt;
+&lt;blockquote&gt;
+&lt;p&gt;工具出处：&lt;a class="link" href="https://learn.microsoft.com/sysinternals/downloads/sysinternals-suite" target="_blank" rel="noopener"
+&gt;Sysinternals Suite&lt;/a&gt; · &lt;a class="link" href="https://ntcore.com/?page_id=388" target="_blank" rel="noopener"
+&gt;CFF Explorer&lt;/a&gt;&lt;/p&gt;
 &lt;/blockquote&gt;</description></item><item><title>应急响应处置与事件溯源实战</title><link>https://www.souljian.cn/p/incident-response-forensics/</link><pubDate>Sat, 29 Aug 2026 23:10:00 +0800</pubDate><guid>https://www.souljian.cn/p/incident-response-forensics/</guid><description>&lt;h2 id="一不同攻击类型--不同处置方式"&gt;一、不同攻击类型 → 不同处置方式
 &lt;/h2&gt;&lt;blockquote&gt;
 &lt;p&gt;先取证再隔离（内存 → 磁盘 → 隔离），下图是标准取证流程。&lt;/p&gt;
@@ -441,7 +1443,8 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;p&gt;&lt;strong&gt;最容易被误解的一条&lt;/strong&gt;：IDS 是旁路，&lt;strong&gt;它只能告警，永远不能阻断&lt;/strong&gt;。要阻断必须串接（IPS），而串接意味着它挂了业务就挂——这是部署时最需要权衡的地方。&lt;/p&gt;</description></item><item><title>渗透思路：整站渗透（完整攻击链路）</title><link>https://www.souljian.cn/p/751088101/</link><pubDate>Sat, 29 Aug 2026 22:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088101/</guid><description>&lt;h2 id="一整站渗透流程"&gt;一、整站渗透流程
+&lt;p&gt;&lt;strong&gt;最容易被误解的一条&lt;/strong&gt;：IDS 是旁路，&lt;strong&gt;它只能告警，永远不能阻断&lt;/strong&gt;。要阻断必须串接（IPS），而串接意味着它挂了业务就挂——这是部署时最需要权衡的地方。&lt;/p&gt;</description></item><item><title>渗透思路：整站渗透（完整攻击链路）</title><link>https://www.souljian.cn/p/751088101/</link><pubDate>Sat, 29 Aug 2026 22:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088101/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id="一整站渗透流程"&gt;一、整站渗透流程
 &lt;/h2&gt;&lt;img src="https://www.souljian.cn/img/pentest-process.svg" alt="整站渗透流程：信息收集 → 入口验证 → 权限获取 → 横向 → 数据与外泄验证"&gt;
 &lt;h2 id="二各阶段核心思路"&gt;二、各阶段核心思路
 &lt;/h2&gt;&lt;h3 id="阶段1信息收集"&gt;阶段1：信息收集
@@ -1145,7 +2148,8 @@
 &lt;li&gt;密码同步失败，运维绕开堡垒机直连，审计链条断在这里&lt;/li&gt;
 &lt;li&gt;单点故障：堡垒机挂了，整个运维停摆，没有旁路预案&lt;/li&gt;
 &lt;/ol&gt;
-&lt;p&gt;堡垒机的价值不在&amp;quot;拦住人&amp;quot;，在&amp;quot;留下证据&amp;quot;。它的边界也不在技术，在资产台账到底全不全——台账上没登记的机器，它一个字都记不下来。&lt;/p&gt;</description></item><item><title>代码审计入门：先找入口，再顺数据流</title><link>https://www.souljian.cn/p/751088151/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088151/</guid><description>&lt;h2 id="方法和读代码不一样"&gt;方法和读代码不一样
+&lt;p&gt;堡垒机的价值不在&amp;quot;拦住人&amp;quot;，在&amp;quot;留下证据&amp;quot;。它的边界也不在技术，在资产台账到底全不全——台账上没登记的机器，它一个字都记不下来。&lt;/p&gt;</description></item><item><title>代码审计入门：先找入口，再顺数据流</title><link>https://www.souljian.cn/p/751088151/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088151/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id="方法和读代码不一样"&gt;方法和读代码不一样
 &lt;/h2&gt;&lt;p&gt;不要从第一行读到最后一行。正确做法是&lt;strong&gt;反向&lt;/strong&gt;：先列出外部可控的输入，再顺着数据流看它最后流到了哪个危险函数。&lt;/p&gt;
 &lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;入口（$_GET/$_POST/Header/文件） → 过滤/转义 → sink（SQL/exec/include/反序列化）&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
 &lt;p&gt;这条链上&lt;strong&gt;任何一个环节缺失，就是漏洞&lt;/strong&gt;。&lt;/p&gt;
@@ -1242,7 +2246,8 @@
 &lt;li&gt;用了框架就安全：ORM 也能被 &lt;code&gt;whereRaw&lt;/code&gt; 拼串毁掉。&lt;/li&gt;
 &lt;li&gt;有 WAF 就够：审计看的是代码，WAF 在运行时才生效。&lt;/li&gt;
 &lt;li&gt;工具扫完就完事：工具不判业务逻辑，越权和流程绕过它一律看不到。&lt;/li&gt;
-&lt;/ul&gt;</description></item><item><title>登录窗口怎么测：八个检查点</title><link>https://www.souljian.cn/p/751088188/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088188/</guid><description>&lt;h2 id="为什么先看登录框"&gt;为什么先看登录框
+&lt;/ul&gt;</description></item><item><title>登录窗口怎么测：八个检查点</title><link>https://www.souljian.cn/p/751088188/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088188/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id="为什么先看登录框"&gt;为什么先看登录框
 &lt;/h2&gt;&lt;p&gt;登录框是任何人都能合法发请求的地方，也是业务方最常自己写逻辑的地方。它同时暴露认证、会话、跳转三套逻辑。&lt;/p&gt;
 &lt;h2 id="八个检查点"&gt;八个检查点
 &lt;/h2&gt;&lt;table&gt;
@@ -1823,7 +2828,8 @@
 &lt;li&gt;深挖：中交互（Cowrie 这类），能录完整 shell 会话。&lt;/li&gt;
 &lt;li&gt;研究：高交互，必须独立 VLAN + 快照。&lt;/li&gt;
 &lt;li&gt;国产化项目：直接把&amp;quot;蜜罐 + 态势感知 + 防火墙封禁&amp;quot;三件套打包，比单买蜜罐好用。&lt;/li&gt;
-&lt;/ul&gt;</description></item><item><title>渗透思路：一个站从入口到后台的检查顺序</title><link>https://www.souljian.cn/p/751088130/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088130/</guid><description>&lt;h2 id="顺序比工具重要"&gt;顺序比工具重要
+&lt;/ul&gt;</description></item><item><title>渗透思路：一个站从入口到后台的检查顺序</title><link>https://www.souljian.cn/p/751088130/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088130/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id="顺序比工具重要"&gt;顺序比工具重要
 &lt;/h2&gt;&lt;p&gt;新手的问题是上来就扫，老手的问题是扫完不知道下一步。这条顺序按成本最低、收益最高来排。&lt;/p&gt;
 &lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;① 认资产 → ② 认技术栈 → ③ 找入口 → ④ 验证 → ⑤ 定级 → ⑥ 报告&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
 &lt;h2 id="-认资产"&gt;① 认资产
@@ -1890,7 +2896,8 @@
 &lt;li&gt;摸到内网 → 不横向，报告里写明可进一步&lt;/li&gt;
 &lt;/ul&gt;
 &lt;h2 id="一条经验"&gt;一条经验
-&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;一个站的深度，取决于它的入口有多好&lt;/strong&gt;。入口差的时候，把时间花在资产梳理上比死磕一个点更值。&lt;/p&gt;</description></item><item><title>输入框怎么测：从反射到存储的完整检查表</title><link>https://www.souljian.cn/p/751088189/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088189/</guid><description>&lt;h2 id="先判断输入去哪了"&gt;先判断输入去哪了
+&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;一个站的深度，取决于它的入口有多好&lt;/strong&gt;。入口差的时候，把时间花在资产梳理上比死磕一个点更值。&lt;/p&gt;</description></item><item><title>输入框怎么测：从反射到存储的完整检查表</title><link>https://www.souljian.cn/p/751088189/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088189/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id="先判断输入去哪了"&gt;先判断输入去哪了
 &lt;/h2&gt;&lt;p&gt;同一个输入框，测什么取决于它最终被送到哪里：&lt;/p&gt;
 &lt;table&gt;
 &lt;thead&gt;
@@ -1961,7 +2968,8 @@
 &lt;li&gt;加了长度限制就安全：前端限制可以绕过。&lt;/li&gt;
 &lt;li&gt;有 WAF 就不测了：WAF 是绕过题，不是免测题。&lt;/li&gt;
 &lt;li&gt;只测 GET：POST、JSON、Header 全都要测。&lt;/li&gt;
-&lt;/ul&gt;</description></item><item><title>小程序渗透测试实战（全流程）</title><link>https://www.souljian.cn/p/751088106/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088106/</guid><description>&lt;h2 id="一小程序渗透测试流程图"&gt;一、小程序渗透测试流程图
+&lt;/ul&gt;</description></item><item><title>小程序渗透测试实战（全流程）</title><link>https://www.souljian.cn/p/751088106/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088106/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id="一小程序渗透测试流程图"&gt;一、小程序渗透测试流程图
 &lt;/h2&gt;&lt;img src="https://www.souljian.cn/img/miniprogram-pentest.svg" alt="小程序渗透测试全流程：抓包配置 → 协议分析 → 接口测试 → 反编译 → 业务逻辑"&gt;
 &lt;h2 id="二六步测试流程"&gt;二、六步测试流程
 &lt;/h2&gt;&lt;h3 id="第-1-步抓包配置"&gt;第 1 步：抓包配置

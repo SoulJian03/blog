@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>日志 on SoulJian小站</title><link>https://www.souljian.cn/tags/%E6%97%A5%E5%BF%97/</link><description>Recent content in 日志 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 22:40:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/%E6%97%A5%E5%BF%97/index.xml" rel="self" type="application/rss+xml"/><item><title>ELK 日志平台搭建：采集、索引、检索三步落地</title><link>https://www.souljian.cn/p/751088316/</link><pubDate>Sat, 28 Nov 2026 22:40:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088316/</guid><description>&lt;h2 id="先明确要不要-elk"&gt;先明确要不要 ELK
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;方案&lt;/th&gt;
+&lt;th&gt;适合&lt;/th&gt;
+&lt;th&gt;不适合&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;ELK / OpenSearch&lt;/td&gt;
+&lt;td&gt;日志量大、要自定义字段与看板&lt;/td&gt;
+&lt;td&gt;只有几台机器、只想看告警&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Loki + Grafana&lt;/td&gt;
+&lt;td&gt;轻量、按标签检索、和监控在一起&lt;/td&gt;
+&lt;td&gt;需要复杂聚合与关联分析&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;syslog 落文件 + grep&lt;/td&gt;
+&lt;td&gt;临时排查&lt;/td&gt;
+&lt;td&gt;超过 5 台、跨天检索&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;个人或小团队做应急，&lt;strong&gt;Loki 往往比 ELK 更省事&lt;/strong&gt;；但只要涉及&amp;quot;多源关联、字段聚合、留存取证&amp;quot;，ELK 的结构化优势就出来了。&lt;/p&gt;
+&lt;h2 id="最小可用架构"&gt;最小可用架构
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;采集&lt;/strong&gt;：&lt;code&gt;filebeat&lt;/code&gt; 或 &lt;code&gt;winlogbeat&lt;/code&gt; 装在源端，只读不写。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;解析&lt;/strong&gt;：&lt;code&gt;logstash&lt;/code&gt; 用 &lt;code&gt;grok&lt;/code&gt; 把非结构化行拆成字段。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;存储&lt;/strong&gt;：&lt;code&gt;elasticsearch&lt;/code&gt; 单节点够用，注意 &lt;code&gt;index&lt;/code&gt; 按天滚动。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;展示&lt;/strong&gt;：&lt;code&gt;kibana&lt;/code&gt; 建索引模式，先做三个看板（认证失败、外联异常、Web 攻击）。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="采集端要收哪几类"&gt;采集端要收哪几类
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;来源&lt;/th&gt;
+&lt;th&gt;关键事件&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;Windows 安全日志&lt;/td&gt;
+&lt;td&gt;4624/4625（登录）、4688（进程）、4720/4726（账号）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Windows Sysmon&lt;/td&gt;
+&lt;td&gt;1（进程）、3（网络）、7（镜像加载）、11（文件创建）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Linux auditd&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;EXECVE&lt;/code&gt;、&lt;code&gt;USER_AUTH&lt;/code&gt;、&lt;code&gt;CONFIG_CHANGE&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Web 中间件&lt;/td&gt;
+&lt;td&gt;access.log、error.log&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;网络设备&lt;/td&gt;
+&lt;td&gt;防火墙会话日志、IDS 告警&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;最少要收 &lt;strong&gt;Sysmon + Web access.log&lt;/strong&gt; 这两类，其余的按事件复盘需求加。&lt;/p&gt;
+&lt;h2 id="三个最容易卡住的点"&gt;三个最容易卡住的点
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;时间不同步&lt;/strong&gt;：所有源必须走 NTP。日志时间差 8 小时，后面所有关联都是错的。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;字段不统一&lt;/strong&gt;：Windows 的 &lt;code&gt;TargetUserName&lt;/code&gt; 和 Linux 的 &lt;code&gt;user&lt;/code&gt; 要映射到同一字段（比如 &lt;code&gt;user.name&lt;/code&gt;），否则查一次要写两次查询。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;索引爆炸&lt;/strong&gt;：不分片、不设 &lt;code&gt;ILM&lt;/code&gt;，两周就把磁盘写满。按天建索引 + 保留 30/90 天两级。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="检索的三个常用姿势"&gt;检索的三个常用姿势
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;event.code:4625 and winlog.event_data.TargetUserName:* # 爆破
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;process.name:&amp;#34;powershell.exe&amp;#34; and process.command_line:*EncodedCommand* # 编码命令
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;destination.ip:* and not destination.ip:(10.0.0.0/8 or 192.168.0.0/16) # 外联&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;第三个是最有用的：&lt;strong&gt;&amp;ldquo;内网机器连了非内网地址&amp;rdquo;&lt;/strong&gt;，几乎所有 C2 都会在这条查询里露头。&lt;/p&gt;
+&lt;h2 id="落地顺序建议"&gt;落地顺序建议
+&lt;/h2&gt;&lt;p&gt;先只收 Sysmon 的进程创建与网络连接，跑通&amp;quot;采集 → 解析 → 检索&amp;quot;整条链，再逐步加源。一次把 10 类日志接进来，最后通常是一堆解析失败的字段和没人看的看板。&lt;/p&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088315/" &gt;Suricata 与 Zeek 规则&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088317/" &gt;告警降噪与误报处置&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088149/" &gt;access.log 找攻击痕迹&lt;/a&gt;&lt;/p&gt;
+&lt;img src="https://www.souljian.cn/img/elk-pipeline.svg" alt="ELK 日志链路：采集、解析、索引、检索四段"&gt;
+&lt;blockquote&gt;
+&lt;p&gt;工具出处：&lt;a class="link" href="https://www.elastic.co/downloads" target="_blank" rel="noopener"
+&gt;Elastic 官方下载&lt;/a&gt; · &lt;a class="link" href="https://learn.microsoft.com/sysinternals/downloads/sysmon" target="_blank" rel="noopener"
+&gt;Sysmon&lt;/a&gt;&lt;/p&gt;
+&lt;/blockquote&gt;</description></item></channel></rss>

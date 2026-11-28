@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>防护 on SoulJian小站</title><link>https://www.souljian.cn/tags/%E9%98%B2%E6%8A%A4/</link><description>Recent content in 防护 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 22:40:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/%E9%98%B2%E6%8A%A4/index.xml" rel="self" type="application/rss+xml"/><item><title>雷池 WAF 搭建：装上之后先别急着开拦截</title><link>https://www.souljian.cn/p/751088321/</link><pubDate>Sat, 28 Nov 2026 22:40:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088321/</guid><description>&lt;h2 id="自建-waf-能解决什么"&gt;自建 WAF 能解决什么
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;能&lt;/th&gt;
+&lt;th&gt;不能&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;挡住 SQL 注入、XSS、命令注入等通用攻击&lt;/td&gt;
+&lt;td&gt;挡住业务逻辑漏洞（越权、支付篡改）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;给没有防护的老系统加一层&lt;/td&gt;
+&lt;td&gt;挡住已经拿到合法凭据的横向&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;记录攻击 payload，方便复盘&lt;/td&gt;
+&lt;td&gt;替代代码层的输入校验&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;自建 WAF 的定位是&amp;quot;&lt;strong&gt;低成本补一层通用防护 + 拿攻击日志&lt;/strong&gt;&amp;quot;，不要指望它解决业务漏洞。&lt;/p&gt;
+&lt;h2 id="部署方式"&gt;部署方式
+&lt;/h2&gt;&lt;p&gt;雷池提供 Docker 一键部署，常见三种接入：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;反向代理&lt;/strong&gt;：WAF 在前，站点在后，改 DNS 指向 WAF。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;流量镜像/透明代理&lt;/strong&gt;：不改架构，只做检测（观察模式）。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Nginx upstream 串联&lt;/strong&gt;：适合单站点，改动最小。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;个人或小团队建议从&lt;strong&gt;观察模式&lt;/strong&gt;开始：只记录不拦截，跑一周看误拦率。&lt;/p&gt;
+&lt;h2 id="上线顺序这一步最容易被跳过"&gt;上线顺序（这一步最容易被跳过）
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;接入站点，&lt;strong&gt;关闭拦截&lt;/strong&gt;，只开记录。&lt;/li&gt;
+&lt;li&gt;观察 3–7 天，统计被规则命中的请求：哪些是真实攻击、哪些是正常业务（富文本编辑器、API 的 JSON body、带 SQL 关键字的搜索词）。&lt;/li&gt;
+&lt;li&gt;对误拦的业务路径加白（按 URL + 参数，不要按整个域名加白）。&lt;/li&gt;
+&lt;li&gt;再把高频误拦的规则调成&amp;quot;记录不拦截&amp;quot;。&lt;/li&gt;
+&lt;li&gt;最后才开拦截，并从低危规则逐步放开。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="常见误拦"&gt;常见误拦
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;现象&lt;/th&gt;
+&lt;th&gt;原因&lt;/th&gt;
+&lt;th&gt;处理&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;后台富文本保存失败&lt;/td&gt;
+&lt;td&gt;XSS 规则命中 HTML 标签&lt;/td&gt;
+&lt;td&gt;对该接口按路径放行或只做记录&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;搜索功能报 403&lt;/td&gt;
+&lt;td&gt;搜索词里带单引号或 &lt;code&gt;select&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;参数级白名单 + 规则调低&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;API 上传大文件被断&lt;/td&gt;
+&lt;td&gt;请求体大小限制&lt;/td&gt;
+&lt;td&gt;调 &lt;code&gt;client_max_body_size&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;微信/支付宝回调失败&lt;/td&gt;
+&lt;td&gt;回调 IP 被当攻击源&lt;/td&gt;
+&lt;td&gt;加可信源&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="边界与风险"&gt;边界与风险
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;WAF 不能替代补丁&lt;/strong&gt;：它挡的是&amp;quot;已知 payload 形态&amp;quot;，绕过手法（编码、分块、协议畸形）一直存在。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;WAF 本身是单点&lt;/strong&gt;：串接模式下 WAF 挂了站点就挂了，要做健康检查与旁路预案。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;日志要留存&lt;/strong&gt;：WAF 的最大价值是攻击日志，建议保留 90 天并接入 ELK。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088168/" &gt;WAF 原理：它拦什么，又拦不住什么&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088317/" &gt;告警降噪与误报处置&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088316/" &gt;ELK 日志平台搭建&lt;/a&gt;&lt;/p&gt;
+&lt;img src="https://www.souljian.cn/img/waf-chain.svg" alt="雷池 WAF 接入链路：客户端、WAF、源站与日志"&gt;
+&lt;blockquote&gt;
+&lt;p&gt;工具出处：&lt;a class="link" href="https://github.com/chaitin/SafeLine" target="_blank" rel="noopener"
+&gt;雷池 SafeLine&lt;/a&gt;&lt;/p&gt;
+&lt;/blockquote&gt;</description></item></channel></rss>

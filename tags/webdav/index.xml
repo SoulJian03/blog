@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>WebDAV on SoulJian小站</title><link>https://www.souljian.cn/tags/webdav/</link><description>Recent content in WebDAV on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 23:45:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/webdav/index.xml" rel="self" type="application/rss+xml"/><item><title>IIS 常见漏洞：短文件名、WebDAV 与 PUT</title><link>https://www.souljian.cn/p/751088337/</link><pubDate>Sat, 28 Nov 2026 23:45:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088337/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id="五类常见问题"&gt;五类常见问题
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;问题&lt;/th&gt;
+&lt;th&gt;条件&lt;/th&gt;
+&lt;th&gt;价值&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;短文件名泄露&lt;/td&gt;
+&lt;td&gt;IIS 8.3 名称未禁用&lt;/td&gt;
+&lt;td&gt;枚举目录下文件，辅助爆破&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;WebDAV 写入&lt;/td&gt;
+&lt;td&gt;开了 WebDAV 且允许 PUT&lt;/td&gt;
+&lt;td&gt;直接上传文件&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;PUT/MOVE 方法开放&lt;/td&gt;
+&lt;td&gt;未限制动词&lt;/td&gt;
+&lt;td&gt;写入或改名&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;解析漏洞&lt;/td&gt;
+&lt;td&gt;老版本 + 特定扩展名映射&lt;/td&gt;
+&lt;td&gt;图片当脚本执行&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;目录列表&lt;/td&gt;
+&lt;td&gt;目录浏览开启&lt;/td&gt;
+&lt;td&gt;暴露文件结构&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="短文件名83-格式"&gt;短文件名（8.3 格式）
+&lt;/h2&gt;&lt;p&gt;Windows 会给长文件名生成一个缩写：&lt;code&gt;database_backup_2024.sql&lt;/code&gt; → &lt;code&gt;DATABA~1.SQL&lt;/code&gt;。IIS 对不存在的 &lt;code&gt;~&lt;/code&gt; 文件返回 404，对存在的返回 400，&lt;strong&gt;用状态码差异就能一位位猜出文件名&lt;/strong&gt;。&lt;/p&gt;
+&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;GET /DATABA~1.SQL → 400（存在）
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;GET /DATABA~2.SQL → 404（不存在）&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;这条的价值不是&amp;quot;直接拿到文件&amp;quot;，而是&lt;strong&gt;知道目录里有什么&lt;/strong&gt;：&lt;code&gt;WEB~1.ASP&lt;/code&gt; 说明有 &lt;code&gt;web.config&lt;/code&gt; 之外的配置，&lt;code&gt;BACKUP~1.ZIP&lt;/code&gt; 说明有备份包。&lt;/p&gt;
+&lt;p&gt;禁用方式：&lt;code&gt;fsutil 8dot3name set 1&lt;/code&gt;（全局），或注册表 &lt;code&gt;NtfsDisable8dot3NameCreation = 1&lt;/code&gt;。&lt;/p&gt;
+&lt;h2 id="webdav-与-put"&gt;WebDAV 与 PUT
+&lt;/h2&gt;&lt;p&gt;IIS 默认允许 &lt;code&gt;PUT&lt;/code&gt; 和 &lt;code&gt;DELETE&lt;/code&gt;（WebDAV 模块安装后）。判断：&lt;/p&gt;
+&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;OPTIONS / → 看 Allow 里是否有 PUT、DELETE、PROPFIND
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;PUT /test.txt → 201 Created 即成功&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;写入 &lt;code&gt;.txt&lt;/code&gt; 成功不代表能执行，要进一步看扩展名映射。&lt;strong&gt;很多老系统把 &lt;code&gt;.config&lt;/code&gt;、&lt;code&gt;.asax&lt;/code&gt; 映射到了 aspnet_isapi&lt;/strong&gt;，这时写 &lt;code&gt;.config&lt;/code&gt; 就可能被解析。&lt;/p&gt;
+&lt;h2 id="解析漏洞的两代"&gt;解析漏洞的两代
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;老版 IIS 6&lt;/strong&gt;：&lt;code&gt;/x.asp/1.jpg&lt;/code&gt; 会按 asp 解析。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;IIS 7.x + PHP&lt;/strong&gt;：&lt;code&gt;/x.jpg/x.php&lt;/code&gt; 在 &lt;code&gt;fix_pathinfo=1&lt;/code&gt; 时会被执行。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;判断方式不同，但共同点是&lt;strong&gt;依赖扩展名映射与 pathinfo 配置&lt;/strong&gt;，不是版本漏洞本身。&lt;/p&gt;
+&lt;h2 id="加固清单"&gt;加固清单
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;项&lt;/th&gt;
+&lt;th&gt;做法&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;短文件名&lt;/td&gt;
+&lt;td&gt;关闭 8.3 名称生成&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;危险动词&lt;/td&gt;
+&lt;td&gt;删除 WebDAV 模块或限制 &lt;code&gt;PUT/DELETE&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;目录浏览&lt;/td&gt;
+&lt;td&gt;关闭&amp;quot;目录浏览&amp;quot;功能&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;请求过滤&lt;/td&gt;
+&lt;td&gt;用 &lt;code&gt;requestFiltering&lt;/code&gt; 禁止 &lt;code&gt;.config&lt;/code&gt;、&lt;code&gt;.bak&lt;/code&gt;、&lt;code&gt;.sql&lt;/code&gt; 访问&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;版本&lt;/td&gt;
+&lt;td&gt;及时打补丁，尤其 &lt;code&gt;HTTP.sys&lt;/code&gt; 相关 CVE&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="一个容易忽略的点"&gt;一个容易忽略的点
+&lt;/h2&gt;&lt;p&gt;IIS 的&lt;strong&gt;详细错误页&lt;/strong&gt;会把物理路径、模块名、甚至 SQL 连接串打出来。生产环境必须关掉：&lt;/p&gt;
+&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&amp;lt;httpErrors errorMode=&amp;#34;Custom&amp;#34; existingResponse=&amp;#34;Replace&amp;#34;&amp;gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088336/" &gt;Nginx 配置安全&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088176/" &gt;文件上传：绕过手法与不可执行的落地方式&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088174/" &gt;Windows 提权&lt;/a&gt;&lt;/p&gt;</description></item></channel></rss>

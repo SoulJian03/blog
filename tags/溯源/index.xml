@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>溯源 on SoulJian小站</title><link>https://www.souljian.cn/tags/%E6%BA%AF%E6%BA%90/</link><description>Recent content in 溯源 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 23:15:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/%E6%BA%AF%E6%BA%90/index.xml" rel="self" type="application/rss+xml"/><item><title>时间线分析：把日志、文件、注册表排成一条线</title><link>https://www.souljian.cn/p/751088329/</link><pubDate>Sat, 28 Nov 2026 23:15:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088329/</guid><description>&lt;h2 id="时间线解决什么问题"&gt;时间线解决什么问题
+&lt;/h2&gt;&lt;p&gt;单看一个日志，只能说&amp;quot;这里有个异常&amp;quot;。把日志、文件、进程、注册表按时间排成一条线，才能回答：&lt;strong&gt;谁先动了什么、下一步是什么、最早的那一下在哪&lt;/strong&gt;。&lt;/p&gt;
+&lt;h2 id="三个数据源"&gt;三个数据源
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;来源&lt;/th&gt;
+&lt;th&gt;精度&lt;/th&gt;
+&lt;th&gt;覆盖什么&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;系统/安全日志&lt;/td&gt;
+&lt;td&gt;秒&lt;/td&gt;
+&lt;td&gt;登录、进程创建、服务安装、账号变更&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;文件系统时间戳&lt;/td&gt;
+&lt;td&gt;秒&lt;/td&gt;
+&lt;td&gt;落地文件、修改配置、删除&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;注册表/浏览器/邮件&lt;/td&gt;
+&lt;td&gt;秒&lt;/td&gt;
+&lt;td&gt;持久化、访问痕迹、钓鱼入口&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;三者的时间都依赖 &lt;strong&gt;NTP&lt;/strong&gt;。时间不准的环境里，先做偏移校准（拿一个已知事件对齐），否则整条线会错位。&lt;/p&gt;
+&lt;h2 id="归一化的四个字段"&gt;归一化的四个字段
+&lt;/h2&gt;&lt;p&gt;任何事件都压成四列：&lt;code&gt;时间 | 主机 | 来源类型 | 描述&lt;/code&gt;。多源时间统一到 UTC 或统一到本地时区，&lt;strong&gt;只能选一个&lt;/strong&gt;，混着用必然出错。&lt;/p&gt;
+&lt;h2 id="怎么读一条线"&gt;怎么读一条线
+&lt;/h2&gt;&lt;p&gt;以&amp;quot;Web 服务器被入侵&amp;quot;为例，正确的时间线读起来是这样：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;code&gt;T-3天&lt;/code&gt; 一条扫描日志，几百个 404——踩点。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;T-2天&lt;/code&gt; 一次 POST 到上传接口，返回 200 且文件大小异常——落地。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;T-2天&lt;/code&gt; 同一分钟，Web 目录出现 &lt;code&gt;x.jsp&lt;/code&gt;，mtime 与上一步一致。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;T-2天 +5min&lt;/code&gt; Web 进程起了 &lt;code&gt;bash&lt;/code&gt;——执行。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;T-1天&lt;/code&gt; 出现对外连接，目标非常规端口——外联。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;T&lt;/code&gt; 同一账号在凌晨登录其他主机——横向。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;关键不是&amp;quot;有没有异常&amp;quot;，而是 &lt;strong&gt;事件之间的因果与间隔&lt;/strong&gt;。间隔 5 分钟的&amp;quot;落地→执行&amp;quot;几乎肯定是同一次操作；间隔 3 天的同名文件则可能只是巧合。&lt;/p&gt;
+&lt;h2 id="三个易错点"&gt;三个易错点
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;只做单机时间线&lt;/strong&gt;：横向事件必须跨主机合并，否则看不到&amp;quot;从 A 到 B&amp;quot;。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;把日志缺口当成没发生&lt;/strong&gt;：日志被清过、或采集断过，时间线上会出现空白段，空白要标注，不能当作&amp;quot;无事发生&amp;quot;。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;精度混用&lt;/strong&gt;：文件时间只到秒，日志到毫秒，排序时不要因为精度差异误判先后。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="产出物"&gt;产出物
+&lt;/h2&gt;&lt;p&gt;一份能给别人看的时间线，应当包含：时间轴图（一张）、事件表（带原始日志引用）、结论段（起点、手法、影响范围）。&lt;strong&gt;每个结论都能追溯到一条原始记录&lt;/strong&gt;，这是取证报告和猜测的分界线。&lt;/p&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088327/" &gt;Volatility 内存取证&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088328/" &gt;磁盘镜像与文件恢复&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088149/" &gt;access.log 找攻击痕迹&lt;/a&gt;&lt;/p&gt;
+&lt;img src="https://www.souljian.cn/img/forensic-timeline.svg" alt="时间线分析：多源事件归一化后读因果"&gt;</description></item></channel></rss>
