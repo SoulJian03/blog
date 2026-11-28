@@ -162,14 +162,12 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;h2 id="真实输出怎么读"&gt;真实输出怎么读
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;【命令】ffuf -w /tmp/wl.txt -u http://127.0.0.1:8100/FUZZ -mc 200,301,302,403
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;【输出】
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;admin [Status: 301, Size: 0, Words: 1, Lines: 1, Duration: 0ms]
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;api [Status: 301, Size: 0, Words: 1, Lines: 1, Duration: 0ms]
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;login [Status: 301, Size: 0, Words: 1, Lines: 1, Duration: 1ms]
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;【我在读什么】三条全是 `301 + Size: 0`，这是 Python 的 http.server 对不带斜杠的目录返回的重定向，不是真页面。看到这种&amp;#34;一堆同尺寸 301&amp;#34;，直接加 `-fs 0` 或去掉 301，能少一半噪声。&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;&lt;code&gt;Status&lt;/code&gt; 反映的是服务端行为，不是漏洞。&lt;code&gt;301&lt;/code&gt; 说明目录存在，&lt;code&gt;403&lt;/code&gt; 说明存在但禁止访问，这两种都比 &lt;code&gt;200&lt;/code&gt; 值得继续往下看。&lt;/p&gt;
+&lt;h2 id="判读要点不贴原始输出"&gt;判读要点（不贴原始输出）
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;Status&lt;/code&gt; 是服务端行为，不是漏洞。&lt;code&gt;301/302&lt;/code&gt; 只说明路径存在并发生跳转，&lt;code&gt;403&lt;/code&gt; 说明存在但禁止访问，这两种都比 &lt;code&gt;200&lt;/code&gt; 更值得往下看。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;一堆同尺寸的 301 或 200 就是噪声&lt;/strong&gt;：目录重定向、软 404 会让结果看起来&amp;quot;全身是洞&amp;quot;。先量噪声的大小和词数，再用 &lt;code&gt;-fs&lt;/code&gt;、&lt;code&gt;-fw&lt;/code&gt; 过滤。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;Size&lt;/code&gt;、&lt;code&gt;Words&lt;/code&gt;、&lt;code&gt;Lines&lt;/code&gt; 三个数比状态码更能区分不同页面。&lt;/li&gt;
+&lt;/ul&gt;
 &lt;h2 id="过滤是这门手艺的核心"&gt;过滤是这门手艺的核心
 &lt;/h2&gt;&lt;p&gt;真实站点最常见的情况是：&lt;strong&gt;所有不存在的路径都返回 200&lt;/strong&gt;（前端路由、错误页兜底）。不校准就会满屏都是&amp;quot;命中&amp;quot;。&lt;/p&gt;
 &lt;p&gt;三种处理，按顺序试：&lt;/p&gt;
@@ -353,14 +351,12 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;h2 id="真实输出怎么读"&gt;真实输出怎么读
-&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;监听端口&lt;/strong&gt;（本机实跑，节选）&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;【命令】lsof -nP -iTCP -sTCP:LISTEN
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;【输出】
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;ControlCe 626 souljian 11u IPv4 0x2858da5d5283c1f5 0t0 TCP *:7000 (LISTEN)
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;rapportd 650 souljian 12u IPv4 0x2d27c551cedf1a6e 0t0 TCP *:61721 (LISTEN)
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;【我在读什么】`*:7000` 的 `*` 表示监听所有网卡，`127.0.0.1:14013` 表示只监听本地。排查暴露面时只看带 `*` 的行就够，本地回环的不算对外暴露。&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;h2 id="判读要点不贴原始输出"&gt;判读要点（不贴原始输出）
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;地址是 &lt;code&gt;127.0.0.1:端口&lt;/code&gt; 表示只监听本地，&lt;code&gt;*:端口&lt;/code&gt; 才是监听所有网卡。判断暴露面只看带 &lt;code&gt;*&lt;/code&gt; 的行。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;FD&lt;/code&gt; 列带 &lt;code&gt;u&lt;/code&gt; 是读写打开，带 &lt;code&gt;w&lt;/code&gt; 是只写；名字后面挂 &lt;code&gt;(deleted)&lt;/code&gt; 说明文件已被删除但句柄还占着。&lt;/li&gt;
+&lt;li&gt;同一进程出现 IPv4 与 IPv6 两行属正常双栈监听，不是两个服务。&lt;/li&gt;
+&lt;/ul&gt;
 &lt;p&gt;&lt;strong&gt;应急视角&lt;/strong&gt;：拿到一个可疑端口，按这个顺序往下走。&lt;/p&gt;
 &lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;lsof -nP -i:4444 &lt;span class="c1"&gt;# 1. 谁在监听&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;lsof -p &amp;lt;PID&amp;gt; &lt;span class="c1"&gt;# 2. 这个进程还开了哪些文件、连了哪些地址&lt;/span&gt;
@@ -493,26 +489,12 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;h2 id="真实输出怎么读"&gt;真实输出怎么读
-&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;探端口&lt;/strong&gt;&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;【命令】nc -zv 127.0.0.1 8100
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;【输出】Connection to 127.0.0.1 port 8100 [tcp/xprint-server] succeeded!
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;【我在读什么】`succeeded` 就是有人在 listen。方括号里的 `xprint-server` 是 nc 拿 /etc/services 反查出来的服务名，8100 被映射成它，纯属巧合——**看端口数字，别看服务名**。&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;&lt;strong&gt;抓 banner&lt;/strong&gt;&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;1&lt;/span&gt;&lt;span class="cl"&gt;【命令】printf &amp;#39;HEAD / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n&amp;#39; | nc -nv 127.0.0.1 8101
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;2&lt;/span&gt;&lt;span class="cl"&gt;【输出】
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;3&lt;/span&gt;&lt;span class="cl"&gt;Connection to 127.0.0.1 port 8101 [tcp/*] succeeded!
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;4&lt;/span&gt;&lt;span class="cl"&gt;HTTP/1.0 200 OK
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;5&lt;/span&gt;&lt;span class="cl"&gt;Server: SimpleHTTP/0.6 Python/3.14.7
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;6&lt;/span&gt;&lt;span class="cl"&gt;Content-type: text/html
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;7&lt;/span&gt;&lt;span class="cl"&gt;Content-Length: 3
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;8&lt;/span&gt;&lt;span class="cl"&gt;【我在读什么】`Server` 这一行直接把技术栈和版本交出来了。这一步在信息收集里比扫端口更值钱，因为版本能直接对 CVE。&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;&lt;strong&gt;传文件&lt;/strong&gt;&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;【命令】接收端 nc -l 9000 &amp;gt; got.bin 发送端 nc 127.0.0.1 9000 &amp;lt; send.bin
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;【输出】-rw-r--r-- 1 souljian wheel 2000 got.bin
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt; -rw-r--r-- 1 souljian wheel 2000 send.bin
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt; 文件一致
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;【我在读什么】大小一致不代表内容一致，必须 cmp 或 sha256sum 再比一次。nc 本身不校验，传坏了它也不报。&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;h2 id="判读要点不贴原始输出"&gt;判读要点（不贴原始输出）
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;succeeded&lt;/code&gt; 就是有人在 listen。方括号里的服务名是 &lt;code&gt;/etc/services&lt;/code&gt; 反查的，映射经常不准（8100 会被映射成 xprint-server 这类），&lt;strong&gt;只看端口数字&lt;/strong&gt;。&lt;/li&gt;
+&lt;li&gt;抓 banner 时 &lt;code&gt;Server&lt;/code&gt; 那行直接给出技术栈和版本，信息收集里比扫端口值钱，因为版本能对 CVE。&lt;/li&gt;
+&lt;li&gt;传完文件别只看大小，&lt;code&gt;cmp&lt;/code&gt; 或 &lt;code&gt;sha256sum&lt;/code&gt; 比一次，nc 自己不校验。&lt;/li&gt;
+&lt;/ul&gt;
 &lt;h2 id="为什么-nc-传文件看着成功其实丢了"&gt;为什么 nc 传文件&amp;quot;看着成功其实丢了&amp;quot;
 &lt;/h2&gt;&lt;p&gt;nc 不知道对方什么时候传完。发送端写完就关连接，接收端可能还没把缓冲刷盘。传大文件时这个问题很常见，尤其是跨公网。&lt;/p&gt;
 &lt;p&gt;三个做法：发送端加 &lt;code&gt;-q 1&lt;/code&gt;（写完等 1 秒再退）；接收端 &lt;code&gt;nc -l 9000 | tar -x&lt;/code&gt; 让两头都知道边界；传完一律 &lt;code&gt;sha256sum&lt;/code&gt; 对比。&lt;/p&gt;
@@ -700,24 +682,14 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;h2 id="真实输出怎么读"&gt;真实输出怎么读
-&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;第一组：本机起一个服务再扫它&lt;/strong&gt;（&lt;code&gt;python3 -m http.server 8000 &amp;amp;&lt;/code&gt;）&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;1&lt;/span&gt;&lt;span class="cl"&gt;【命令】nmap -sT -sV -p 8000,8080 127.0.0.1
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;2&lt;/span&gt;&lt;span class="cl"&gt;【输出】
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;3&lt;/span&gt;&lt;span class="cl"&gt;PORT STATE SERVICE VERSION
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;4&lt;/span&gt;&lt;span class="cl"&gt;8000/tcp open http SimpleHTTPServer 0.6 (Python 3.14.7)
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;5&lt;/span&gt;&lt;span class="cl"&gt;8080/tcp closed http-proxy
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;6&lt;/span&gt;&lt;span class="cl"&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;7&lt;/span&gt;&lt;span class="cl"&gt;Nmap done: 1 IP address (1 host up) scanned in 6.13 seconds
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;8&lt;/span&gt;&lt;span class="cl"&gt;【我在读什么】同一台机器上 open 与 closed 并存，说明主机活着、防火墙没拦这两个端口，只是 8080 上没有服务。VERSION 那列是比对指纹库得出的，出了版本就能直接对 CVE。&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;&lt;strong&gt;第二组：只有 closed 的情况&lt;/strong&gt;&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;【命令】nmap -sT -sV -p 22,80,8080 127.0.0.1
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;【输出】
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;22/tcp closed ssh
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;80/tcp closed http
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;8080/tcp closed http-proxy
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;【我在读什么】全是 closed = 包到了主机、主机回了 RST，主机活着但没找到入口。如果这里是 filtered，含义完全不同：没有回包，说明中间有设备在丢包（防火墙 DROP、主机禁 ICMP）。前者是&amp;#34;没开门&amp;#34;，后者是&amp;#34;我敲了但没人应&amp;#34;。&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;状态只有四种：&lt;code&gt;open&lt;/code&gt;（有服务）、&lt;code&gt;closed&lt;/code&gt;（主机可达但没服务）、&lt;code&gt;filtered&lt;/code&gt;（无回应，被过滤）、&lt;code&gt;open|filtered&lt;/code&gt;（UDP 常见，无法确定）。&lt;/p&gt;
+&lt;h2 id="判读要点不贴原始输出"&gt;判读要点（不贴原始输出）
+&lt;/h2&gt;&lt;p&gt;扫完只看三件事：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;状态&lt;/strong&gt;：&lt;code&gt;open&lt;/code&gt; 有服务；&lt;code&gt;closed&lt;/code&gt; 主机可达但这个端口没服务；&lt;code&gt;filtered&lt;/code&gt; 没有回包（被过滤或主机禁 ICMP）；&lt;code&gt;open|filtered&lt;/code&gt; 多见于 UDP，无法确定。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;同一台机器上 open 与 closed 混现&lt;/strong&gt;：说明链路没被防火墙拦，只是那个端口没有服务。全是 &lt;code&gt;closed&lt;/code&gt; 就是摸到了主机但没找到入口。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;VERSION 列&lt;/strong&gt;：识别出具体版本就能直接对 CVE；但 CDN、反代会把前置的 nginx 顶上来，看到版本要交叉验证。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;耗时也要看：&lt;code&gt;-sV&lt;/code&gt; 每个开放端口会多花几秒，扫全端口时这个倍数原样放大，所以先 &lt;code&gt;--top-ports&lt;/code&gt; 再补全量。&lt;/p&gt;
 &lt;h2 id="三个可以直接抄的组合"&gt;三个可以直接抄的组合
 &lt;/h2&gt;&lt;p&gt;&lt;strong&gt;开局摸一个网段&lt;/strong&gt;&lt;/p&gt;
 &lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;nmap -sT -Pn --top-ports &lt;span class="m"&gt;100&lt;/span&gt; --open -T4 10.0.0.0/24&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;

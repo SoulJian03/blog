@@ -231,14 +231,12 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;h2 id="真实输出怎么读"&gt;真实输出怎么读
-&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;监听端口&lt;/strong&gt;（本机实跑，节选）&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;【命令】lsof -nP -iTCP -sTCP:LISTEN
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;【输出】
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;ControlCe 626 souljian 11u IPv4 0x2858da5d5283c1f5 0t0 TCP *:7000 (LISTEN)
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;rapportd 650 souljian 12u IPv4 0x2d27c551cedf1a6e 0t0 TCP *:61721 (LISTEN)
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;【我在读什么】`*:7000` 的 `*` 表示监听所有网卡，`127.0.0.1:14013` 表示只监听本地。排查暴露面时只看带 `*` 的行就够，本地回环的不算对外暴露。&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;h2 id="判读要点不贴原始输出"&gt;判读要点（不贴原始输出）
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;地址是 &lt;code&gt;127.0.0.1:端口&lt;/code&gt; 表示只监听本地，&lt;code&gt;*:端口&lt;/code&gt; 才是监听所有网卡。判断暴露面只看带 &lt;code&gt;*&lt;/code&gt; 的行。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;FD&lt;/code&gt; 列带 &lt;code&gt;u&lt;/code&gt; 是读写打开，带 &lt;code&gt;w&lt;/code&gt; 是只写；名字后面挂 &lt;code&gt;(deleted)&lt;/code&gt; 说明文件已被删除但句柄还占着。&lt;/li&gt;
+&lt;li&gt;同一进程出现 IPv4 与 IPv6 两行属正常双栈监听，不是两个服务。&lt;/li&gt;
+&lt;/ul&gt;
 &lt;p&gt;&lt;strong&gt;应急视角&lt;/strong&gt;：拿到一个可疑端口，按这个顺序往下走。&lt;/p&gt;
 &lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;lsof -nP -i:4444 &lt;span class="c1"&gt;# 1. 谁在监听&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;lsof -p &amp;lt;PID&amp;gt; &lt;span class="c1"&gt;# 2. 这个进程还开了哪些文件、连了哪些地址&lt;/span&gt;
@@ -371,26 +369,12 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;h2 id="真实输出怎么读"&gt;真实输出怎么读
-&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;探端口&lt;/strong&gt;&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;【命令】nc -zv 127.0.0.1 8100
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;【输出】Connection to 127.0.0.1 port 8100 [tcp/xprint-server] succeeded!
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;【我在读什么】`succeeded` 就是有人在 listen。方括号里的 `xprint-server` 是 nc 拿 /etc/services 反查出来的服务名，8100 被映射成它，纯属巧合——**看端口数字，别看服务名**。&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;&lt;strong&gt;抓 banner&lt;/strong&gt;&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;1&lt;/span&gt;&lt;span class="cl"&gt;【命令】printf &amp;#39;HEAD / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n&amp;#39; | nc -nv 127.0.0.1 8101
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;2&lt;/span&gt;&lt;span class="cl"&gt;【输出】
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;3&lt;/span&gt;&lt;span class="cl"&gt;Connection to 127.0.0.1 port 8101 [tcp/*] succeeded!
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;4&lt;/span&gt;&lt;span class="cl"&gt;HTTP/1.0 200 OK
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;5&lt;/span&gt;&lt;span class="cl"&gt;Server: SimpleHTTP/0.6 Python/3.14.7
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;6&lt;/span&gt;&lt;span class="cl"&gt;Content-type: text/html
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;7&lt;/span&gt;&lt;span class="cl"&gt;Content-Length: 3
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;8&lt;/span&gt;&lt;span class="cl"&gt;【我在读什么】`Server` 这一行直接把技术栈和版本交出来了。这一步在信息收集里比扫端口更值钱，因为版本能直接对 CVE。&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;&lt;strong&gt;传文件&lt;/strong&gt;&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;【命令】接收端 nc -l 9000 &amp;gt; got.bin 发送端 nc 127.0.0.1 9000 &amp;lt; send.bin
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;【输出】-rw-r--r-- 1 souljian wheel 2000 got.bin
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt; -rw-r--r-- 1 souljian wheel 2000 send.bin
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt; 文件一致
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;【我在读什么】大小一致不代表内容一致，必须 cmp 或 sha256sum 再比一次。nc 本身不校验，传坏了它也不报。&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;h2 id="判读要点不贴原始输出"&gt;判读要点（不贴原始输出）
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;succeeded&lt;/code&gt; 就是有人在 listen。方括号里的服务名是 &lt;code&gt;/etc/services&lt;/code&gt; 反查的，映射经常不准（8100 会被映射成 xprint-server 这类），&lt;strong&gt;只看端口数字&lt;/strong&gt;。&lt;/li&gt;
+&lt;li&gt;抓 banner 时 &lt;code&gt;Server&lt;/code&gt; 那行直接给出技术栈和版本，信息收集里比扫端口值钱，因为版本能对 CVE。&lt;/li&gt;
+&lt;li&gt;传完文件别只看大小，&lt;code&gt;cmp&lt;/code&gt; 或 &lt;code&gt;sha256sum&lt;/code&gt; 比一次，nc 自己不校验。&lt;/li&gt;
+&lt;/ul&gt;
 &lt;h2 id="为什么-nc-传文件看着成功其实丢了"&gt;为什么 nc 传文件&amp;quot;看着成功其实丢了&amp;quot;
 &lt;/h2&gt;&lt;p&gt;nc 不知道对方什么时候传完。发送端写完就关连接，接收端可能还没把缓冲刷盘。传大文件时这个问题很常见，尤其是跨公网。&lt;/p&gt;
 &lt;p&gt;三个做法：发送端加 &lt;code&gt;-q 1&lt;/code&gt;（写完等 1 秒再退）；接收端 &lt;code&gt;nc -l 9000 | tar -x&lt;/code&gt; 让两头都知道边界；传完一律 &lt;code&gt;sha256sum&lt;/code&gt; 对比。&lt;/p&gt;

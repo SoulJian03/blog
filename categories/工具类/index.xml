@@ -726,14 +726,12 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;h2 id="真实输出怎么读"&gt;真实输出怎么读
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;【命令】ffuf -w /tmp/wl.txt -u http://127.0.0.1:8100/FUZZ -mc 200,301,302,403
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;【输出】
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;admin [Status: 301, Size: 0, Words: 1, Lines: 1, Duration: 0ms]
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;api [Status: 301, Size: 0, Words: 1, Lines: 1, Duration: 0ms]
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;login [Status: 301, Size: 0, Words: 1, Lines: 1, Duration: 1ms]
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;【我在读什么】三条全是 `301 + Size: 0`，这是 Python 的 http.server 对不带斜杠的目录返回的重定向，不是真页面。看到这种&amp;#34;一堆同尺寸 301&amp;#34;，直接加 `-fs 0` 或去掉 301，能少一半噪声。&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;&lt;code&gt;Status&lt;/code&gt; 反映的是服务端行为，不是漏洞。&lt;code&gt;301&lt;/code&gt; 说明目录存在，&lt;code&gt;403&lt;/code&gt; 说明存在但禁止访问，这两种都比 &lt;code&gt;200&lt;/code&gt; 值得继续往下看。&lt;/p&gt;
+&lt;h2 id="判读要点不贴原始输出"&gt;判读要点（不贴原始输出）
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;Status&lt;/code&gt; 是服务端行为，不是漏洞。&lt;code&gt;301/302&lt;/code&gt; 只说明路径存在并发生跳转，&lt;code&gt;403&lt;/code&gt; 说明存在但禁止访问，这两种都比 &lt;code&gt;200&lt;/code&gt; 更值得往下看。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;一堆同尺寸的 301 或 200 就是噪声&lt;/strong&gt;：目录重定向、软 404 会让结果看起来&amp;quot;全身是洞&amp;quot;。先量噪声的大小和词数，再用 &lt;code&gt;-fs&lt;/code&gt;、&lt;code&gt;-fw&lt;/code&gt; 过滤。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;Size&lt;/code&gt;、&lt;code&gt;Words&lt;/code&gt;、&lt;code&gt;Lines&lt;/code&gt; 三个数比状态码更能区分不同页面。&lt;/li&gt;
+&lt;/ul&gt;
 &lt;h2 id="过滤是这门手艺的核心"&gt;过滤是这门手艺的核心
 &lt;/h2&gt;&lt;p&gt;真实站点最常见的情况是：&lt;strong&gt;所有不存在的路径都返回 200&lt;/strong&gt;（前端路由、错误页兜底）。不校准就会满屏都是&amp;quot;命中&amp;quot;。&lt;/p&gt;
 &lt;p&gt;三种处理，按顺序试：&lt;/p&gt;

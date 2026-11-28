@@ -154,24 +154,14 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;h2 id="真实输出怎么读"&gt;真实输出怎么读
-&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;第一组：本机起一个服务再扫它&lt;/strong&gt;（&lt;code&gt;python3 -m http.server 8000 &amp;amp;&lt;/code&gt;）&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;1&lt;/span&gt;&lt;span class="cl"&gt;【命令】nmap -sT -sV -p 8000,8080 127.0.0.1
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;2&lt;/span&gt;&lt;span class="cl"&gt;【输出】
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;3&lt;/span&gt;&lt;span class="cl"&gt;PORT STATE SERVICE VERSION
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;4&lt;/span&gt;&lt;span class="cl"&gt;8000/tcp open http SimpleHTTPServer 0.6 (Python 3.14.7)
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;5&lt;/span&gt;&lt;span class="cl"&gt;8080/tcp closed http-proxy
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;6&lt;/span&gt;&lt;span class="cl"&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;7&lt;/span&gt;&lt;span class="cl"&gt;Nmap done: 1 IP address (1 host up) scanned in 6.13 seconds
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;8&lt;/span&gt;&lt;span class="cl"&gt;【我在读什么】同一台机器上 open 与 closed 并存，说明主机活着、防火墙没拦这两个端口，只是 8080 上没有服务。VERSION 那列是比对指纹库得出的，出了版本就能直接对 CVE。&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;&lt;strong&gt;第二组：只有 closed 的情况&lt;/strong&gt;&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;【命令】nmap -sT -sV -p 22,80,8080 127.0.0.1
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;【输出】
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;22/tcp closed ssh
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;80/tcp closed http
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;8080/tcp closed http-proxy
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;【我在读什么】全是 closed = 包到了主机、主机回了 RST，主机活着但没找到入口。如果这里是 filtered，含义完全不同：没有回包，说明中间有设备在丢包（防火墙 DROP、主机禁 ICMP）。前者是&amp;#34;没开门&amp;#34;，后者是&amp;#34;我敲了但没人应&amp;#34;。&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;状态只有四种：&lt;code&gt;open&lt;/code&gt;（有服务）、&lt;code&gt;closed&lt;/code&gt;（主机可达但没服务）、&lt;code&gt;filtered&lt;/code&gt;（无回应，被过滤）、&lt;code&gt;open|filtered&lt;/code&gt;（UDP 常见，无法确定）。&lt;/p&gt;
+&lt;h2 id="判读要点不贴原始输出"&gt;判读要点（不贴原始输出）
+&lt;/h2&gt;&lt;p&gt;扫完只看三件事：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;状态&lt;/strong&gt;：&lt;code&gt;open&lt;/code&gt; 有服务；&lt;code&gt;closed&lt;/code&gt; 主机可达但这个端口没服务；&lt;code&gt;filtered&lt;/code&gt; 没有回包（被过滤或主机禁 ICMP）；&lt;code&gt;open|filtered&lt;/code&gt; 多见于 UDP，无法确定。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;同一台机器上 open 与 closed 混现&lt;/strong&gt;：说明链路没被防火墙拦，只是那个端口没有服务。全是 &lt;code&gt;closed&lt;/code&gt; 就是摸到了主机但没找到入口。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;VERSION 列&lt;/strong&gt;：识别出具体版本就能直接对 CVE；但 CDN、反代会把前置的 nginx 顶上来，看到版本要交叉验证。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;耗时也要看：&lt;code&gt;-sV&lt;/code&gt; 每个开放端口会多花几秒，扫全端口时这个倍数原样放大，所以先 &lt;code&gt;--top-ports&lt;/code&gt; 再补全量。&lt;/p&gt;
 &lt;h2 id="三个可以直接抄的组合"&gt;三个可以直接抄的组合
 &lt;/h2&gt;&lt;p&gt;&lt;strong&gt;开局摸一个网段&lt;/strong&gt;&lt;/p&gt;
 &lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;nmap -sT -Pn --top-ports &lt;span class="m"&gt;100&lt;/span&gt; --open -T4 10.0.0.0/24&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
