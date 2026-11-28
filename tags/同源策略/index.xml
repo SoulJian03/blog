@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>同源策略 on SoulJian小站</title><link>https://www.souljian.cn/tags/%E5%90%8C%E6%BA%90%E7%AD%96%E7%95%A5/</link><description>Recent content in 同源策略 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 22:50:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/%E5%90%8C%E6%BA%90%E7%AD%96%E7%95%A5/index.xml" rel="self" type="application/rss+xml"/><item><title>CORS 配置错误：什么时候真的能读到别人的数据</title><link>https://www.souljian.cn/p/751088154/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088154/</guid><description>&lt;h2 id="cors-解决什么问题"&gt;CORS 解决什么问题
+&lt;/h2&gt;&lt;p&gt;浏览器的同源策略禁止 A 站读 B 站的响应。跨域要读，就得服务端明确允许：响应头里回 &lt;code&gt;Access-Control-Allow-Origin&lt;/code&gt;。&lt;/p&gt;
+&lt;p&gt;关键：&lt;strong&gt;CORS 是浏览器端的限制，服务端本身没有拦截&lt;/strong&gt;。所以配置错误的后果是「任意站点能带着用户身份读你的接口」。&lt;/p&gt;
+&lt;h2 id="危险组合只有一个"&gt;危险组合只有一个
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;Access-Control-Allow-Origin: &amp;lt;反射了请求的 Origin&amp;gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;Access-Control-Allow-Credentials: true&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;两条同时出现，任意站点都能带 Cookie 读接口。只反射 Origin 但不开 credentials，危害小很多（读不到登录态数据）。&lt;/p&gt;
+&lt;h2 id="三种典型错误配置"&gt;三种典型错误配置
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;配置&lt;/th&gt;
+&lt;th&gt;问题&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;反射 Origin（&lt;code&gt;ACAO&lt;/code&gt; = 请求里的 Origin）&lt;/td&gt;
+&lt;td&gt;等于对全世界开放&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;ACAO: null&lt;/code&gt; 加 credentials&lt;/td&gt;
+&lt;td&gt;沙箱 iframe、&lt;code&gt;data:&lt;/code&gt; URL、本地文件都能拿到 &lt;code&gt;null&lt;/code&gt; 源&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;通配子域（&lt;code&gt;*.example.com&lt;/code&gt;）&lt;/td&gt;
+&lt;td&gt;任意子域被攻破即可读主站接口&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;还有一种隐蔽的：做了后缀匹配（&lt;code&gt;endsWith(&amp;quot;example.com&amp;quot;)&lt;/code&gt;），&lt;code&gt;evil-example.com&lt;/code&gt; 就过了。&lt;/p&gt;
+&lt;h2 id="怎么测"&gt;怎么测
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;发一个带 &lt;code&gt;Origin: https://evil.com&lt;/code&gt; 的请求，看响应里的 &lt;code&gt;ACAO&lt;/code&gt; 是不是回显了 &lt;code&gt;evil.com&lt;/code&gt;。&lt;/li&gt;
+&lt;li&gt;再带上 &lt;code&gt;Cookie&lt;/code&gt;，看是否返回了用户数据。&lt;/li&gt;
+&lt;li&gt;两条都成立，才算真实可利用。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;只看响应头不回显就收手，是漏扫最常见的误报来源。&lt;/p&gt;
+&lt;h2 id="正确写法"&gt;正确写法
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;1. 白名单：精确匹配完整 Origin（协议+域名+端口），不用通配、不用后缀匹配
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;2. 需要 credentials 时，绝不能配 *
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;3. 预检（OPTIONS）也走同一套校验，别只校验 GET/POST
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;4. 敏感接口不靠 CORS 保护，靠 CSRF token / SameSite&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;h2 id="常见误解"&gt;常见误解
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;「配了 CORS 就是安全漏洞」&lt;/strong&gt;：开放读公开数据是正常设计。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;「ACAO 为 * 很危险」&lt;/strong&gt;：不带 credentials 时它只影响公开数据，别一律报高危。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;「CORS 能替代 CSRF 防护」&lt;/strong&gt;：不能，浏览器照样会发出请求，只是读不到响应。&lt;/li&gt;
+&lt;/ul&gt;</description></item></channel></rss>

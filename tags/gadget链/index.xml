@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>Gadget链 on SoulJian小站</title><link>https://www.souljian.cn/tags/gadget%E9%93%BE/</link><description>Recent content in Gadget链 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 22:50:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/gadget%E9%93%BE/index.xml" rel="self" type="application/rss+xml"/><item><title>反序列化：为什么还原对象会变成 RCE</title><link>https://www.souljian.cn/p/751088163/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088163/</guid><description>&lt;h2 id="原理还原对象时会自动执行代码"&gt;原理：还原对象时会自动执行代码
+&lt;/h2&gt;&lt;p&gt;序列化是把对象变成字节流，反序列化是反过来。问题在于：很多语言在反序列化时会&lt;strong&gt;自动调用&lt;/strong&gt;对象的某些方法（&lt;code&gt;readObject&lt;/code&gt;、&lt;code&gt;__wakeup&lt;/code&gt;、&lt;code&gt;__destruct&lt;/code&gt;、&lt;code&gt;reduce&lt;/code&gt;）。&lt;/p&gt;
+&lt;p&gt;如果攻击者能控制「还原成哪个类」，再找到一条从「自动调用的方法」走到「执行命令」的调用链（gadget chain），就是 RCE。&lt;/p&gt;
+&lt;p&gt;所以反序列化漏洞 = &lt;strong&gt;可控的输入&lt;/strong&gt; + &lt;strong&gt;可用的 gadget&lt;/strong&gt;。缺一个都打不成。&lt;/p&gt;
+&lt;h2 id="各语言的入口特征"&gt;各语言的入口特征
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;语言&lt;/th&gt;
+&lt;th&gt;特征串&lt;/th&gt;
+&lt;th&gt;常见入口&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;Java&lt;/td&gt;
+&lt;td&gt;base64 解码后以 &lt;code&gt;rO0AB&lt;/code&gt; 开头（&lt;code&gt;AC ED 00 05&lt;/code&gt;）&lt;/td&gt;
+&lt;td&gt;Cookie（Shiro）、RMI、JNDI、表单隐藏域&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;PHP&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;O:4:&amp;quot;User&amp;quot;:2:{...}&lt;/code&gt; 或 &lt;code&gt;a:2:{...}&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;Cookie、缓存、队列消息&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Python&lt;/td&gt;
+&lt;td&gt;pickle 字节流，&lt;code&gt;\x80\x04&lt;/code&gt; 开头&lt;/td&gt;
+&lt;td&gt;缓存、任务队列、模型加载&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;.NET&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;AAEAAAD/////&lt;/code&gt;（base64 的 ViewState）&lt;/td&gt;
+&lt;td&gt;ViewState、.NET Remoting&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;判断一个参数是不是序列化数据：base64 解码看头几个字节，或者看是不是 &lt;code&gt;O:数字:&amp;quot;类名&amp;quot;&lt;/code&gt; 的形态。&lt;/p&gt;
+&lt;h2 id="gadget-从哪来"&gt;gadget 从哪来
+&lt;/h2&gt;&lt;p&gt;不是自己写，是「目标依赖里现成的类」。常见家族：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;CommonsCollections / CommonsBeanutils&lt;/strong&gt;（Java 最经典）&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Fastjson / Jackson&lt;/strong&gt; 的 AutoType&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Shiro / WebLogic / JBoss&lt;/strong&gt; 自带的链&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;PHP 的 &lt;code&gt;__destruct&lt;/code&gt; 魔术方法链&lt;/strong&gt;（如 Laravel、ThinkPHP 历史链）&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;工具（ysoserial、ysoserial.net、phpggc）能生成 payload，但&lt;strong&gt;链能不能用取决于目标依赖版本&lt;/strong&gt;，这就是同一个 payload 打 A 通、打 B 不通的原因。&lt;/p&gt;
+&lt;h2 id="三条防御"&gt;三条防御
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;不反序列化不可信数据&lt;/strong&gt;：这是根治，能换 JSON 就换 JSON。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;白名单&lt;/strong&gt;：&lt;code&gt;ObjectInputStream&lt;/code&gt; 用 &lt;code&gt;ObjectInputFilter&lt;/code&gt; 限制允许的类；PHP 没有白名单机制，只能靠不反序列化。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;WAF + 特征检测&lt;/strong&gt;：能挡一部分自动化，但绕过方式多，只能当兜底。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;具体利用见《Shiro rememberMe 反序列化》《Fastjson 反序列化》《WebLogic CVE-2020-14882》几篇。&lt;/p&gt;</description></item></channel></rss>

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>未授权访问 on SoulJian小站</title><link>https://www.souljian.cn/tags/%E6%9C%AA%E6%8E%88%E6%9D%83%E8%AE%BF%E9%97%AE/</link><description>Recent content in 未授权访问 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 22:50:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/%E6%9C%AA%E6%8E%88%E6%9D%83%E8%AE%BF%E9%97%AE/index.xml" rel="self" type="application/rss+xml"/><item><title>Redis 未授权：四种拿 shell 的方式与配置加固</title><link>https://www.souljian.cn/p/751088136/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088136/</guid><description>&lt;h2 id="为什么-6379-暴露就等于失守"&gt;为什么 6379 暴露就等于失守
+&lt;/h2&gt;&lt;p&gt;Redis 默认不设密码、默认监听所有网卡（老版本 &lt;code&gt;bind 0.0.0.0&lt;/code&gt;、&lt;code&gt;protected-mode no&lt;/code&gt;）。它支持写文件、支持执行 Lua、支持主从复制——这三件事叠加，就能从「能连上」走到「拿 shell」。&lt;/p&gt;
+&lt;p&gt;判法一条命令：&lt;/p&gt;
+&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;redis-cli -h target -p &lt;span class="m"&gt;6379&lt;/span&gt; ping&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;回 &lt;code&gt;PONG&lt;/code&gt; 就是裸的；回 &lt;code&gt;NOAUTH&lt;/code&gt; 说明设了密码。&lt;/p&gt;
+&lt;h2 id="四条拿-shell-的路"&gt;四条拿 shell 的路
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;方式&lt;/th&gt;
+&lt;th&gt;条件&lt;/th&gt;
+&lt;th&gt;说明&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;写 SSH 公钥&lt;/td&gt;
+&lt;td&gt;目标有 SSH、root 允许密钥登录&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;config set dir /root/.ssh&lt;/code&gt;，&lt;code&gt;set x &amp;quot;ssh-rsa ...&amp;quot;&lt;/code&gt;，再 &lt;code&gt;save&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;写 crontab&lt;/td&gt;
+&lt;td&gt;有 cron、进程以 root 跑&lt;/td&gt;
+&lt;td&gt;写 &lt;code&gt;/var/spool/cron/root&lt;/code&gt;，等一分钟执行&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;写 webshell&lt;/td&gt;
+&lt;td&gt;知道 web 根目录且可写&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;config set dir /var/www/html&lt;/code&gt;，写 PHP 文件，&lt;code&gt;save&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;主从复制 RCE&lt;/td&gt;
+&lt;td&gt;4.x/5.x 且能出网&lt;/td&gt;
+&lt;td&gt;伪造 master，让目标加载恶意模块&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;实测里命中最多的是前两条；crontab 那条成功率取决于 cron 是否在跑、路径对不对。&lt;/p&gt;
+&lt;h2 id="加固五行"&gt;加固五行
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;bind 127.0.0.1 # 只监听本机，必须
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;requirepass &amp;lt;强口令&amp;gt; # 或用 ACL 建只读账号
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;protected-mode yes # 保持默认开启
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;rename-command FLUSHALL &amp;#34;&amp;#34; # 危险命令禁用
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;rename-command CONFIG &amp;#34;&amp;#34; # config 是写文件的核心，必须禁&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;再加两条运维动作：Redis 进程别用 root 跑；端口绝不暴露公网，需要跨机访问就走内网或 TLS 加认证。&lt;/p&gt;
+&lt;h2 id="常见误解"&gt;常见误解
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;「内网 Redis 不用管」&lt;/strong&gt;：横向移动第一步就是扫 6379，内网恰恰是重灾区。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;「设了密码就安全」&lt;/strong&gt;：弱口令加上 &lt;code&gt;config&lt;/code&gt; 没禁，照样能写文件。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;「云上默认安全」&lt;/strong&gt;：云数据库默认不暴露，但自建 Redis 在 ECS 上放开 0.0.0.0/0 的情况非常常见。&lt;/li&gt;
+&lt;/ul&gt;</description></item></channel></rss>
