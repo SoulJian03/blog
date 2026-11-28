@@ -37,8 +37,8 @@
 &lt;/tr&gt;
 &lt;tr&gt;
 &lt;td&gt;6&lt;/td&gt;
-&lt;td&gt;重启模拟器，重新 &lt;code&gt;adb root&lt;/code&gt;&lt;/td&gt;
-&lt;td&gt;系统证书列表里能看到 PortSwigger CA&lt;/td&gt;
+&lt;td&gt;进模拟器「信任的凭据 → 系统」页核对（不用重启也能生效，见步骤 6）&lt;/td&gt;
+&lt;td&gt;列表里出现 PortSwigger CA&lt;/td&gt;
 &lt;/tr&gt;
 &lt;tr&gt;
 &lt;td&gt;7&lt;/td&gt;
@@ -75,34 +75,41 @@
 &lt;p&gt;第二条命令输出的第一行就是 hash，例如 &lt;code&gt;9a5ba575&lt;/code&gt;，把 &lt;code&gt;cacert.pem&lt;/code&gt; 改名成 &lt;code&gt;9a5ba575.0&lt;/code&gt;。&lt;strong&gt;PortSwigger 默认 CA 的 hash 固定是 9a5ba575，但你如果重建过 CA，必须以自己算出来的为准&lt;/strong&gt;，抄别人的文件名会得到一个不生效的证书。&lt;/p&gt;
 &lt;p&gt;Windows 上没有 &lt;code&gt;openssl&lt;/code&gt; 时，三个现成来源：Git for Windows 自带的 &lt;code&gt;usr\bin\openssl.exe&lt;/code&gt;、WSL、或直接装 OpenSSL 并把它加进 PATH。别用 PowerShell 的 &lt;code&gt;CertUtil&lt;/code&gt; 转，它不会算这个 hash。&lt;/p&gt;
 &lt;h2 id="步骤-5推进系统区"&gt;步骤 5：推进系统区
-&lt;/h2&gt;&lt;p&gt;MuMu 12 的 ADB 端口是动态的，先拿到真实端口：模拟器右上角菜单 →「问题诊断」看「ADB 调试端口」，或多开器右上角 ADB 图标看运行中实例的端口。默认主实例是 &lt;strong&gt;16384&lt;/strong&gt;，被占用会 +1，多开每个 +32。老版本（MuMu 6/5.0）才是 7555。&lt;/p&gt;
+&lt;/h2&gt;&lt;p&gt;先解决 &lt;code&gt;adb&lt;/code&gt; 从哪来。&lt;strong&gt;不用去 MuMu 安装目录里翻&lt;/strong&gt;，直接下官方的 platform-tools：&lt;/p&gt;
+&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;https://dl.google.com/android/repository/platform-tools-latest-windows.zip&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;解压后在该目录里开命令行，&lt;code&gt;adb.exe&lt;/code&gt; 就在里面。下文命令全部在这个目录执行；已经全局装过 adb 的，去掉 &lt;code&gt;adb.exe&lt;/code&gt; 前缀即可。&lt;/p&gt;
+&lt;p&gt;MuMu 12 的 ADB 端口是动态的，先拿到真实端口：模拟器右上角菜单 →「问题诊断」看「ADB 调试端口」，或多开器右上角 ADB 图标看运行中实例的端口。默认主实例是 &lt;strong&gt;16384&lt;/strong&gt;，被占用会 +1，多开每个 +32。老版本（MuMu 6/5.0）才是 7555。&lt;/p&gt;
 &lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;adb connect 127.0.0.1:16384
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;adb root
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;adb -s 127.0.0.1:16384 push 9a5ba575.0 /system/etc/security/cacerts/
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;adb shell &lt;span class="s2"&gt;&amp;#34;chmod 644 /system/etc/security/cacerts/9a5ba575.0&amp;#34;&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;adb shell &lt;span class="s2"&gt;&amp;#34;ls -l /system/etc/security/cacerts/9a5ba575.0&amp;#34;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;最后一条应该看到 &lt;code&gt;-rw-r--r--&lt;/code&gt;。权限不对（比如 600）会导致系统读不到这个证书，装完等于没装。&lt;/p&gt;
+&lt;p&gt;命令里的 &lt;code&gt;16384&lt;/code&gt; 换成你在「问题诊断」里看到的实际端口，四处都要改；文件名 &lt;code&gt;9a5ba575.0&lt;/code&gt; 换成你自己算出来的 hash。&lt;/p&gt;
+&lt;p&gt;最后一条应该看到 &lt;code&gt;-rw-r--r--&lt;/code&gt;，以及 SELinux 标签 &lt;code&gt;u:object_r:system_security_cacerts_file:s0&lt;/code&gt;。权限不对（比如 600）或标签不是 &lt;code&gt;system_security_cacerts_file&lt;/code&gt;，系统都会读不到这个证书，装完等于没装。&lt;/p&gt;
 &lt;p&gt;&lt;code&gt;adb root&lt;/code&gt; 会弹模拟器内的授权框，选「允许」并记住。&lt;/p&gt;
 &lt;h2 id="步骤-6验证证书真的进了信任区"&gt;步骤 6：验证证书真的进了信任区
-&lt;/h2&gt;&lt;p&gt;重启模拟器后先进模拟器「设置 → 安全 → 加密与凭据 → 信任的凭据 → 系统」页，列表里应该出现 &lt;code&gt;PortSwigger&lt;/code&gt; 开头的条目。看不到就是没进去，回到步骤 5 查权限和路径。&lt;/p&gt;
-&lt;p&gt;注意重启后 &lt;code&gt;adb root&lt;/code&gt; 会失效，需要重新执行一次——这点 MuMu 官方也提过。&lt;/p&gt;
-&lt;h2 id="步骤-7模拟器里的代理"&gt;步骤 7：模拟器里的代理
-&lt;/h2&gt;&lt;p&gt;模拟器内「设置 → 网络与互联网 → 互联网」，点当前 Wi-Fi 右侧的设置 → 右上角编辑 → 展开高级选项 → 代理选「手动」：&lt;/p&gt;
+&lt;/h2&gt;&lt;p&gt;先进模拟器「设置 → 安全 → 加密与凭据 → 信任的凭据 → 系统」页，列表里应该出现 &lt;code&gt;PortSwigger&lt;/code&gt; 开头的条目。看不到就是没进去，回到步骤 5 查权限和标签。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;不用为了这一步重启模拟器&lt;/strong&gt;：实测推送完成后立即生效，紧接着走代理就能解出明文。但要注意两点：&lt;/p&gt;
 &lt;ul&gt;
-&lt;li&gt;主机名：&lt;strong&gt;电脑的局域网 IP&lt;/strong&gt;（&lt;code&gt;ipconfig&lt;/code&gt; / &lt;code&gt;ifconfig&lt;/code&gt; 查），不要填 &lt;code&gt;127.0.0.1&lt;/code&gt;，那是模拟器自己&lt;/li&gt;
-&lt;li&gt;端口：8080&lt;/li&gt;
+&lt;li&gt;证书装之前就已经启动的应用，会缓存信任锚（TrustAnchorIndex），需要重启该应用或重启模拟器才认新证书；&lt;/li&gt;
+&lt;li&gt;重启模拟器后 &lt;code&gt;adb root&lt;/code&gt; 会失效，得重新执行一次。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;p&gt;有的 MuMu 版本 Wi-Fi 详情页没有代理项，用命令等价设置：&lt;/p&gt;
+&lt;p&gt;所以顺序是：先推证书 → 再启动要抓的应用。&lt;/p&gt;
+&lt;h2 id="步骤-7模拟器里的代理"&gt;步骤 7：模拟器里的代理
+&lt;/h2&gt;&lt;p&gt;有两条路，&lt;strong&gt;先试命令行那条&lt;/strong&gt;，它不依赖界面版本差异，实测最省事：&lt;/p&gt;
 &lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;adb shell settings put global http_proxy 192.168.1.20:8080
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 取消：adb shell settings put global http_proxy :0&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;命令行设置的代理对部分走自建网络栈的应用无效，这也是后面排查项之一。&lt;/p&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 用完取消：adb shell settings put global http_proxy :0&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 核对当前值：adb shell settings get global http_proxy&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;&lt;code&gt;192.168.1.20&lt;/code&gt; 换成&lt;strong&gt;电脑的局域网 IP&lt;/strong&gt;（Windows 用 &lt;code&gt;ipconfig&lt;/code&gt; 查）。不要填 &lt;code&gt;127.0.0.1&lt;/code&gt;——在模拟器里那是它自己，不是你的电脑。&lt;/p&gt;
+&lt;p&gt;界面那条：模拟器内「设置 → 网络与互联网 → 互联网」→ 点当前 Wi-Fi 右侧设置 → 右上角编辑 → 展开高级选项 → 代理选「手动」，主机名填电脑 IP、端口 8080。不同 MuMu 版本这个入口的位置和名称不一样，找不到就用上面的命令。&lt;/p&gt;
+&lt;p&gt;两条的副作用一样：命令行设置的代理对部分走自建网络栈的应用无效，界面设置的代理对已连接的长连接也不立即生效——这两种情况都在排查清单里。&lt;/p&gt;
 &lt;p&gt;验证：模拟器浏览器打开 &lt;code&gt;https://example.com&lt;/code&gt;，Burp 的 HTTP history 里出现明文 &lt;code&gt;GET / HTTP/1.1&lt;/code&gt;，说明证书和代理都通了。&lt;/p&gt;
 &lt;h2 id="步骤-8app-与小程序分别怎么进"&gt;步骤 8：APP 与小程序分别怎么进
 &lt;/h2&gt;&lt;p&gt;&lt;strong&gt;普通 APP&lt;/strong&gt;：直接装 APK 打开。Android 7 之后应用默认只信系统证书、不信用户证书，这正是必须走系统区的原因。抓包工具选型（Charles、mitmproxy、pinning 怎么绕）见 &lt;a class="link" href="https://www.souljian.cn/p/751088222/" &gt;手机 APP 抓包&lt;/a&gt;。&lt;/p&gt;
 &lt;p&gt;&lt;strong&gt;小程序&lt;/strong&gt;：MuMu 里装微信（自己找渠道装 APK），登录后打开目标小程序。PC 微信 + Proxifier 和手机直连两条路子见 &lt;a class="link" href="https://www.souljian.cn/p/751088223/" &gt;微信小程序抓包&lt;/a&gt;。这里要把预期说清：&lt;/p&gt;
 &lt;ul&gt;
-&lt;li&gt;小程序容器里的 &lt;strong&gt;web-view 页面&lt;/strong&gt;、以及没做固定的大部分 HTTPS 请求，通常能在 Burp 里看到明文；&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;微信自身的通信走自研的 MMtls 通道&lt;/strong&gt;，证书装了也看不到，看到的一律是 &lt;code&gt;CONNECT&lt;/code&gt; 之后没有内容，属正常；&lt;/li&gt;
+&lt;li&gt;小程序容器发出的请求能看到：页面与资源（&lt;code&gt;res.wx.qq.com&lt;/code&gt;、&lt;code&gt;wxaintpcos.wxqcloud.qq.com.cn&lt;/code&gt; 这类）是 HTTPS 也能解出明文，&lt;strong&gt;部分小程序的业务接口干脆就是明文 HTTP&lt;/strong&gt;；&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;微信自身的通信走自研的 MMtls 通道&lt;/strong&gt;，证书装了也看不到——这一节在实测里表现为：微信登录、聊天期间代理里始终不出现对应连接，只出现资源下载和网页类请求；&lt;/li&gt;
 &lt;li&gt;微信对登录环境有风控，模拟器里登录可能要求验证。用测试号，别拿主账号折腾；&lt;/li&gt;
 &lt;li&gt;小程序如果启用了微信的「加密网络通道」二次加密，即使解密了 TLS，请求体仍是密文。&lt;/li&gt;
 &lt;/ul&gt;
@@ -123,5 +130,47 @@
 &lt;li&gt;&lt;strong&gt;权限写成 600/777&lt;/strong&gt;：系统只认可读的常规权限，644（官方教程里也用 664）是安全值。&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;只在主实例改了设置&lt;/strong&gt;：多开实例各有一套 root/系统盘开关和各自的 ADB 端口。&lt;/li&gt;
 &lt;/ul&gt;
+&lt;h2 id="常见报错照着对"&gt;常见报错，照着对
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;报错原文&lt;/th&gt;
+&lt;th&gt;原因&lt;/th&gt;
+&lt;th&gt;处理&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;remote couldn't create file: Read-only file system&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;磁盘还是只读模式&lt;/td&gt;
+&lt;td&gt;回步骤 1 改可写系统盘并重启&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;adb: device unauthorized&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;没在模拟器里点「允许」&lt;/td&gt;
+&lt;td&gt;重新 &lt;code&gt;adb root&lt;/code&gt;，弹框选允许&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;adb: no devices/emulators found&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;端口不对或没连上&lt;/td&gt;
+&lt;td&gt;先 &lt;code&gt;adb connect 127.0.0.1:&amp;lt;实际端口&amp;gt;&lt;/code&gt;，&lt;code&gt;adb devices&lt;/code&gt; 里要出现 device&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;curl: (60) SSL certificate problem&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;证书没被信任&lt;/td&gt;
+&lt;td&gt;查权限 644、标签是否 &lt;code&gt;system_security_cacerts_file&lt;/code&gt;、文件名是否是算出来的 hash&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Burp 里只有 &lt;code&gt;CONNECT&lt;/code&gt;，没有后续请求&lt;/td&gt;
+&lt;td&gt;该应用不信任系统证书或做了 pinning&lt;/td&gt;
+&lt;td&gt;关掉代理应用就正常 = pinning；换 hook 方案或放弃这条路径&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;应用里报&amp;quot;网络异常&amp;quot;，浏览器却正常&lt;/td&gt;
+&lt;td&gt;同上，只是该应用单独做了校验&lt;/td&gt;
+&lt;td&gt;同上&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
 &lt;h2 id="边界"&gt;边界
 &lt;/h2&gt;&lt;p&gt;只对自有应用、自有小程序，或拿到书面授权的目标做代理抓包。抓包本质是中间人，对别人的生产环境做这件事，性质和攻击没有区别。抓到的 token、手机号、订单数据一律按敏感数据处理，别进笔记、别进截图。&lt;/p&gt;</description></item></channel></rss>
