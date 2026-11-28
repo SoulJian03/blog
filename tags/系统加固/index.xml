@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>系统加固 on SoulJian小站</title><link>https://www.souljian.cn/tags/%E7%B3%BB%E7%BB%9F%E5%8A%A0%E5%9B%BA/</link><description>Recent content in 系统加固 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 22:10:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/%E7%B3%BB%E7%BB%9F%E5%8A%A0%E5%9B%BA/index.xml" rel="self" type="application/rss+xml"/><item><title>Linux 服务器加固清单：能直接照着做</title><link>https://www.souljian.cn/p/751088212/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088212/</guid><description>&lt;h2 id="一账号"&gt;一、账号
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;查空口令账号：&lt;code&gt;awk -F: '($2==&amp;quot;&amp;quot;){print $1}' /etc/shadow&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;查可登录但无 shell 需求的账号：&lt;code&gt;awk -F: '($7 ~ /bash|sh$/){print $1}' /etc/passwd&lt;/code&gt; 逐个确认&lt;/li&gt;
+&lt;li&gt;UID 为 0 的非 root 账号：&lt;code&gt;awk -F: '($3==0){print $1}' /etc/passwd&lt;/code&gt;，除 root 外有就是后门&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;/etc/passwd&lt;/code&gt;、&lt;code&gt;/etc/shadow&lt;/code&gt; 权限应为 644 / 000（或 600）&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="二ssh"&gt;二、SSH
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;PermitRootLogin no
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;PasswordAuthentication no
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;PubkeyAuthentication yes
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;MaxAuthTries 3
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;ClientAliveInterval 300
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;AllowUsers &amp;lt;白名单&amp;gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;改完 &lt;code&gt;sshd -t&lt;/code&gt; 校验语法再重启，别把自己关在门外。改端口只能减少扫描噪音，不算安全措施。&lt;/p&gt;
+&lt;h2 id="三服务与端口"&gt;三、服务与端口
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;ss -antp&lt;/code&gt; 看监听，逐个确认&amp;quot;这个端口为什么开&amp;quot;&lt;/li&gt;
+&lt;li&gt;关掉不用的：telnet、ftp、rsh、finger、tftp&lt;/li&gt;
+&lt;li&gt;只监听必要的地址：&lt;code&gt;bind 127.0.0.1&lt;/code&gt; 比全 0 安全&lt;/li&gt;
+&lt;li&gt;防火墙默认拒绝入站：&lt;code&gt;iptables -P INPUT DROP&lt;/code&gt; 或 firewalld 的 default zone&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="四文件权限"&gt;四、文件权限
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;找全局可写文件：&lt;code&gt;find / -xdev -type f -perm -0002&lt;/code&gt;（排除 &lt;code&gt;/tmp&lt;/code&gt; 等正常目录）&lt;/li&gt;
+&lt;li&gt;找无主文件：&lt;code&gt;find / -xdev \( -nouser -o -nogroup \)&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;找 SUID：&lt;code&gt;find / -xdev -perm -4000 -type f&lt;/code&gt;，逐个确认必要性&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;/tmp&lt;/code&gt; 挂 &lt;code&gt;nosuid,noexec,nodev&lt;/code&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="五内核参数etcsysctlconf"&gt;五、内核参数（/etc/sysctl.conf）
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;net.ipv4.ip_forward = 0
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;net.ipv4.conf.all.accept_redirects = 0
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;net.ipv4.conf.all.send_redirects = 0
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;net.ipv4.icmp_echo_ignore_broadcasts = 1
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;net.ipv4.conf.all.rp_filter = 1
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;kernel.randomize_va_space = 2&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;&lt;code&gt;ip_forward=0&lt;/code&gt; 会挡住把机器当路由器用，但如果这台机器跑 Docker 或做网关，改了会断网，要按角色区分。&lt;/p&gt;
+&lt;h2 id="六审计与日志"&gt;六、审计与日志
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;装 auditd，至少监控：&lt;code&gt;/etc/passwd&lt;/code&gt;、&lt;code&gt;/etc/shadow&lt;/code&gt;、&lt;code&gt;/etc/sudoers&lt;/code&gt;、&lt;code&gt;/root/.ssh&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;日志外送：本机日志被清是入侵的常见收尾动作，必须实时转发到日志服务器&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;history&lt;/code&gt; 加固：&lt;code&gt;HISTTIMEFORMAT&lt;/code&gt;、&lt;code&gt;HISTSIZE&lt;/code&gt;、只追加（&lt;code&gt;chattr +a&lt;/code&gt;）&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="七补丁"&gt;七、补丁
+&lt;/h2&gt;&lt;p&gt;&lt;code&gt;apt list --upgradable&lt;/code&gt; / &lt;code&gt;yum check-update&lt;/code&gt; 定期跑；内核漏洞（如 Dirty Pipe）只有升级内核能解。生产环境先在测试机验证，别直接上。&lt;/p&gt;
+&lt;h2 id="一条原则"&gt;一条原则
+&lt;/h2&gt;&lt;p&gt;加固不是&amp;quot;把所有项都改成最严&amp;quot;，而是&lt;strong&gt;按角色定基线&lt;/strong&gt;：Web 服务器不用开 SMB，数据库服务器不该有编译工具。无差别收紧会先把自己的业务弄挂。&lt;/p&gt;</description></item></channel></rss>
