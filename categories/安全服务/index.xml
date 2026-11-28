@@ -1,4 +1,286 @@
-<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>安全服务 on SoulJian小站</title><link>https://www.souljian.cn/categories/%E5%AE%89%E5%85%A8%E6%9C%8D%E5%8A%A1/</link><description>Recent content in 安全服务 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sun, 29 Nov 2026 00:10:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/categories/%E5%AE%89%E5%85%A8%E6%9C%8D%E5%8A%A1/index.xml" rel="self" type="application/rss+xml"/><item><title>Docker + Vulhub 靶场：一台机器跑起整套练习环境</title><link>https://www.souljian.cn/p/751088332/</link><pubDate>Sat, 28 Nov 2026 23:45:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088332/</guid><description>&lt;h2 id="为什么用-vulhub"&gt;为什么用 Vulhub
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>安全服务 on SoulJian小站</title><link>https://www.souljian.cn/categories/%E5%AE%89%E5%85%A8%E6%9C%8D%E5%8A%A1/</link><description>Recent content in 安全服务 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sun, 29 Nov 2026 11:40:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/categories/%E5%AE%89%E5%85%A8%E6%9C%8D%E5%8A%A1/index.xml" rel="self" type="application/rss+xml"/><item><title>银狐应急：一台疑似中招的终端怎么查</title><link>https://www.souljian.cn/p/751088343/</link><pubDate>Sun, 29 Nov 2026 11:40:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088343/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id="先判断要不要断网"&gt;先判断要不要断网
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;现象&lt;/th&gt;
+&lt;th&gt;处置&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;有人点过可疑文件，且终端有异常外联&lt;/td&gt;
+&lt;td&gt;立即断网，保留现场&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;只是收到了文件，没有运行&lt;/td&gt;
+&lt;td&gt;送沙箱检测，不必断网&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;已经多台中招&lt;/td&gt;
+&lt;td&gt;先隔离网段，再逐台排查，别边查边全网杀毒&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;判断依据不是&amp;quot;文件看着可疑&amp;quot;，是&amp;quot;&lt;strong&gt;有没有运行痕迹&lt;/strong&gt;&amp;quot;。双击过、外联过，才按事件处理。&lt;/p&gt;
+&lt;h2 id="四步"&gt;四步
+&lt;/h2&gt;&lt;img src="https://www.souljian.cn/img/yinhufox-triage.svg" alt="疑似银狐终端的排查四步：断网固证、查驻留、查外联、清除复测"&gt;
+&lt;h3 id="-断网与固化"&gt;① 断网与固化
+&lt;/h3&gt;&lt;p&gt;拔网线或禁用网卡，&lt;strong&gt;不要先关机&lt;/strong&gt;——一关机内存里的东西就没了。固化这几样：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;进程列表与命令行参数&lt;/li&gt;
+&lt;li&gt;当前网络连接（远端 IP、端口、进程 PID）&lt;/li&gt;
+&lt;li&gt;临时目录、&lt;code&gt;Program Files\Internet Explorer&lt;/code&gt; 目录的文件清单&lt;/li&gt;
+&lt;li&gt;Run 项与计划任务&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id="-查驻留"&gt;② 查驻留
+&lt;/h3&gt;&lt;p&gt;银狐最常见的落点是用户级 Run 项：项名 &lt;code&gt;SystemKKfile&lt;/code&gt;，指向 &lt;code&gt;Microsoft.exe&lt;/code&gt;。除此之外还要看计划任务、临时目录里的下载器、以及带签名正常软件旁边多出来的 exe。&lt;/p&gt;
+&lt;h3 id="-查外联"&gt;③ 查外联
+&lt;/h3&gt;&lt;p&gt;&lt;code&gt;7777&lt;/code&gt; 这类非标端口的 TCP 长连接、只有单字节上行的会话、连接对象是境外地址——三条里中一条就值得单独拎出来看。DNS 日志和代理日志比主机侧更完整，优先查那边。&lt;/p&gt;
+&lt;h3 id="-清除与复测"&gt;④ 清除与复测
+&lt;/h3&gt;&lt;p&gt;顺序是：停进程/服务 → 删文件 → 清注册表项 → 改口令（域账号、邮箱、IM、浏览器保存的密码）→ 48 小时观察外联。&lt;/p&gt;
+&lt;h2 id="每一步的判读表"&gt;每一步的判读表
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;检查项&lt;/th&gt;
+&lt;th&gt;位置&lt;/th&gt;
+&lt;th&gt;正常长什么样&lt;/th&gt;
+&lt;th&gt;异常信号&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;自启&lt;/td&gt;
+&lt;td&gt;HKCU 的 Run&lt;/td&gt;
+&lt;td&gt;输入法、同步盘、常用办公软件&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;SystemKKfile&lt;/code&gt;、指向 temp 的 exe&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;计划任务&lt;/td&gt;
+&lt;td&gt;任务计划程序&lt;/td&gt;
+&lt;td&gt;系统更新、备份、巡检&lt;/td&gt;
+&lt;td&gt;名称随机、触发器是&amp;quot;登录时&amp;quot;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;进程&lt;/td&gt;
+&lt;td&gt;任务管理器 / EDR&lt;/td&gt;
+&lt;td&gt;签名与厂商对得上&lt;/td&gt;
+&lt;td&gt;签名合法但路径在 temp&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;网络&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;netstat&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;443/80 到已知服务&lt;/td&gt;
+&lt;td&gt;7777 长连接、单字节上行&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;文件&lt;/td&gt;
+&lt;td&gt;temp、IE 目录&lt;/td&gt;
+&lt;td&gt;没有可执行文件&lt;/td&gt;
+&lt;td&gt;新出现的 dll + exe 组合&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="清除时容易踩的两个坑"&gt;清除时容易踩的两个坑
+&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;只删文件不清注册表&lt;/strong&gt;：重启就复活。银狐的自启项是持久化的核心，文件只是载荷。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;只清本机不改密&lt;/strong&gt;：攻击者拿到的不只是这台机器，还有你的凭据。改密之前先确认没有第二个入口（比如邮箱规则、IM 自动转发），否则改完还会被登回来。&lt;/p&gt;
+&lt;h2 id="单位侧收尾"&gt;单位侧收尾
+&lt;/h2&gt;&lt;p&gt;出口封禁已披露的域名与 IP；按特征全网扫描；把这次的事件写成一条可复用的排查清单。CNCERT 给的四条建议很实操：只从官网下载、自查 Run 项与计划任务、出口封禁、装终端防护并保持更新。&lt;/p&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/incident-response-forensics/" &gt;应急响应处置与事件溯源实战&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088129/" &gt;Linux 应急响应：先止损，再取证，最后清理&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088327/" &gt;Volatility 内存取证&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088342/" &gt;银狐的驻留与 C2&lt;/a&gt;&lt;/p&gt;
+&lt;blockquote&gt;
+&lt;p&gt;资料出处：&lt;a class="link" href="https://www.cert.org.cn/portal/yjtb/eydmtb/2026/11/27ae286da3f0454ead6047d81b8b8b90.htm" target="_blank" rel="noopener"
+&gt;CNCERT 金钩 G03 报告&lt;/a&gt; · &lt;a class="link" href="http://www.cverc.org.cn/head/zhaiyao/news20260521-yhyj.htm" target="_blank" rel="noopener"
+&gt;国家计算机病毒应急处理中心预警&lt;/a&gt;&lt;/p&gt;
+&lt;/blockquote&gt;</description></item><item><title>银狐的驻留与 C2：注册表自启、反沙箱与单字节取载荷</title><link>https://www.souljian.cn/p/751088342/</link><pubDate>Sun, 29 Nov 2026 11:25:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088342/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id="拿下之后动作分四步"&gt;拿下之后，动作分四步
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;阶段&lt;/th&gt;
+&lt;th&gt;做什么&lt;/th&gt;
+&lt;th&gt;为什么这么设计&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;白文件&lt;/td&gt;
+&lt;td&gt;旁边放一个带正规签名的同花顺 exe&lt;/td&gt;
+&lt;td&gt;用户和杀软都更容易放过&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;自启&lt;/td&gt;
+&lt;td&gt;HKCU 的 Run 项写入 &lt;code&gt;Microsoft.exe&lt;/code&gt;，项名 &lt;code&gt;SystemKKfile&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;用户级，不需要管理员&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;反沙箱&lt;/td&gt;
+&lt;td&gt;数进程，少于 68 个就判定分析环境&lt;/td&gt;
+&lt;td&gt;沙箱里只放破坏载荷，省暴露&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;取载荷&lt;/td&gt;
+&lt;td&gt;连 C2 后发单字节 &lt;code&gt;y&lt;/code&gt;（变种发 &lt;code&gt;z&lt;/code&gt;）&lt;/td&gt;
+&lt;td&gt;请求小到不像流量&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;img src="https://www.souljian.cn/img/yinhufox-c2.svg" alt="四阶段加载：白文件、注册表自启、反沙箱、内存加载"&gt;
+&lt;h2 id="白文件配下载器为什么要成对出现"&gt;白文件配下载器：为什么要成对出现
+&lt;/h2&gt;&lt;p&gt;签名是真的，但签名只证明&amp;quot;这个文件是谁做的&amp;quot;，不证明&amp;quot;它被谁用过&amp;quot;。攻击者把正规的同花顺安装包和一个下载器一起释放：前者负责解释&amp;quot;为什么桌面上多了个同花顺&amp;quot;，后者负责干活。&lt;/p&gt;
+&lt;p&gt;判断时不要停在&amp;quot;签名有效&amp;quot;这一步，要看&lt;strong&gt;签名程序旁边有没有多出来的 exe&lt;/strong&gt;、目录是不是临时目录。&lt;/p&gt;
+&lt;h2 id="自启为什么选-hkcu"&gt;自启为什么选 HKCU
+&lt;/h2&gt;&lt;p&gt;&lt;code&gt;HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run&lt;/code&gt; 有三个好处：不需要管理员权限、登录即执行、很多基线只查 HKLM 的 Run 项和服务，HKCU 容易漏。&lt;/p&gt;
+&lt;p&gt;排查要看三样：项名（&lt;code&gt;SystemKKfile&lt;/code&gt;）、指向的文件名（&lt;code&gt;Microsoft.exe&lt;/code&gt;）、所在路径（临时目录或非常规位置）。三样里任意两样凑在一起，就值得深挖。&lt;/p&gt;
+&lt;h2 id="反沙箱一个很土但有效的阈值"&gt;反沙箱：一个很土但有效的阈值
+&lt;/h2&gt;&lt;p&gt;下载器运行前先统计当前系统进程数：&lt;strong&gt;少于 68 个&lt;/strong&gt;就判定自己在沙箱或虚拟机里，转而加载一段被破坏的载荷；判定是真实主机，才走完整流程。&lt;/p&gt;
+&lt;p&gt;成本极低，效果不错——分析者拿到的样本&amp;quot;跑不起来&amp;quot;，很容易被误判成无效样本。这也是为什么看样本不能只看&amp;quot;能不能上线&amp;quot;。&lt;/p&gt;
+&lt;h2 id="c2-与上线包给流量侧的三个可落地特征"&gt;C2 与上线包：给流量侧的三个可落地特征
+&lt;/h2&gt;&lt;p&gt;按 G03 报告披露的通信细节：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;协议&lt;/strong&gt;：TCP，非标端口 &lt;code&gt;7777&lt;/code&gt;，长连接；&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;加密&lt;/strong&gt;：XOR，密钥每个会话独立生成，由 10 字节种子派生；&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;上线包结构&lt;/strong&gt;：前 4 字节是密文长度，随后 10 字节是密钥种子（前 4 字节随机，后 6 字节是固定常量 &lt;code&gt;000000007b00&lt;/code&gt;，变种为 &lt;code&gt;000000007b01&lt;/code&gt;），第 15 字节起才是密文；&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;取载荷&lt;/strong&gt;：向 C2 发单字节 &lt;code&gt;y&lt;/code&gt;，变种发 &lt;code&gt;z&lt;/code&gt;。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;对做流量检测的人来说，比 IP 更稳的是这三样：&lt;strong&gt;单字节上行请求&lt;/strong&gt;、&lt;strong&gt;固定的 6 字节常量&lt;/strong&gt;、&lt;strong&gt;固定的包结构&lt;/strong&gt;。IP 会换——CNCERT 每周都在披露新一批恶意域名和 IP——但协议结构短期不会改。&lt;/p&gt;
+&lt;h2 id="检测口径"&gt;检测口径
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;侧&lt;/th&gt;
+&lt;th&gt;看什么&lt;/th&gt;
+&lt;th&gt;异常信号&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;主机&lt;/td&gt;
+&lt;td&gt;注册表 Run 项&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;SystemKKfile&lt;/code&gt;、指向 temp 的 &lt;code&gt;Microsoft.exe&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;主机&lt;/td&gt;
+&lt;td&gt;进程链&lt;/td&gt;
+&lt;td&gt;带签名的正常软件拉起临时目录的 exe&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;主机&lt;/td&gt;
+&lt;td&gt;计划任务、服务&lt;/td&gt;
+&lt;td&gt;名称随机、触发器是登录&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;网络&lt;/td&gt;
+&lt;td&gt;TCP 会话&lt;/td&gt;
+&lt;td&gt;7777 端口长连接、单字节上行&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;网络&lt;/td&gt;
+&lt;td&gt;载荷内容&lt;/td&gt;
+&lt;td&gt;固定常量 &lt;code&gt;000000007b00&lt;/code&gt; / &lt;code&gt;7b01&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;网络&lt;/td&gt;
+&lt;td&gt;行为&lt;/td&gt;
+&lt;td&gt;上线后长时间静默，再周期性回连&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="情报怎么用"&gt;情报怎么用
+&lt;/h2&gt;&lt;p&gt;CNCERT 的「银狐」专项每周披露一批恶意域名与 IP（已经发到第八批），这些不是&amp;quot;看一眼&amp;quot;的情报，应该直接变成规则：出口封禁、DNS 日志匹配、代理日志回溯。&lt;/p&gt;
+&lt;p&gt;情报落地的判断标准只有一个：&lt;strong&gt;它有没有变成一条会自动告警的规则&lt;/strong&gt;。躺在文档里不算。&lt;/p&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088319/" &gt;威胁情报落地：从报告到规则&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088317/" &gt;告警降噪与误报处置&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088318/" &gt;样本初判：拿到一个可疑文件，先看这六项&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088341/" &gt;银狐木马的三条投递链&lt;/a&gt;&lt;/p&gt;
+&lt;blockquote&gt;
+&lt;p&gt;资料出处：&lt;a class="link" href="https://www.cert.org.cn/portal/yjtb/eydmtb/2026/11/27ae286da3f0454ead6047d81b8b8b90.htm" target="_blank" rel="noopener"
+&gt;CNCERT 金钩 G03 报告&lt;/a&gt;&lt;/p&gt;
+&lt;/blockquote&gt;</description></item><item><title>银狐木马的三条投递链：搜索结果、工作群与镜像</title><link>https://www.souljian.cn/p/751088341/</link><pubDate>Sun, 29 Nov 2026 11:10:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088341/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id="三条链同一个前提"&gt;三条链，同一个前提
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;渠道&lt;/th&gt;
+&lt;th&gt;典型诱饵&lt;/th&gt;
+&lt;th&gt;落地动作&lt;/th&gt;
+&lt;th&gt;识别点&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;SEO 仿冒下载站&lt;/td&gt;
+&lt;td&gt;同花顺、DeepSeek、豆包、通义千问&lt;/td&gt;
+&lt;td&gt;下载到捆绑木马的压缩包&lt;/td&gt;
+&lt;td&gt;域名只改一两个字符，结果带「广告」标&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;IM 工作群&lt;/td&gt;
+&lt;td&gt;裁员名单、季度违纪名单、补偿方案&lt;/td&gt;
+&lt;td&gt;双击后释放下载器&lt;/td&gt;
+&lt;td&gt;图标伪装文件夹/回收站，exe 加 &lt;code&gt;.pdf&lt;/code&gt; 后缀&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;镜像载体&lt;/td&gt;
+&lt;td&gt;IMG、ISO、VHD&lt;/td&gt;
+&lt;td&gt;挂载后运行里面的文件&lt;/td&gt;
+&lt;td&gt;静态扫描看不到镜像内部&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;img src="https://www.souljian.cn/img/yinhufox-delivery.svg" alt="银狐的三条投递链：SEO 仿冒站、IM 工作群、镜像载体"&gt;
+&lt;p&gt;三条链没有一条是打漏洞进来的，全靠&amp;quot;用户自己运行&amp;quot;。这也是它比漏洞更难防的地方——补丁管不到人的手。&lt;/p&gt;
+&lt;h2 id="一seo-投毒只改两个字符的域名"&gt;一、SEO 投毒：只改两个字符的域名
+&lt;/h2&gt;&lt;p&gt;CNCERT 在 2026 年 11 月的「金钩（G03）」报告里写得很具体：仿冒同花顺，注册域名时只改动两个字符——用&lt;strong&gt;小写字母 &lt;code&gt;l&lt;/code&gt; 替换数字 &lt;code&gt;1&lt;/code&gt;&lt;/strong&gt;，用&lt;strong&gt;字母 &lt;code&gt;o&lt;/code&gt; 替换数字 &lt;code&gt;0&lt;/code&gt;&lt;/strong&gt;，再靠 SEO 投毒和关键词竞价把假站顶到搜索结果前列。&lt;/p&gt;
+&lt;p&gt;360 那边的观察补充了另一个侧面：诱饵已经转向 AI 工具，钓鱼域名按 &lt;code&gt;cdn-XXX.deepseek.cn&lt;/code&gt;、&lt;code&gt;cdn-qianwen.cn&lt;/code&gt; 这类模板批量注册；页面是 AI 批量生成的，还带 Referer 判断——&lt;strong&gt;只有从搜索引擎点进来的访客才会被跳到下载页&lt;/strong&gt;，直接输网址看不到，这一手同时躲人工核查和沙箱。一周处置过 7000 多个这类站点。&lt;/p&gt;
+&lt;p&gt;个人判断很简单：搜&amp;quot;某软件 下载&amp;quot;，先看域名是不是官网；同一屏里三四个结果的标题高度雷同，基本就是投毒站。&lt;/p&gt;
+&lt;h2 id="二im-工作群人事话题是最有效的诱饵"&gt;二、IM 工作群：人事话题是最有效的诱饵
+&lt;/h2&gt;&lt;p&gt;国家计算机病毒应急处理中心 2026 年 5 月的通报里，文件名集中在人事场景：&lt;code&gt;XX季度违纪名单&lt;/code&gt;、&lt;code&gt;通报人员信息&lt;/code&gt;、&lt;code&gt;裁员名单&lt;/code&gt;、&lt;code&gt;补偿方案&lt;/code&gt;；图标伪装成文件夹、快捷方式、回收站；还会给 exe 加上 &lt;code&gt;pdf&lt;/code&gt; 后缀。&lt;/p&gt;
+&lt;p&gt;投递渠道是微信、QQ、钉钉、飞书的工作群和行业交流群，重点目标是有一定规模的组织机构里&lt;strong&gt;做人事的人&lt;/strong&gt;。为什么有效：职场焦虑、对&amp;quot;内部名单&amp;quot;的好奇、以及&amp;quot;这是同事发的工作材料&amp;quot;的心理默认。&lt;/p&gt;
+&lt;p&gt;技术上没多高明，高明在选题。判断也不难：双扩展名（&lt;code&gt;.pdf.exe&lt;/code&gt;）、图标与文件类型对不上、发文件的是临时群里刚加进来的号。&lt;/p&gt;
+&lt;h2 id="三镜像载体让扫描器看不到里面"&gt;三、镜像载体：让扫描器看不到里面
+&lt;/h2&gt;&lt;p&gt;「镜昙（G02）」团伙（2026 年 10 月报告）改用 IMG、ISO、VHD 这类镜像载体：恶意文件塞在镜像里，邮件或网盘传的是镜像本身，终端扫描只看外层，挂载后才看得到内容；配置还做了三重混淆加密。&lt;/p&gt;
+&lt;p&gt;判断几乎没有成本：正常业务极少用 &lt;code&gt;.iso&lt;/code&gt;、&lt;code&gt;.img&lt;/code&gt;、&lt;code&gt;.vhd&lt;/code&gt; 传文档。收到来源不明的镜像，直接判可疑，比分析半天快。&lt;/p&gt;
+&lt;h2 id="四共同点不是漏洞是你运行了它"&gt;四、共同点：不是漏洞，是&amp;quot;你运行了它&amp;quot;
+&lt;/h2&gt;&lt;p&gt;三条链拆完会发现一个事实：银狐不靠 0day，靠的是&amp;quot;让你主动双击&amp;quot;。所以防守重点不在补丁管理，在入口管控和人的意识。&lt;/p&gt;
+&lt;p&gt;还有一个细节值得单独说：部分终端安全产品会弹&amp;quot;&lt;strong&gt;当前设备环境异常&lt;/strong&gt;&amp;ldquo;这类提示，很多用户当成误报关掉。在银狐场景里，这类提示往往是有效检出，别顺手点&amp;quot;忽略&amp;rdquo;。&lt;/p&gt;
+&lt;h2 id="单位侧能做的"&gt;单位侧能做的
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;措施&lt;/th&gt;
+&lt;th&gt;说明&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;出口封禁&lt;/td&gt;
+&lt;td&gt;CNCERT 每周披露恶意域名与 IP，直接导进防火墙和 DNS 日志匹配&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;终端扫描&lt;/td&gt;
+&lt;td&gt;按 &lt;code&gt;SystemKKfile&lt;/code&gt; 自启动项、临时目录下载器等特征全网扫&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;附件策略&lt;/td&gt;
+&lt;td&gt;拦 &lt;code&gt;.iso&lt;/code&gt;、&lt;code&gt;.img&lt;/code&gt;、&lt;code&gt;.vhd&lt;/code&gt; 与双扩展名文件&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;关键岗位加固&lt;/td&gt;
+&lt;td&gt;人事、财务收到的「名单类」外部文件，先进沙箱再打开&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="个人侧"&gt;个人侧
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;下载只走官网或可信应用商店，搜索结果里的「广告」位格外小心。&lt;/li&gt;
+&lt;li&gt;群里出现「裁员」「违纪」「补偿」类文件，先找本人核实，别直接点。&lt;/li&gt;
+&lt;li&gt;拿不准的文件先传 &lt;a class="link" href="https://virus.cverc.org.cn" target="_blank" rel="noopener"
+&gt;国家计算机病毒协同分析平台&lt;/a&gt; 过一遍。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088318/" &gt;样本初判：拿到一个可疑文件，先看这六项&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088342/" &gt;银狐的驻留与 C2&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088343/" &gt;银狐应急：一台疑似中招的终端怎么查&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088307/" &gt;PoC、Exp、Payload、木马、大马小马&lt;/a&gt;&lt;/p&gt;
+&lt;blockquote&gt;
+&lt;p&gt;资料出处：&lt;a class="link" href="https://www.cert.org.cn/portal/yjtb/eydmtb/2026/11/27ae286da3f0454ead6047d81b8b8b90.htm" target="_blank" rel="noopener"
+&gt;CNCERT 金钩 G03 报告&lt;/a&gt; · &lt;a class="link" href="http://www.cverc.org.cn/head/zhaiyao/news20260521-yhyj.htm" target="_blank" rel="noopener"
+&gt;国家计算机病毒应急处理中心预警&lt;/a&gt;&lt;/p&gt;
+&lt;/blockquote&gt;</description></item><item><title>Docker + Vulhub 靶场：一台机器跑起整套练习环境</title><link>https://www.souljian.cn/p/751088332/</link><pubDate>Sat, 28 Nov 2026 23:45:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088332/</guid><description>&lt;h2 id="为什么用-vulhub"&gt;为什么用 Vulhub
 &lt;/h2&gt;&lt;p&gt;手搭环境最容易死在&amp;quot;版本不对、依赖装不上、配置差一点&amp;quot;。Vulhub 把每套漏洞对应的镜像版本和配置都固化在 &lt;code&gt;docker-compose.yml&lt;/code&gt; 里，&lt;code&gt;docker compose up -d&lt;/code&gt; 就能起，出错也能一键重来。&lt;/p&gt;
 &lt;h2 id="环境要求"&gt;环境要求
 &lt;/h2&gt;&lt;table&gt;

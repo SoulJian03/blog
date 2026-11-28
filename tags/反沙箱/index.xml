@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>反沙箱 on SoulJian小站</title><link>https://www.souljian.cn/tags/%E5%8F%8D%E6%B2%99%E7%AE%B1/</link><description>Recent content in 反沙箱 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sun, 29 Nov 2026 11:25:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/%E5%8F%8D%E6%B2%99%E7%AE%B1/index.xml" rel="self" type="application/rss+xml"/><item><title>银狐的驻留与 C2：注册表自启、反沙箱与单字节取载荷</title><link>https://www.souljian.cn/p/751088342/</link><pubDate>Sun, 29 Nov 2026 11:25:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088342/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id="拿下之后动作分四步"&gt;拿下之后，动作分四步
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;阶段&lt;/th&gt;
+&lt;th&gt;做什么&lt;/th&gt;
+&lt;th&gt;为什么这么设计&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;白文件&lt;/td&gt;
+&lt;td&gt;旁边放一个带正规签名的同花顺 exe&lt;/td&gt;
+&lt;td&gt;用户和杀软都更容易放过&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;自启&lt;/td&gt;
+&lt;td&gt;HKCU 的 Run 项写入 &lt;code&gt;Microsoft.exe&lt;/code&gt;，项名 &lt;code&gt;SystemKKfile&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;用户级，不需要管理员&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;反沙箱&lt;/td&gt;
+&lt;td&gt;数进程，少于 68 个就判定分析环境&lt;/td&gt;
+&lt;td&gt;沙箱里只放破坏载荷，省暴露&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;取载荷&lt;/td&gt;
+&lt;td&gt;连 C2 后发单字节 &lt;code&gt;y&lt;/code&gt;（变种发 &lt;code&gt;z&lt;/code&gt;）&lt;/td&gt;
+&lt;td&gt;请求小到不像流量&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;img src="https://www.souljian.cn/img/yinhufox-c2.svg" alt="四阶段加载：白文件、注册表自启、反沙箱、内存加载"&gt;
+&lt;h2 id="白文件配下载器为什么要成对出现"&gt;白文件配下载器：为什么要成对出现
+&lt;/h2&gt;&lt;p&gt;签名是真的，但签名只证明&amp;quot;这个文件是谁做的&amp;quot;，不证明&amp;quot;它被谁用过&amp;quot;。攻击者把正规的同花顺安装包和一个下载器一起释放：前者负责解释&amp;quot;为什么桌面上多了个同花顺&amp;quot;，后者负责干活。&lt;/p&gt;
+&lt;p&gt;判断时不要停在&amp;quot;签名有效&amp;quot;这一步，要看&lt;strong&gt;签名程序旁边有没有多出来的 exe&lt;/strong&gt;、目录是不是临时目录。&lt;/p&gt;
+&lt;h2 id="自启为什么选-hkcu"&gt;自启为什么选 HKCU
+&lt;/h2&gt;&lt;p&gt;&lt;code&gt;HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run&lt;/code&gt; 有三个好处：不需要管理员权限、登录即执行、很多基线只查 HKLM 的 Run 项和服务，HKCU 容易漏。&lt;/p&gt;
+&lt;p&gt;排查要看三样：项名（&lt;code&gt;SystemKKfile&lt;/code&gt;）、指向的文件名（&lt;code&gt;Microsoft.exe&lt;/code&gt;）、所在路径（临时目录或非常规位置）。三样里任意两样凑在一起，就值得深挖。&lt;/p&gt;
+&lt;h2 id="反沙箱一个很土但有效的阈值"&gt;反沙箱：一个很土但有效的阈值
+&lt;/h2&gt;&lt;p&gt;下载器运行前先统计当前系统进程数：&lt;strong&gt;少于 68 个&lt;/strong&gt;就判定自己在沙箱或虚拟机里，转而加载一段被破坏的载荷；判定是真实主机，才走完整流程。&lt;/p&gt;
+&lt;p&gt;成本极低，效果不错——分析者拿到的样本&amp;quot;跑不起来&amp;quot;，很容易被误判成无效样本。这也是为什么看样本不能只看&amp;quot;能不能上线&amp;quot;。&lt;/p&gt;
+&lt;h2 id="c2-与上线包给流量侧的三个可落地特征"&gt;C2 与上线包：给流量侧的三个可落地特征
+&lt;/h2&gt;&lt;p&gt;按 G03 报告披露的通信细节：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;协议&lt;/strong&gt;：TCP，非标端口 &lt;code&gt;7777&lt;/code&gt;，长连接；&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;加密&lt;/strong&gt;：XOR，密钥每个会话独立生成，由 10 字节种子派生；&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;上线包结构&lt;/strong&gt;：前 4 字节是密文长度，随后 10 字节是密钥种子（前 4 字节随机，后 6 字节是固定常量 &lt;code&gt;000000007b00&lt;/code&gt;，变种为 &lt;code&gt;000000007b01&lt;/code&gt;），第 15 字节起才是密文；&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;取载荷&lt;/strong&gt;：向 C2 发单字节 &lt;code&gt;y&lt;/code&gt;，变种发 &lt;code&gt;z&lt;/code&gt;。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;对做流量检测的人来说，比 IP 更稳的是这三样：&lt;strong&gt;单字节上行请求&lt;/strong&gt;、&lt;strong&gt;固定的 6 字节常量&lt;/strong&gt;、&lt;strong&gt;固定的包结构&lt;/strong&gt;。IP 会换——CNCERT 每周都在披露新一批恶意域名和 IP——但协议结构短期不会改。&lt;/p&gt;
+&lt;h2 id="检测口径"&gt;检测口径
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;侧&lt;/th&gt;
+&lt;th&gt;看什么&lt;/th&gt;
+&lt;th&gt;异常信号&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;主机&lt;/td&gt;
+&lt;td&gt;注册表 Run 项&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;SystemKKfile&lt;/code&gt;、指向 temp 的 &lt;code&gt;Microsoft.exe&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;主机&lt;/td&gt;
+&lt;td&gt;进程链&lt;/td&gt;
+&lt;td&gt;带签名的正常软件拉起临时目录的 exe&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;主机&lt;/td&gt;
+&lt;td&gt;计划任务、服务&lt;/td&gt;
+&lt;td&gt;名称随机、触发器是登录&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;网络&lt;/td&gt;
+&lt;td&gt;TCP 会话&lt;/td&gt;
+&lt;td&gt;7777 端口长连接、单字节上行&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;网络&lt;/td&gt;
+&lt;td&gt;载荷内容&lt;/td&gt;
+&lt;td&gt;固定常量 &lt;code&gt;000000007b00&lt;/code&gt; / &lt;code&gt;7b01&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;网络&lt;/td&gt;
+&lt;td&gt;行为&lt;/td&gt;
+&lt;td&gt;上线后长时间静默，再周期性回连&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="情报怎么用"&gt;情报怎么用
+&lt;/h2&gt;&lt;p&gt;CNCERT 的「银狐」专项每周披露一批恶意域名与 IP（已经发到第八批），这些不是&amp;quot;看一眼&amp;quot;的情报，应该直接变成规则：出口封禁、DNS 日志匹配、代理日志回溯。&lt;/p&gt;
+&lt;p&gt;情报落地的判断标准只有一个：&lt;strong&gt;它有没有变成一条会自动告警的规则&lt;/strong&gt;。躺在文档里不算。&lt;/p&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088319/" &gt;威胁情报落地：从报告到规则&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088317/" &gt;告警降噪与误报处置&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088318/" &gt;样本初判：拿到一个可疑文件，先看这六项&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088341/" &gt;银狐木马的三条投递链&lt;/a&gt;&lt;/p&gt;
+&lt;blockquote&gt;
+&lt;p&gt;资料出处：&lt;a class="link" href="https://www.cert.org.cn/portal/yjtb/eydmtb/2026/11/27ae286da3f0454ead6047d81b8b8b90.htm" target="_blank" rel="noopener"
+&gt;CNCERT 金钩 G03 报告&lt;/a&gt;&lt;/p&gt;
+&lt;/blockquote&gt;</description></item></channel></rss>

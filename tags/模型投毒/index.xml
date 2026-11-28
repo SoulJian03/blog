@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>模型投毒 on SoulJian小站</title><link>https://www.souljian.cn/tags/%E6%A8%A1%E5%9E%8B%E6%8A%95%E6%AF%92/</link><description>Recent content in 模型投毒 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sun, 29 Nov 2026 12:40:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/%E6%A8%A1%E5%9E%8B%E6%8A%95%E6%AF%92/index.xml" rel="self" type="application/rss+xml"/><item><title>模型供应链：权重投毒、近似包与加密勒索</title><link>https://www.souljian.cn/p/751088346/</link><pubDate>Sun, 29 Nov 2026 12:40:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088346/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id="四个环节"&gt;四个环节
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;环节&lt;/th&gt;
+&lt;th&gt;手法&lt;/th&gt;
+&lt;th&gt;结果&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;权重文件&lt;/td&gt;
+&lt;td&gt;pickle 反序列化、配套恶意脚本&lt;/td&gt;
+&lt;td&gt;加载即执行&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;依赖包&lt;/td&gt;
+&lt;td&gt;typosquatting、依赖混淆&lt;/td&gt;
+&lt;td&gt;装包即执行&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;镜像与 CI&lt;/td&gt;
+&lt;td&gt;基础镜像投毒、构建凭据外泄&lt;/td&gt;
+&lt;td&gt;整条流水线被控&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;推理框架&lt;/td&gt;
+&lt;td&gt;Langflow/ComfyUI 漏洞、恶意插件&lt;/td&gt;
+&lt;td&gt;未授权 RCE&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;img src="https://www.souljian.cn/img/model-supply-chain.svg" alt="模型供应链四个环节：权重文件、依赖包、镜像与 CI、推理框架"&gt;
+&lt;h2 id="权重文件pickle-是最老的坑"&gt;权重文件：pickle 是最老的坑
+&lt;/h2&gt;&lt;p&gt;PyTorch 的 &lt;code&gt;.pt&lt;/code&gt;、&lt;code&gt;.bin&lt;/code&gt; 默认用 pickle，&lt;strong&gt;加载就会执行代码&lt;/strong&gt;，不需要你调用任何函数。这是二十年前就有的老问题，只是 AI 生态把它放大了：大家都从公开仓库下模型，下完就 &lt;code&gt;torch.load&lt;/code&gt;。&lt;/p&gt;
+&lt;p&gt;&lt;code&gt;safetensors&lt;/code&gt; 只序列化张量、不执行代码，所以&amp;quot;格式安全&amp;quot;——但&lt;strong&gt;来源不安全&lt;/strong&gt;。配套的 &lt;code&gt;config.json&lt;/code&gt;、tokenizer、自定义 modeling 代码一样能跑起来。别把&amp;quot;用了 safetensors&amp;quot;当成安全证明。&lt;/p&gt;
+&lt;p&gt;做法：只加载可信来源；&lt;code&gt;torch.load(..., weights_only=True)&lt;/code&gt;；用模型扫描工具过一遍；高敏环境离线加载。&lt;/p&gt;
+&lt;h2 id="依赖包名字差一个字母"&gt;依赖包：名字差一个字母
+&lt;/h2&gt;&lt;p&gt;typosquatting 是老手法，在 AI 生态里更有效：新包多、更新快、大家都在 &lt;code&gt;pip install&lt;/code&gt;。依赖混淆则是把内部包名抢注到公共源，让构建时优先拉到攻击者的包。&lt;/p&gt;
+&lt;p&gt;做法：锁版本 + 哈希、私有源优先；审 &lt;code&gt;import&lt;/code&gt; 不如审&lt;strong&gt;来源&lt;/strong&gt;。&lt;/p&gt;
+&lt;h2 id="镜像与-ci"&gt;镜像与 CI
+&lt;/h2&gt;&lt;p&gt;基础镜像被投毒，所有下游都带着；CI 里的 token 能改制品、能推镜像，等于拿到发布权。做法：镜像签名与摘要固定、CI 凭据最小权限、制品可追溯。&lt;/p&gt;
+&lt;h2 id="推理框架"&gt;推理框架
+&lt;/h2&gt;&lt;p&gt;Langflow、ComfyUI 这类&amp;quot;可视化编排&amp;quot;本质是把执行能力开放给 Web：插件和自定义节点就是代码。做法：升级到修复线、禁不用的自定义节点、端口不暴露。&lt;/p&gt;
+&lt;h2 id="2026-年的新变化勒索开始盯模型"&gt;2026 年的新变化：勒索开始盯模型
+&lt;/h2&gt;&lt;p&gt;2026 年 7 月的 ENCFORGE 经 Langflow 漏洞打进内网，专门加密模型权重，覆盖 180 多种格式——&lt;code&gt;safetensors&lt;/code&gt;、&lt;code&gt;GGUF&lt;/code&gt;、&lt;code&gt;ONNX&lt;/code&gt; 全在名单里。&lt;/p&gt;
+&lt;p&gt;逻辑很直接：模型是资产，重训成本比赎金高。以前勒索盯数据库和备份，现在多了一个高价值目标——&lt;strong&gt;训练成果&lt;/strong&gt;。&lt;/p&gt;
+&lt;p&gt;防守落点：模型目录单独备份、留离线副本、加密密钥与备份分离存放，定期做恢复演练。&lt;/p&gt;
+&lt;h2 id="检测清单"&gt;检测清单
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;检查&lt;/th&gt;
+&lt;th&gt;怎么做&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;模型来源&lt;/td&gt;
+&lt;td&gt;哈希、发布者、下载记录，非官方源一律过扫描&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;加载方式&lt;/td&gt;
+&lt;td&gt;是否 &lt;code&gt;weights_only&lt;/code&gt;、是否禁用 pickle&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;依赖&lt;/td&gt;
+&lt;td&gt;锁文件、私有源、近期出现的&amp;quot;同名近似&amp;quot;新包&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;镜像&lt;/td&gt;
+&lt;td&gt;摘要固定、签名验证&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;框架&lt;/td&gt;
+&lt;td&gt;版本在修复线以上、端口不暴露&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;备份&lt;/td&gt;
+&lt;td&gt;离线、不可写、能恢复&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="一句"&gt;一句
+&lt;/h2&gt;&lt;p&gt;AI 供应链和传统软件供应链没有本质区别，只是多了&amp;quot;权重&amp;quot;这个新资产类型。老办法——校验来源、固定版本、最小权限、离线备份——一条都没过时。&lt;/p&gt;
+&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088344/" &gt;AI 服务暴露面：Ollama、Langflow 与 ComfyUI&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088345/" &gt;提示注入到工具滥用&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088326/" &gt;CI/CD 供应链攻击&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088204/" &gt;Docker 与 K8s 的暴露面&lt;/a&gt;&lt;/p&gt;
+&lt;blockquote&gt;
+&lt;p&gt;资料出处：&lt;a class="link" href="https://labs.cloudsecurityalliance.org/wp-content/uploads/2026/03/CSA_research_note_langflow-CVE-2026-33017-ai-platform-rce_20260322-csa-styled.pdf" target="_blank" rel="noopener"
+&gt;Langflow 漏洞汇总（CSA）&lt;/a&gt; · &lt;a class="link" href="https://www.unisyue.com/About_Us/43/2925.html" target="_blank" rel="noopener"
+&gt;ENCFORGE 分析&lt;/a&gt;&lt;/p&gt;
+&lt;/blockquote&gt;</description></item></channel></rss>
