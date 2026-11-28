@@ -1,15 +1,81 @@
-<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>Spring Boot on SoulJian小站</title><link>https://www.souljian.cn/tags/spring-boot/</link><description>Recent content in Spring Boot on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sun, 30 Aug 2026 10:00:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/spring-boot/index.xml" rel="self" type="application/rss+xml"/><item><title>Spring-Boot-Actuator信息泄露与未授权</title><link>https://www.souljian.cn/p/751088159/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088159/</guid><description>&lt;h2 id="一actuator-利用链"&gt;一、Actuator 利用链
-&lt;/h2&gt;&lt;img src="https://www.souljian.cn/img/spring-actuator-arch.svg" alt="Spring Boot Actuator 架构" /&gt;
-&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;① 发现 Actuator → ② 枚举端点 → ③ 信息收集 → ④ 利用 → ⑤ RCE&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;h2 id="二危险端点"&gt;二、危险端点
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;/actuator/env：查看/修改环境变量（含密码）
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;/actuator/heapdump：下载 JVM 堆内存（提取明文密码）
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;/actuator/threaddump：线程堆栈（含变量值）
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;/actuator/logfile：读取应用日志&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;h2 id="三防御方法"&gt;三、防御方法
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;关闭端点：management.endpoints.web.exposure.include=
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;加认证：Spring Security 保护
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;网络隔离：不暴露公网
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;WAF 拦截 /actuator/ 路径&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;h2 id="四小结"&gt;四、小结
-&lt;/h2&gt;&lt;p&gt;Actuator 信息泄露可能导致&lt;strong&gt;数据库密码/JWT/源码&lt;/strong&gt;泄露，进而导致 RCE。防御核心是&lt;strong&gt;关闭敏感端点 + 加认证 + 网络隔离&lt;/strong&gt;。&lt;/p&gt;</description></item></channel></rss>
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>Spring Boot on SoulJian小站</title><link>https://www.souljian.cn/tags/spring-boot/</link><description>Recent content in Spring Boot on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sun, 29 Nov 2026 01:10:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/spring-boot/index.xml" rel="self" type="application/rss+xml"/><item><title>Spring Boot Actuator 未授权：五个端点、怎么判、怎么修</title><link>https://www.souljian.cn/p/751088159/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088159/</guid><description>&lt;h2 id="先确认是不是真开着"&gt;先确认是不是真开着
+&lt;/h2&gt;&lt;p&gt;访问 &lt;code&gt;/actuator&lt;/code&gt;（Spring Boot 2.x 起默认前缀是 &lt;code&gt;/actuator&lt;/code&gt;，1.x 是根路径）：&lt;/p&gt;
+&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;curl -s http://target/actuator&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;返回一串 &lt;code&gt;_links&lt;/code&gt; 就是真开着。&lt;strong&gt;返回 404 不代表没有&lt;/strong&gt;，可能改了 &lt;code&gt;management.endpoints.web.base-path&lt;/code&gt;，常见变体：&lt;code&gt;/manage&lt;/code&gt;、&lt;code&gt;/monitor&lt;/code&gt;。&lt;/p&gt;
+&lt;h2 id="五个端点的利用价值"&gt;五个端点的利用价值
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;端点&lt;/th&gt;
+&lt;th&gt;能拿到什么&lt;/th&gt;
+&lt;th&gt;危害&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;/actuator/env&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;全部环境变量、配置项&lt;/td&gt;
+&lt;td&gt;数据库口令、云 AK、内网地址&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;/actuator/heapdump&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;JVM 堆内存快照&lt;/td&gt;
+&lt;td&gt;内存里的明文口令、会话、密钥&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;/actuator/threaddump&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;线程栈&lt;/td&gt;
+&lt;td&gt;栈帧里的局部变量、SQL、路径&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;/actuator/logfile&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;应用日志&lt;/td&gt;
+&lt;td&gt;历史请求、报错、内部路径&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;/actuator/mappings&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;全部 Controller 映射&lt;/td&gt;
+&lt;td&gt;隐藏接口、管理接口清单&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;&lt;strong&gt;只改 &lt;code&gt;include&lt;/code&gt; 不够&lt;/strong&gt;：&lt;code&gt;env&lt;/code&gt;、&lt;code&gt;heapdump&lt;/code&gt; 关了，&lt;code&gt;mappings&lt;/code&gt; 仍能泄露接口清单。&lt;/p&gt;
+&lt;h2 id="heapdump-怎么用"&gt;heapdump 怎么用
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;curl -s -o heap.hprof http://target/actuator/heapdump
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;strings heap.hprof &lt;span class="p"&gt;|&lt;/span&gt; grep -iE &lt;span class="s2"&gt;&amp;#34;password|secret|accesskey&amp;#34;&lt;/span&gt; &lt;span class="p"&gt;|&lt;/span&gt; head&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;堆文件动辄几百 MB，先确认大小再拉，别在目标上直接下。&lt;/p&gt;
+&lt;h2 id="判断真未授权的三条"&gt;判断&amp;quot;真未授权&amp;quot;的三条
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;不带任何 Cookie/Token 能访问 → 未授权&lt;/li&gt;
+&lt;li&gt;带上普通账号的 Token 也能访问 → 权限过宽（一样是问题）&lt;/li&gt;
+&lt;li&gt;只有管理网能访问 → 不算未授权，降级为&amp;quot;暴露面过大&amp;quot;&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="修复三档"&gt;修复三档
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;档位&lt;/th&gt;
+&lt;th&gt;做法&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;最小&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;management.endpoints.web.exposure.include=health,info&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;中等&lt;/td&gt;
+&lt;td&gt;加 Spring Security 保护 &lt;code&gt;/actuator/**&lt;/code&gt;，只允许管理角色&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;彻底&lt;/td&gt;
+&lt;td&gt;管理端口单独开（&lt;code&gt;management.server.port=xxxx&lt;/code&gt;）+ 网络层只放行运维网段&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="常见误解"&gt;常见误解
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;&lt;code&gt;/actuator/health&lt;/code&gt; 开着不算问题&lt;/strong&gt;：健康检查确实常开，但它只返回 &lt;code&gt;UP&lt;/code&gt;，不算泄露。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;内网就无所谓&lt;/strong&gt;：内网横向时 Actuator 是最常见的跳板，&lt;code&gt;env&lt;/code&gt; 里的数据库口令直接给下一步。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;改了前缀就安全&lt;/strong&gt;：本质是隐藏，扫目录照样能发现。&lt;/li&gt;
+&lt;/ul&gt;</description></item></channel></rss>
