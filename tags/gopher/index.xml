@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>Gopher on SoulJian小站</title><link>https://www.souljian.cn/tags/gopher/</link><description>Recent content in Gopher on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 23:10:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/gopher/index.xml" rel="self" type="application/rss+xml"/><item><title>SSRF 打 Redis：gopher 协议这条链怎么成立</title><link>https://www.souljian.cn/p/751088187/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088187/</guid><description>&lt;h2 id="链路成立需要三个条件"&gt;链路成立需要三个条件
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;① SSRF 能发任意协议请求（至少支持 gopher 或 dict）
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;② 目标内网有未授权 Redis（6379）
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;③ Redis 有写权限（非 protected 配置、能写文件）&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;三个缺一个都断。&lt;strong&gt;实战里最常见的断点是第①条&lt;/strong&gt;：很多 SSRF 只允许 http/https，gopher 被禁。&lt;/p&gt;
+&lt;h2 id="先判-ssrf-支不支持-gopher"&gt;先判 SSRF 支不支持 gopher
+&lt;/h2&gt;&lt;p&gt;用一条只发不写的请求测：&lt;/p&gt;
+&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;gopher://127.0.0.1:6379/_PING%0d%0a&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;返回 &lt;code&gt;+PONG&lt;/code&gt;（或响应里出现 &lt;code&gt;PONG&lt;/code&gt;）就说明 gopher 通、Redis 也裸着。这一步不改任何数据，是最安全的验证。&lt;/p&gt;
+&lt;p&gt;不支持 gopher 时，有的环境可以用 &lt;code&gt;dict://127.0.0.1:6379/info&lt;/code&gt; 拿到 Redis 信息。&lt;/p&gt;
+&lt;h2 id="之后能干什么"&gt;之后能干什么
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;目标&lt;/th&gt;
+&lt;th&gt;需要的前提&lt;/th&gt;
+&lt;th&gt;说明&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;写 crontab&lt;/td&gt;
+&lt;td&gt;Redis 进程以 root 跑、目标有 cron&lt;/td&gt;
+&lt;td&gt;写 &lt;code&gt;/var/spool/cron/root&lt;/code&gt;，等一分钟回连&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;写 SSH 公钥&lt;/td&gt;
+&lt;td&gt;目标开了 SSH、允许密钥登录&lt;/td&gt;
+&lt;td&gt;写 &lt;code&gt;/root/.ssh/authorized_keys&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;写 webshell&lt;/td&gt;
+&lt;td&gt;知道 web 根目录、目录可写&lt;/td&gt;
+&lt;td&gt;写 &lt;code&gt;.php&lt;/code&gt; 文件，再通过 SSRF 或外网访问触发&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;主从复制 RCE&lt;/td&gt;
+&lt;td&gt;Redis 4.x/5.x、能出网&lt;/td&gt;
+&lt;td&gt;伪造 master 加载恶意模块&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;写文件这条链路的核心是 Redis 的 &lt;code&gt;CONFIG SET dir&lt;/code&gt; + &lt;code&gt;CONFIG SET dbfilename&lt;/code&gt; + &lt;code&gt;SET&lt;/code&gt; + &lt;code&gt;SAVE&lt;/code&gt; 四步，用 gopher 一次性把命令串发过去（每条以 &lt;code&gt;\r\n&lt;/code&gt; 结尾，URL 里编码成 &lt;code&gt;%0d%0a&lt;/code&gt;）。&lt;/p&gt;
+&lt;h2 id="打不通怎么查"&gt;打不通怎么查
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;响应里没有 &lt;code&gt;+PONG&lt;/code&gt;&lt;/strong&gt;：gopher 被禁，或 6379 不可达，链断了。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Redis 回 &lt;code&gt;NOAUTH&lt;/code&gt;&lt;/strong&gt;：设了密码，需要先 &lt;code&gt;AUTH&lt;/code&gt;（gopher 里第一条就发它）。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;&lt;code&gt;CONFIG&lt;/code&gt; 被禁用&lt;/strong&gt;：管理员执行过 &lt;code&gt;rename-command CONFIG &amp;quot;&amp;quot;&lt;/code&gt;，写文件这条路死，只能试主从复制。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;写成功但没执行&lt;/strong&gt;：路径不对（cron 目录随发行版不同）、或文件权限/属主不对。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;&lt;code&gt;SAVE&lt;/code&gt; 报错&lt;/strong&gt;：磁盘只读、或 &lt;code&gt;dbfilename&lt;/code&gt; 目录不可写。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;回连不上&lt;/strong&gt;：出网被限制，改成写本地文件或盲打。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="四层防御都要做"&gt;四层防御（都要做）
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;SSRF 侧&lt;/strong&gt;：协议白名单（只允许 http/https）、目标地址白名单、禁内网段与 &lt;code&gt;127.0.0.1&lt;/code&gt;、禁 30x 跳转&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Redis 侧&lt;/strong&gt;：&lt;code&gt;bind 127.0.0.1&lt;/code&gt;、&lt;code&gt;requirepass&lt;/code&gt;、&lt;code&gt;rename-command CONFIG &amp;quot;&amp;quot;&lt;/code&gt;、非 root 运行&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;网络侧&lt;/strong&gt;：内网分段，Web 服务器不能直接访问数据层&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;检测侧&lt;/strong&gt;：监控 &lt;code&gt;CONFIG SET dir&lt;/code&gt; 这类命令，和异常的文件写入&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="常见误解"&gt;常见误解
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;「SSRF 只是探测内网」&lt;/strong&gt;：配合 Redis、FastCGI、内网 HTTP 管理口，能直接变 RCE。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;「Redis 设了密码就安全」&lt;/strong&gt;：弱口令 + CONFIG 没禁，一样能写文件。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;「内网 Redis 没人扫」&lt;/strong&gt;：这条链的全部价值就在于内网 Redis 通常没人管。&lt;/li&gt;
+&lt;/ul&gt;</description></item></channel></rss>
