@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>权限提升 on SoulJian小站</title><link>https://www.souljian.cn/tags/%E6%9D%83%E9%99%90%E6%8F%90%E5%8D%87/</link><description>Recent content in 权限提升 on SoulJian小站</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 23:30:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/%E6%9D%83%E9%99%90%E6%8F%90%E5%8D%87/index.xml" rel="self" type="application/rss+xml"/><item><title>Windows 提权：先查配置，再谈漏洞</title><link>https://www.souljian.cn/p/751088174/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088174/</guid><description>&lt;h2 id="顺序反了会白干半天"&gt;顺序反了会白干半天
+&lt;/h2&gt;&lt;p&gt;很多人一上来找内核 EXP，结果目标早打了补丁。正确顺序是：&lt;strong&gt;配置错误 → 权限令牌 → 最后才是内核漏洞&lt;/strong&gt;。&lt;/p&gt;
+&lt;p&gt;因为配置错误最常见，也最稳（不依赖版本、不蓝屏）。&lt;/p&gt;
+&lt;h2 id="第一步看清自己有什么"&gt;第一步：看清自己有什么
+&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;whoami /priv # 有没有 SeImpersonate / SeDebug / SeTakeOwnership
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;whoami /groups # 是否在管理员组（但没提权）
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;systeminfo # 补丁列表、系统版本
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;net user / net localgroup administrators&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;&lt;code&gt;SeImpersonatePrivilege&lt;/code&gt; 是服务类账号的常见权限，配合 potato 系列工具能直接提到 SYSTEM——这是实战里命中率最高的一条。&lt;/p&gt;
+&lt;h2 id="第二步查四类配置错误"&gt;第二步：查四类配置错误
+&lt;/h2&gt;&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;类型&lt;/th&gt;
+&lt;th&gt;怎么查&lt;/th&gt;
+&lt;th&gt;说明&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;服务路径未加引号&lt;/td&gt;
+&lt;td&gt;服务路径含空格且没引号&lt;/td&gt;
+&lt;td&gt;可写目录放同名 exe 劫持&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;服务/目录权限过宽&lt;/td&gt;
+&lt;td&gt;普通用户能改服务二进制或其目录&lt;/td&gt;
+&lt;td&gt;直接替换成自己的程序&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;AlwaysInstallElevated&lt;/td&gt;
+&lt;td&gt;注册表两个键都为 1&lt;/td&gt;
+&lt;td&gt;任意 msi 以 SYSTEM 安装&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;计划任务可改&lt;/td&gt;
+&lt;td&gt;任务脚本或目录可写&lt;/td&gt;
+&lt;td&gt;改脚本等内容下次执行&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;工具化的话 PowerUp 的 &lt;code&gt;Invoke-AllChecks&lt;/code&gt; 一把过，但&lt;strong&gt;它跑起来会留痕&lt;/strong&gt;，客户环境里先用只读命令确认。&lt;/p&gt;
+&lt;h2 id="第三步令牌与凭据"&gt;第三步：令牌与凭据
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;有 &lt;code&gt;SeDebugPrivilege&lt;/code&gt;：可以读其他进程内存，直接拿 SYSTEM 令牌&lt;/li&gt;
+&lt;li&gt;有 &lt;code&gt;SeTakeOwnershipPrivilege&lt;/code&gt;：可以接管任意文件/服务&lt;/li&gt;
+&lt;li&gt;本地保存的凭据：&lt;code&gt;cmdkey /list&lt;/code&gt;、注册表里的自动登录口令、&lt;code&gt;Unattend.xml&lt;/code&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="第四步才考虑内核"&gt;第四步：才考虑内核
+&lt;/h2&gt;&lt;p&gt;内核 EXP 的风险很高：&lt;strong&gt;打错了直接蓝屏&lt;/strong&gt;，客户的业务就断在这。所以只在前面全不通、且有明确版本对应 EXP 时才考虑，并且必须先确认补丁情况。&lt;/p&gt;
+&lt;p&gt;经典案例：MS16-032、CVE-2019-0841、PrintNightmare。每个都有明确的&amp;quot;适用版本 + 补丁 KB&amp;quot;，缺一个都别试。&lt;/p&gt;
+&lt;h2 id="检测视角"&gt;检测视角
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;4624 + 4672 连续出现（登录后立刻拿到高权限）&lt;/li&gt;
+&lt;li&gt;服务二进制被替换（&lt;code&gt;sc qc&lt;/code&gt; 的路径与文件哈希变化）&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;AlwaysInstallElevated&lt;/code&gt; 被打开&lt;/li&gt;
+&lt;li&gt;本地出现 potato 类工具的进程与命名管道&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="防御"&gt;防御
+&lt;/h2&gt;&lt;ol&gt;
+&lt;li&gt;服务安装到无空格路径，目录 ACL 收紧到管理员&lt;/li&gt;
+&lt;li&gt;禁用 &lt;code&gt;AlwaysInstallElevated&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;服务账号最小权限，别给 &lt;code&gt;SeImpersonate&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;及时打补丁，尤其是 Print Spooler 这类默认开启的服务&lt;/li&gt;
+&lt;li&gt;开审核策略，盯 4672 的时间分布&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="常见误解"&gt;常见误解
+&lt;/h2&gt;&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;「管理员组就一定能提权」&lt;/strong&gt;：UAC 下管理员组不等于高完整性，还要过 UAC。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;「内核 EXP 最厉害」&lt;/strong&gt;：它最不稳，客户最怕的就是你把机器打蓝。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;「提权了就万事大吉」&lt;/strong&gt;：提权只是拿到 SYSTEM，落地还要看能不能持久、会不会被告警。&lt;/li&gt;
+&lt;/ul&gt;</description></item></channel></rss>

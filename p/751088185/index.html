@@ -1,4 +1,4 @@
-<!doctype html><html lang=zh-cn data-theme=dark><head><script>(function(){try{var e=localStorage.getItem("sj-theme");e!=="light"&&e!=="dark"&&(e="dark"),document.documentElement.dataset.theme=e}catch{document.documentElement.dataset.theme="dark"}})()</script><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>横向移动Pass-the-Hash实战 · SoulJian小站</title><meta name=description content="Pass-the-Hash 横向移动实战：Mimikatz 获取 Hash、psexec/sekurlsa/secretsdump、域横向移动。"><link rel=canonical href=https://www.souljian.cn/p/751088185/><link rel=stylesheet href=/scss/style.min.68e2f902b91596f4b0a4cbfb359b341936a8983bfb6563381515f4672bd370c9.css><link rel=preload href=/fonts/inter-latin.woff2 as=font type=font/woff2 crossorigin><link rel="shortcut icon" href=/favicon.png><meta property="og:title" content="横向移动Pass-the-Hash实战 · SoulJian小站"><meta property="og:description" content="Pass-the-Hash 横向移动实战：Mimikatz 获取 Hash、psexec/sekurlsa/secretsdump、域横向移动。"><meta property="og:url" content="https://www.souljian.cn/p/751088185/"><meta property="og:site_name" content="SoulJian小站"><meta property="og:type" content="article"><meta property="og:locale" content="zh_CN"><meta property="article:published_time" content="2026-08-29T14:00:00+08:00"><meta property="article:modified_time" content="2026-08-30T10:00:00+08:00"><meta name=twitter:card content="summary_large_image"><meta name=twitter:title content="横向移动Pass-the-Hash实战 · SoulJian小站"><meta name=twitter:description content="Pass-the-Hash 横向移动实战：Mimikatz 获取 Hash、psexec/sekurlsa/secretsdump、域横向移动。"></head><body><a class=skip-link href=#main>跳到正文</a><header class=topbar id=topbar><div class=topbar__in><a class=brand href=/><img class=brand__av src=/img/avatar_hu_e163622077040a6d.jpg width=28 height=28 alt><span class=brand__txt>
+<!doctype html><html lang=zh-cn data-theme=dark><head><script>(function(){try{var e=localStorage.getItem("sj-theme");e!=="light"&&e!=="dark"&&(e="dark"),document.documentElement.dataset.theme=e}catch{document.documentElement.dataset.theme="dark"}})()</script><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Pass-the-Hash：三个前提、怎么判、怎么防 · SoulJian小站</title><meta name=description content="哈希传递的原理：为什么拿到 NTLM 哈希就能登录、三条前提缺一不可、日志里怎么发现，以及 LAPS 与禁 NTLM 的作用。"><link rel=canonical href=https://www.souljian.cn/p/751088185/><link rel=stylesheet href=/scss/style.min.68e2f902b91596f4b0a4cbfb359b341936a8983bfb6563381515f4672bd370c9.css><link rel=preload href=/fonts/inter-latin.woff2 as=font type=font/woff2 crossorigin><link rel="shortcut icon" href=/favicon.png><meta property="og:title" content="Pass-the-Hash：三个前提、怎么判、怎么防 · SoulJian小站"><meta property="og:description" content="哈希传递的原理：为什么拿到 NTLM 哈希就能登录、三条前提缺一不可、日志里怎么发现，以及 LAPS 与禁 NTLM 的作用。"><meta property="og:url" content="https://www.souljian.cn/p/751088185/"><meta property="og:site_name" content="SoulJian小站"><meta property="og:type" content="article"><meta property="og:locale" content="zh_CN"><meta property="article:published_time" content="2026-08-29T14:00:00+08:00"><meta property="article:modified_time" content="2026-11-28T23:30:00+08:00"><meta name=twitter:card content="summary_large_image"><meta name=twitter:title content="Pass-the-Hash：三个前提、怎么判、怎么防 · SoulJian小站"><meta name=twitter:description content="哈希传递的原理：为什么拿到 NTLM 哈希就能登录、三条前提缺一不可、日志里怎么发现，以及 LAPS 与禁 NTLM 的作用。"></head><body><a class=skip-link href=#main>跳到正文</a><header class=topbar id=topbar><div class=topbar__in><a class=brand href=/><img class=brand__av src=/img/avatar_hu_e163622077040a6d.jpg width=28 height=28 alt><span class=brand__txt>
 <span class=brand__n>SoulJian</span>
 <span class=brand__s>安全工程 / 产品</span></span></a><nav class=nav aria-label=主导航><a class=nav__a href=/notes/>笔记</a><a class=nav__a href=/work/>作品</a><a class=nav__a href=/commands/>速查</a></nav><div class=topbar__act><button class=kbdbtn type=button id=cmdkOpen aria-label=打开命令面板（全站搜索）>
 <svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
@@ -12,38 +12,37 @@
 <span class=art__sep>·</span>
 <time datetime=2026-08-29>2026-08-29</time>
 <span class=art__sep>·</span>
-<span>1 分钟</span></div><h1 class=art__title>横向移动Pass-the-Hash实战</h1><p class=art__desc>Pass-the-Hash 横向移动实战：Mimikatz 获取 Hash、psexec/sekurlsa/secretsdump、域横向移动。</p><div class=art__tags><a class=art__tag href=/tags/pass-the-hash/>Pass-the-Hash</a>
-<a class=art__tag href=/tags/mimikatz/>Mimikatz</a>
+<span>1 分钟</span></div><h1 class=art__title>Pass-the-Hash：三个前提、怎么判、怎么防</h1><p class=art__desc>哈希传递的原理：为什么拿到 NTLM 哈希就能登录、三条前提缺一不可、日志里怎么发现，以及 LAPS 与禁 NTLM 的作用。</p><div class=art__tags><a class=art__tag href=/tags/pass-the-hash/>Pass-the-Hash</a>
 <a class=art__tag href=/tags/%E6%A8%AA%E5%90%91%E7%A7%BB%E5%8A%A8/>横向移动</a>
-<a class=art__tag href=/tags/%E5%9F%9F%E6%B8%97%E9%80%8F/>域渗透</a>
-<a class=art__tag href=/tags/%E5%AE%89%E5%85%A8%E6%B5%8B%E8%AF%95/>安全测试</a></div><details class=tocm><summary class=tocm__sum><span>本篇目录</span>
-<span class=tocm__n>4 节</span></summary><nav class=tocm__list><a class=tocm__link href=#%e4%b8%80pass-the-hash-%e6%94%bb%e5%87%bb%e9%93%be><span class=tocm__no>01</span>
-<span>一、Pass-the-Hash 攻击链</span>
-</a><a class=tocm__link href=#%e4%ba%8c%e5%b8%b8%e7%94%a8%e5%b7%a5%e5%85%b7><span class=tocm__no>02</span>
-<span>二、常用工具</span>
-</a><a class=tocm__link href=#%e4%b8%89%e9%98%b2%e5%be%a1%e5%8a%a0%e5%9b%ba><span class=tocm__no>03</span>
-<span>三、防御加固</span>
-</a><a class=tocm__link href=#%e5%9b%9b%e5%b0%8f%e7%bb%93><span class=tocm__no>04</span>
-<span>四、小结</span></a></nav></details><div class=prose id=prose><h2 id=一pass-the-hash-攻击链>一、Pass-the-Hash 攻击链</h2><figure class=figure-block data-zoom><div class=panel><img src=/img/pass-the-hash-chain.svg alt="Pass-the-Hash 攻击链" width=1200 height=560 loading=lazy decoding=async></div><figcaption>Pass-the-Hash 攻击链</figcaption></figure><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>① 获取 Hash → ② Pass-the-Hash → ③ 控制目标主机 → ④ 继续横向移动</span></span></code></pre></div></figure><h2 id=二常用工具>二、常用工具</h2><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=cl><span class=c1># Mimikatz 获取 Hash</span>
-</span></span><span class=line><span class=cl>sekurlsa::logonpasswords
-</span></span><span class=line><span class=cl>lsadump::sam
-</span></span><span class=line><span class=cl>
-</span></span><span class=line><span class=cl><span class=c1># Pass-the-Hash</span>
-</span></span><span class=line><span class=cl>psexec.py domain/user@target -hashes :NTLMHASH</span></span></code></pre></div></figure><h2 id=三防御加固>三、防御加固</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>启用 Credential Guard
-</span></span><span class=line><span class=cl>强制网络登录身份验证
-</span></span><span class=line><span class=cl>监控异常凭据使用
-</span></span><span class=line><span class=cl>限制管理员远程登录</span></span></code></pre></div></figure><h2 id=四小结>四、小结</h2><p>Pass-the-Hash 是横向移动的核心技术。<strong>Credential Guard + 网络登录认证</strong>是防御核心。</p></div><footer class=art__foot><div class=art__meta2><span class=art__meta2-k>难度</span><span class="badge diff-3">实战</span></div><div class=art__lic><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
-<span>本站内容仅用于授权测试环境下的安全学习。转载需署名作者并注明出处。</span></div><p class=art__lastmod>最后更新于 2026-08-30 10:00</p><nav class=art__nav aria-label=前后篇><a class=navcard href=/p/751088184/><span class=navcard__d>前一篇</span>
-<span class=navcard__t>护网与重保经验总结</span>
-</a><a class="navcard navcard--next" href=/p/751088199/><span class=navcard__d>后一篇</span>
-<span class=navcard__t>防火墙专项与下一代防火墙</span></a></nav></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>4</span></p><nav class=toc__list><a class=toc__link href=#%e4%b8%80pass-the-hash-%e6%94%bb%e5%87%bb%e9%93%be data-toc-target=一pass-the-hash-攻击链 aria-current=true><span class=toc__no>01</span>
-<span class=toc__txt>一、Pass-the-Hash 攻击链</span>
-</a><a class=toc__link href=#%e4%ba%8c%e5%b8%b8%e7%94%a8%e5%b7%a5%e5%85%b7 data-toc-target=二常用工具><span class=toc__no>02</span>
-<span class=toc__txt>二、常用工具</span>
-</a><a class=toc__link href=#%e4%b8%89%e9%98%b2%e5%be%a1%e5%8a%a0%e5%9b%ba data-toc-target=三防御加固><span class=toc__no>03</span>
-<span class=toc__txt>三、防御加固</span>
-</a><a class=toc__link href=#%e5%9b%9b%e5%b0%8f%e7%bb%93 data-toc-target=四小结><span class=toc__no>04</span>
-<span class=toc__txt>四、小结</span></a></nav></aside></div><footer class=foot><div class=foot__flow aria-hidden=true><span class=foot__flow-line></span></div><div class=foot__in><div class=foot__row><div class=foot__brand><img class=foot__av src=/img/avatar_hu_14e84bd5e4565321.jpg width=36 height=36 alt><div class=foot__brandtxt><p class=foot__n>SoulJian</p><p class=foot__quote>人生所有的痛苦，皆来自于我执</p></div></div><nav class=foot__nav aria-label=页脚导航><a href=/notes/>笔记</a>
+<a class=art__tag href=/tags/ntlm/>NTLM</a>
+<a class=art__tag href=/tags/%E5%86%85%E7%BD%91%E6%B8%97%E9%80%8F/>内网渗透</a></div><details class=tocm><summary class=tocm__sum><span>本篇目录</span>
+<span class=tocm__n>6 节</span></summary><nav class=tocm__list><a class=tocm__link href=#%e5%8e%9f%e7%90%86%e4%b8%80%e5%8f%a5%e8%af%9d><span class=tocm__no>01</span>
+<span>原理一句话</span>
+</a><a class=tocm__link href=#%e4%b8%89%e4%b8%aa%e5%89%8d%e6%8f%90%e7%bc%ba%e4%b8%80%e4%b8%8d%e5%8f%af><span class=tocm__no>02</span>
+<span>三个前提，缺一不可</span>
+</a><a class=tocm__link href=#%e6%80%8e%e4%b9%88%e5%88%a4%e8%83%bd%e4%b8%8d%e8%83%bd%e6%89%93><span class=tocm__no>03</span>
+<span>怎么判能不能打</span>
+</a><a class=tocm__link href=#%e6%97%a5%e5%bf%97%e9%87%8c%e6%80%8e%e4%b9%88%e5%8f%91%e7%8e%b0><span class=tocm__no>04</span>
+<span>日志里怎么发现</span>
+</a><a class=tocm__link href=#%e9%98%b2%e5%be%a1%e6%8c%89%e6%9c%89%e6%95%88%e6%80%a7%e6%8e%92><span class=tocm__no>05</span>
+<span>防御（按有效性排）</span>
+</a><a class=tocm__link href=#%e5%b8%b8%e8%a7%81%e8%af%af%e8%a7%a3><span class=tocm__no>06</span>
+<span>常见误解</span></a></nav></details><div class=prose id=prose><h2 id=原理一句话>原理一句话</h2><p>NTLM 认证只用哈希证明"我知道口令"，不发口令本身。所以<strong>拿到 NTLM 哈希就能冒充这个账号登录</strong>，不需要明文。</p><p>这就是为什么"改口令"不一定能踢掉攻击者：Kerberos 票据和哈希都还在有效期内。</p><h2 id=三个前提缺一不可>三个前提，缺一不可</h2><div class=table-wrap><table><thead><tr><th>前提</th><th>说明</th></tr></thead><tbody><tr><td>目标没禁用 NTLM</td><td>只允许 Kerberos 的环境打不通</td></tr><tr><td>拿到的是<strong>目标机器本地管理员</strong>或域账号的哈希</td><td>普通用户哈希登不上管理共享</td></tr><tr><td>目标开了 SMB/WMI/WinRM 中的至少一个</td><td>要有个入口来"用"这个哈希</td></tr></tbody></table></div><p>另外：目标打了 Credential Guard / 启用了 LAPS 全量覆盖，这条路收益会大幅下降。</p><h2 id=怎么判能不能打>怎么判能不能打</h2><ul><li>先确认目标是否接受 NTLM：抓认证过程或看事件日志 4776（NTLM 认证）</li><li><code>net use \\target\c$</code> 用哈希认证后能列目录，就是通了</li><li>常见载体：SMB 管理共享、WMI 远程执行、WinRM、RDP（受限）</li></ul><p><strong>验证只到"能列目录/能读一个文件"</strong>，不要在客户环境里执行命令或写文件。</p><h2 id=日志里怎么发现>日志里怎么发现</h2><div class=table-wrap><table><thead><tr><th>事件 ID</th><th>含义</th><th>可疑特征</th></tr></thead><tbody><tr><td>4624</td><td>登录成功</td><td>Logon Type 3（网络）+ 同一账号短时间登录多台</td></tr><tr><td>4776</td><td>NTLM 凭据校验</td><td>大量、跨网段、非工作时间</td></tr><tr><td>4672</td><td>授予特权</td><td>与 4624 成对出现，说明提到管理员</td></tr><tr><td>5140/5145</td><td>访问共享</td><td>一台机器短时间内访问多个主机的 <code>C$</code>、<code>ADMIN$</code></td></tr></tbody></table></div><p>单条日志都不算证据，<strong>&ldquo;同一账号 + 短时间 + 多主机 + 管理共享&rdquo;</strong> 这个组合才是。</p><h2 id=防御按有效性排>防御（按有效性排）</h2><ol><li><strong>LAPS</strong>：本地管理员口令随机化并按机器隔离，哈希没法跨机复用</li><li><strong>禁用 NTLM</strong>：域内只允许 Kerberos（注意老应用兼容）</li><li><strong>Credential Guard</strong>：把凭据放进虚拟化保护，mimikatz 读不到</li><li><strong>分层管理</strong>：域管账号不能登录普通工作站，工作站管理员不能登服务器</li><li><strong>限制管理共享 + 关闭不用的 SMBv1</strong></li></ol><h2 id=常见误解>常见误解</h2><ul><li><strong>「改了密码就安全」</strong>：已泄露的哈希在 Kerberos 票据有效期内仍然可用。</li><li><strong>「内网信任所有机器」</strong>：横向移动的全部前提就是"一台机器被拿下后能碰其他机器"。</li><li><strong>「装了杀软就拦住」</strong>：PtH 用的是正常认证协议，杀软很难判，靠日志和策略。</li></ul></div><footer class=art__foot><div class=art__meta2><span class=art__meta2-k>难度</span><span class="badge diff-3">实战</span></div><div class=art__lic><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
+<span>本站内容仅用于授权测试环境下的安全学习。转载需署名作者并注明出处。</span></div><p class=art__lastmod>最后更新于 2026-11-28 23:30</p><nav class=art__nav aria-label=前后篇><a class=navcard href=/p/751088206/><span class=navcard__d>前一篇</span>
+<span class=navcard__t>Prometheus+Grafana监控系统搭建</span>
+</a><a class="navcard navcard--next" href=/p/751088141/><span class=navcard__d>后一篇</span>
+<span class=navcard__t>OWASP Top 10（2021）解读</span></a></nav></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>6</span></p><nav class=toc__list><a class=toc__link href=#%e5%8e%9f%e7%90%86%e4%b8%80%e5%8f%a5%e8%af%9d data-toc-target=原理一句话 aria-current=true><span class=toc__no>01</span>
+<span class=toc__txt>原理一句话</span>
+</a><a class=toc__link href=#%e4%b8%89%e4%b8%aa%e5%89%8d%e6%8f%90%e7%bc%ba%e4%b8%80%e4%b8%8d%e5%8f%af data-toc-target=三个前提缺一不可><span class=toc__no>02</span>
+<span class=toc__txt>三个前提，缺一不可</span>
+</a><a class=toc__link href=#%e6%80%8e%e4%b9%88%e5%88%a4%e8%83%bd%e4%b8%8d%e8%83%bd%e6%89%93 data-toc-target=怎么判能不能打><span class=toc__no>03</span>
+<span class=toc__txt>怎么判能不能打</span>
+</a><a class=toc__link href=#%e6%97%a5%e5%bf%97%e9%87%8c%e6%80%8e%e4%b9%88%e5%8f%91%e7%8e%b0 data-toc-target=日志里怎么发现><span class=toc__no>04</span>
+<span class=toc__txt>日志里怎么发现</span>
+</a><a class=toc__link href=#%e9%98%b2%e5%be%a1%e6%8c%89%e6%9c%89%e6%95%88%e6%80%a7%e6%8e%92 data-toc-target=防御按有效性排><span class=toc__no>05</span>
+<span class=toc__txt>防御（按有效性排）</span>
+</a><a class=toc__link href=#%e5%b8%b8%e8%a7%81%e8%af%af%e8%a7%a3 data-toc-target=常见误解><span class=toc__no>06</span>
+<span class=toc__txt>常见误解</span></a></nav></aside></div><footer class=foot><div class=foot__flow aria-hidden=true><span class=foot__flow-line></span></div><div class=foot__in><div class=foot__row><div class=foot__brand><img class=foot__av src=/img/avatar_hu_14e84bd5e4565321.jpg width=36 height=36 alt><div class=foot__brandtxt><p class=foot__n>SoulJian</p><p class=foot__quote>人生所有的痛苦，皆来自于我执</p></div></div><nav class=foot__nav aria-label=页脚导航><a href=/notes/>笔记</a>
 <a href=/work/>作品</a>
 <a href=/commands/>速查</a>
 <a href=/about/>关于</a>
