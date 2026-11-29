@@ -31,39 +31,4 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;p&gt;&lt;strong&gt;关键点：每一阶段的输出是下一阶段的输入&lt;/strong&gt;，别把四步揉成一步跑，出问题无法定位。&lt;/p&gt;
-&lt;h2 id="-子域"&gt;① 子域
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;subfinder -d example.com -all -o sub.txt
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 或&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;python3 oneforall.py --target example.com run&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;两个都跑一遍再合并去重，覆盖的源不一样。&lt;/p&gt;
-&lt;h2 id="-判活--指纹"&gt;② 判活 + 指纹
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;cat sub.txt &lt;span class="p"&gt;|&lt;/span&gt; httpx -silent -title -tech-detect -status-code -o alive.txt&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;&lt;code&gt;-tech-detect&lt;/code&gt; 会给技术栈（nginx、spring、thinkphp），&lt;strong&gt;这个结果直接决定下一步跑哪些 Nuclei 模板&lt;/strong&gt;。&lt;/p&gt;
-&lt;h2 id="-arl-归集"&gt;③ ARL 归集
-&lt;/h2&gt;&lt;p&gt;ARL 的价值是&lt;strong&gt;持续跟踪&lt;/strong&gt;：它定时扫、存历史、能对比新增资产。适合长期盯一个目标，不适合一次性任务。&lt;/p&gt;
-&lt;h2 id="-nuclei-验证"&gt;④ Nuclei 验证
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 按指纹跑模板&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;nuclei -l alive.txt -tags spring,thinkphp -severity critical,high -o out.txt
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 已知 CVE&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;nuclei -l alive.txt -t cves/ -o cve.txt&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;&lt;strong&gt;别一上来就跑全量模板&lt;/strong&gt;：几千个模板打一个站，既慢又容易触发 WAF。先按 &lt;code&gt;-tags&lt;/code&gt; 收窄。&lt;/p&gt;
-&lt;h2 id="结果怎么读"&gt;结果怎么读
-&lt;/h2&gt;&lt;p&gt;Nuclei 的命中要逐条确认三件事：&lt;/p&gt;
-&lt;ol&gt;
-&lt;li&gt;&lt;strong&gt;版本对不对&lt;/strong&gt;：命中的是&amp;quot;存在该路径&amp;quot;，不代表版本落在受影响区间&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;响应里有没有证据&lt;/strong&gt;：模板靠匹配字符串，可能误报&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;是不是蜜罐/伪静态&lt;/strong&gt;：统一返回 200 的站，误报率极高&lt;/li&gt;
-&lt;/ol&gt;
-&lt;p&gt;&lt;strong&gt;Nuclei 命中不等于漏洞&lt;/strong&gt;，它只是&amp;quot;值得手工看一眼&amp;quot;的线索。&lt;/p&gt;
-&lt;h2 id="三个坑"&gt;三个坑
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;&lt;strong&gt;httpx 判活丢掉非标端口&lt;/strong&gt;：默认只探 80/443，其他端口要 &lt;code&gt;-ports&lt;/code&gt; 指定&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;ARL 的死循环&lt;/strong&gt;：子域越滚越多，要设好范围（同主域、排除第三方）&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;Nuclei 并发打挂小站&lt;/strong&gt;：默认并发偏高，&lt;code&gt;-c 25 -rl 50&lt;/code&gt; 压一下&lt;/li&gt;
-&lt;/ol&gt;
-&lt;blockquote&gt;
-&lt;p&gt;工具出处：ARL（灯塔）：https://github.com/TophantTechnology/ARL；nuclei：https://github.com/projectdiscovery/nuclei。&lt;/p&gt;
-&lt;/blockquote&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088143/" &gt;OneForAll 用法&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088218/" &gt;信息收集&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088217/" &gt;信息收集的顺序&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088224/" &gt;whatweb 用法与参数速查&lt;/a&gt;&lt;/p&gt;</description></item></channel></rss>
+&lt;p&gt;&lt;strong&gt;关键点：每一阶段的输出是下一阶段的输入&lt;/strong&gt;，别把四步揉成一步跑，出问题无法定位。&lt;/p&gt;</description></item></channel></rss>

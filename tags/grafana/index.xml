@@ -31,47 +31,4 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;p&gt;&lt;strong&gt;Prometheus 是 pull 模式&lt;/strong&gt;：它主动去抓 exporter，所以 exporter 要能被 Prometheus 访问到。&lt;/p&gt;
-&lt;h2 id="四步装起来linux"&gt;四步装起来（Linux）
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt; 1&lt;/span&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 1. 装 node_exporter&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt; 2&lt;/span&gt;&lt;span class="cl"&gt;wget https://github.com/prometheus/node_exporter/releases/latest/download/node_exporter-*.tar.gz
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt; 3&lt;/span&gt;&lt;span class="cl"&gt;tar xf node_exporter-*.tar.gz &lt;span class="o"&gt;&amp;amp;&amp;amp;&lt;/span&gt; &lt;span class="nb"&gt;cd&lt;/span&gt; node_exporter-*
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt; 4&lt;/span&gt;&lt;span class="cl"&gt;./node_exporter &lt;span class="p"&gt;&amp;amp;&lt;/span&gt; &lt;span class="c1"&gt;# 默认 9100&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt; 5&lt;/span&gt;&lt;span class="cl"&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt; 6&lt;/span&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 2. 装 Prometheus，配一个抓取目标&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt; 7&lt;/span&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# prometheus.yml&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt; 8&lt;/span&gt;&lt;span class="cl"&gt;scrape_configs:
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt; 9&lt;/span&gt;&lt;span class="cl"&gt; - job_name: node
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;10&lt;/span&gt;&lt;span class="cl"&gt; static_configs:
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;11&lt;/span&gt;&lt;span class="cl"&gt; - targets: &lt;span class="o"&gt;[&lt;/span&gt;&lt;span class="s1"&gt;&amp;#39;127.0.0.1:9100&amp;#39;&lt;/span&gt;&lt;span class="o"&gt;]&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;12&lt;/span&gt;&lt;span class="cl"&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;13&lt;/span&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 3. 启动&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;14&lt;/span&gt;&lt;span class="cl"&gt;./prometheus --config.file&lt;span class="o"&gt;=&lt;/span&gt;prometheus.yml &lt;span class="p"&gt;&amp;amp;&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;15&lt;/span&gt;&lt;span class="cl"&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;16&lt;/span&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 4. Grafana 装好后导入看板&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;17&lt;/span&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 官方看板 ID：1860（Node Exporter Full）&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;生产环境用 systemd 托管，别用 &lt;code&gt;&amp;amp;&lt;/code&gt; 挂后台。&lt;/p&gt;
-&lt;h2 id="三条最常用的-promql"&gt;三条最常用的 PromQL
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;1&lt;/span&gt;&lt;span class="cl"&gt;# CPU 使用率（非 idle 比例）
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;2&lt;/span&gt;&lt;span class="cl"&gt;100 - avg by(instance)(rate(node_cpu_seconds_total{mode=&amp;#34;idle&amp;#34;}[5m])) * 100
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;3&lt;/span&gt;&lt;span class="cl"&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;4&lt;/span&gt;&lt;span class="cl"&gt;# 内存使用率
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;5&lt;/span&gt;&lt;span class="cl"&gt;100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;6&lt;/span&gt;&lt;span class="cl"&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;7&lt;/span&gt;&lt;span class="cl"&gt;# 磁盘剩余比例
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;8&lt;/span&gt;&lt;span class="cl"&gt;100 * node_filesystem_avail_bytes{mountpoint=&amp;#34;/&amp;#34;} / node_filesystem_size_bytes{mountpoint=&amp;#34;/&amp;#34;}&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;&lt;code&gt;rate()&lt;/code&gt; 只能用于 Counter 类型指标，配 &lt;code&gt;[5m]&lt;/code&gt; 窗口；直接对 Gauge 用 &lt;code&gt;rate&lt;/code&gt; 得到的是垃圾数据。&lt;/p&gt;
-&lt;h2 id="告警怎么配"&gt;告警怎么配
-&lt;/h2&gt;&lt;p&gt;在 &lt;code&gt;rules.yml&lt;/code&gt; 里写规则，Prometheus 负责算，Alertmanager 负责发：&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="yaml"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-yaml" data-lang="yaml"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;- &lt;span class="nt"&gt;alert&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="l"&gt;DiskWillFillSoon&lt;/span&gt;&lt;span class="w"&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="nt"&gt;expr&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="l"&gt;predict_linear(node_filesystem_avail_bytes{mountpoint=&amp;#34;/&amp;#34;}[6h], 24*3600) &amp;lt; 0&lt;/span&gt;&lt;span class="w"&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="nt"&gt;for&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="l"&gt;10m&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;&lt;code&gt;predict_linear&lt;/code&gt; 预测 24 小时后磁盘是否写满，比&amp;quot;剩余低于 10%&amp;ldquo;更实用。&lt;/p&gt;
-&lt;h2 id="安全侧两个必查项"&gt;安全侧两个必查项
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;&lt;strong&gt;Prometheus 9090 和 Grafana 3000 不要暴露公网&lt;/strong&gt;。9090 无认证，能看到所有指标；Grafana 默认口令 &lt;code&gt;admin/admin&lt;/code&gt;。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;指标会泄露资产信息&lt;/strong&gt;：主机名、内网 IP、进程名、挂载路径全在指标里，暴露就等于给攻击者画网络图。&lt;/li&gt;
-&lt;/ol&gt;
-&lt;h2 id="什么时候别用这套"&gt;什么时候别用这套
-&lt;/h2&gt;&lt;p&gt;单机看资源，&lt;code&gt;top&lt;/code&gt;、&lt;code&gt;htop&lt;/code&gt;、&lt;code&gt;nmon&lt;/code&gt; 就够。Prometheus 的价值在&lt;strong&gt;多机 + 历史趋势 + 告警&lt;/strong&gt;，只有一台机器时它属于过度设计。&lt;/p&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088208/" &gt;scp 用法与参数速查&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088213/" &gt;Kali 换国内源&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088214/" &gt;Kali 密钥环过期怎么办&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088212/" &gt;Linux 服务器加固清单&lt;/a&gt;&lt;/p&gt;</description></item></channel></rss>
+&lt;p&gt;&lt;strong&gt;Prometheus 是 pull 模式&lt;/strong&gt;：它主动去抓 exporter，所以 exporter 要能被 Prometheus 访问到。&lt;/p&gt;</description></item></channel></rss>

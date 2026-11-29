@@ -9,98 +9,7 @@
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;7&lt;/span&gt;&lt;span class="cl"&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="k"&gt;UNIQUE&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="k"&gt;KEY&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="n"&gt;uk_phone&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="p"&gt;(&lt;/span&gt;&lt;span class="n"&gt;phone&lt;/span&gt;&lt;span class="p"&gt;),&lt;/span&gt;&lt;span class="w"&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;8&lt;/span&gt;&lt;span class="cl"&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="k"&gt;KEY&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="n"&gt;idx_name&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="p"&gt;(&lt;/span&gt;&lt;span class="n"&gt;name&lt;/span&gt;&lt;span class="p"&gt;)&lt;/span&gt;&lt;span class="w"&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;9&lt;/span&gt;&lt;span class="cl"&gt;&lt;span class="p"&gt;)&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="n"&gt;ENGINE&lt;/span&gt;&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="n"&gt;InnoDB&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="k"&gt;DEFAULT&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="n"&gt;CHARSET&lt;/span&gt;&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="n"&gt;utf8mb4&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;三条经验：&lt;strong&gt;主键用 BIGINT 自增&lt;/strong&gt;（不要用业务字段）、&lt;strong&gt;手机号加唯一索引&lt;/strong&gt;（防重复注册）、&lt;strong&gt;字符集统一 utf8mb4&lt;/strong&gt;（不然 emoji 存不进）。&lt;/p&gt;
-&lt;h2 id="改结构alter"&gt;改结构（ALTER）
-&lt;/h2&gt;&lt;table&gt;
-&lt;thead&gt;
-&lt;tr&gt;
-&lt;th&gt;我要干什么&lt;/th&gt;
-&lt;th&gt;语句&lt;/th&gt;
-&lt;/tr&gt;
-&lt;/thead&gt;
-&lt;tbody&gt;
-&lt;tr&gt;
-&lt;td&gt;加字段&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;ALTER TABLE t ADD COLUMN c INT AFTER b&lt;/code&gt;&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;改类型&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;ALTER TABLE t MODIFY COLUMN c BIGINT&lt;/code&gt;&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;改字段名&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;ALTER TABLE t CHANGE old new INT&lt;/code&gt;&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;删字段&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;ALTER TABLE t DROP COLUMN c&lt;/code&gt;&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;加索引&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;ALTER TABLE t ADD INDEX idx_c (c)&lt;/code&gt;&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;加唯一索引&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;ALTER TABLE t ADD UNIQUE KEY uk_c (c)&lt;/code&gt;&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;删索引&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;ALTER TABLE t DROP INDEX idx_c&lt;/code&gt;&lt;/td&gt;
-&lt;/tr&gt;
-&lt;/tbody&gt;
-&lt;/table&gt;
-&lt;p&gt;&lt;strong&gt;线上大表加索引要用 &lt;code&gt;ALGORITHM=INPLACE, LOCK=NONE&lt;/code&gt;&lt;/strong&gt;，否则会锁表。MySQL 8 大部分场景默认支持在线 DDL，但改字段类型基本都会锁。&lt;/p&gt;
-&lt;h2 id="索引怎么选"&gt;索引怎么选
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;区分度高的字段建索引&lt;/strong&gt;（手机号、订单号），&lt;code&gt;status&lt;/code&gt; 这种只有几个值的别单独建&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;组合索引讲最左前缀&lt;/strong&gt;：&lt;code&gt;(a,b,c)&lt;/code&gt; 能用 &lt;code&gt;a&lt;/code&gt;、&lt;code&gt;a+b&lt;/code&gt;、&lt;code&gt;a+b+c&lt;/code&gt;，不能单用 &lt;code&gt;b&lt;/code&gt;&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;&lt;code&gt;EXPLAIN&lt;/code&gt; 是唯一标准&lt;/strong&gt;：&lt;code&gt;type&lt;/code&gt; 出现 &lt;code&gt;ALL&lt;/code&gt; 就是全表扫，&lt;code&gt;key&lt;/code&gt; 为 NULL 就是没走索引&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h2 id="drop-与-truncate-的区别"&gt;DROP 与 TRUNCATE 的区别
-&lt;/h2&gt;&lt;table&gt;
-&lt;thead&gt;
-&lt;tr&gt;
-&lt;th&gt;语句&lt;/th&gt;
-&lt;th&gt;数据&lt;/th&gt;
-&lt;th&gt;结构&lt;/th&gt;
-&lt;th&gt;可回滚&lt;/th&gt;
-&lt;th&gt;速度&lt;/th&gt;
-&lt;/tr&gt;
-&lt;/thead&gt;
-&lt;tbody&gt;
-&lt;tr&gt;
-&lt;td&gt;&lt;code&gt;DELETE FROM t&lt;/code&gt;&lt;/td&gt;
-&lt;td&gt;删&lt;/td&gt;
-&lt;td&gt;留&lt;/td&gt;
-&lt;td&gt;可&lt;/td&gt;
-&lt;td&gt;慢（逐行）&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;&lt;code&gt;TRUNCATE TABLE t&lt;/code&gt;&lt;/td&gt;
-&lt;td&gt;全清&lt;/td&gt;
-&lt;td&gt;留&lt;/td&gt;
-&lt;td&gt;&lt;strong&gt;不可&lt;/strong&gt;&lt;/td&gt;
-&lt;td&gt;快&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;&lt;code&gt;DROP TABLE t&lt;/code&gt;&lt;/td&gt;
-&lt;td&gt;删&lt;/td&gt;
-&lt;td&gt;删&lt;/td&gt;
-&lt;td&gt;&lt;strong&gt;不可&lt;/strong&gt;&lt;/td&gt;
-&lt;td&gt;快&lt;/td&gt;
-&lt;/tr&gt;
-&lt;/tbody&gt;
-&lt;/table&gt;
-&lt;p&gt;线上执行前必须确认：&lt;strong&gt;有没有备份、是不是主库、有没有人还在用&lt;/strong&gt;。&lt;code&gt;TRUNCATE&lt;/code&gt; 尤其危险，它连自增 ID 都重置。&lt;/p&gt;
-&lt;h2 id="三个线上操作坑"&gt;三个线上操作坑
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;&lt;strong&gt;大表 ALTER 锁表&lt;/strong&gt;：先看表多大，几千万行的表要走在线工具（gh-ost / pt-online-schema-change）。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;&lt;code&gt;utf8&lt;/code&gt; 不是 &lt;code&gt;utf8mb4&lt;/code&gt;&lt;/strong&gt;：&lt;code&gt;utf8&lt;/code&gt; 是三字节，存不了 emoji 和部分生僻字。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;&lt;code&gt;DROP COLUMN&lt;/code&gt; 前忘了依赖&lt;/strong&gt;：字段删了但代码还在用，线上直接报错。&lt;/li&gt;
-&lt;/ol&gt;
-&lt;h2 id="安全视角"&gt;安全视角
-&lt;/h2&gt;&lt;p&gt;DDL 权限等于&amp;quot;能毁库&amp;quot;，业务账号绝不给。审计时重点看：&lt;strong&gt;谁能执行 DDL、有没有人手工在线上跑过 &lt;code&gt;DROP&lt;/code&gt;&lt;/strong&gt;。&lt;/p&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088125/" &gt;MySQL DML&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088134/" &gt;MySQL 查询怎么写&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088126/" &gt;MySQL DCL&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/mysql-statement-types/" &gt;MySQL 语句分类&lt;/a&gt;&lt;/p&gt;</description></item><item><title>MySQL 数据类型怎么选：六个字段的取舍</title><link>https://www.souljian.cn/p/mysql-data-types/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/mysql-data-types/</guid><description>&lt;p&gt;&lt;strong&gt;文中命令仅用于自有环境或已获授权的系统，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;三条经验：&lt;strong&gt;主键用 BIGINT 自增&lt;/strong&gt;（不要用业务字段）、&lt;strong&gt;手机号加唯一索引&lt;/strong&gt;（防重复注册）、&lt;strong&gt;字符集统一 utf8mb4&lt;/strong&gt;（不然 emoji 存不进）。&lt;/p&gt;</description></item><item><title>MySQL 数据类型怎么选：六个字段的取舍</title><link>https://www.souljian.cn/p/mysql-data-types/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/mysql-data-types/</guid><description>&lt;p&gt;&lt;strong&gt;文中命令仅用于自有环境或已获授权的系统，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="六个常用类型的选择"&gt;六个常用类型的选择
 &lt;/h2&gt;&lt;table&gt;
 &lt;thead&gt;
@@ -151,20 +60,4 @@
 &lt;/tbody&gt;
 &lt;/table&gt;
 &lt;h2 id="三个必须知道的点"&gt;三个必须知道的点
-&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;一、&lt;code&gt;utf8&lt;/code&gt; 不是 &lt;code&gt;utf8mb4&lt;/code&gt;。&lt;/strong&gt; MySQL 的 &lt;code&gt;utf8&lt;/code&gt; 是三字节，存不了 emoji 和部分生僻字。建库建表统一 &lt;code&gt;utf8mb4&lt;/code&gt;，不然线上会报 &lt;code&gt;Incorrect string value&lt;/code&gt;。&lt;/p&gt;
-&lt;p&gt;&lt;strong&gt;二、&lt;code&gt;TIMESTAMP&lt;/code&gt; 有时区行为，&lt;code&gt;DATETIME&lt;/code&gt; 没有。&lt;/strong&gt; &lt;code&gt;TIMESTAMP&lt;/code&gt; 存的是 UTC、读的时候按会话时区转；跨时区系统用它，单机系统用 &lt;code&gt;DATETIME&lt;/code&gt; 更省心。另外 &lt;code&gt;TIMESTAMP&lt;/code&gt; 有 2038 年上限。&lt;/p&gt;
-&lt;p&gt;&lt;strong&gt;三、&lt;code&gt;VARCHAR(n)&lt;/code&gt; 的 n 是字符数不是字节数。&lt;/strong&gt; &lt;code&gt;VARCHAR(64)&lt;/code&gt; 在 utf8mb4 下最多占 256 字节，算行大小时要按字节估。&lt;/p&gt;
-&lt;h2 id="省空间的两条"&gt;省空间的两条
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;能定长就用 &lt;code&gt;CHAR&lt;/code&gt;（如手机号、状态码），比 &lt;code&gt;VARCHAR&lt;/code&gt; 省一个长度指针&lt;/li&gt;
-&lt;li&gt;枚举值用 &lt;code&gt;TINYINT&lt;/code&gt; + 代码映射，别用 &lt;code&gt;VARCHAR&lt;/code&gt; 存 &lt;code&gt;pending&lt;/code&gt; 这种状态词，几百万行下来差几百 MB&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h2 id="常见误解"&gt;常见误解
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;用 &lt;code&gt;FLOAT&lt;/code&gt; 存金额&lt;/strong&gt;：算出来对不上账，这类问题排查起来极痛苦&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;用字符串存时间&lt;/strong&gt;：能比较，但排序、时区、索引全都不理想&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;&lt;code&gt;TEXT&lt;/code&gt; 当万能类型&lt;/strong&gt;：&lt;code&gt;TEXT&lt;/code&gt; 不能有默认值、不能直接建索引（要前缀索引），查询也慢&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h2 id="安全视角"&gt;安全视角
-&lt;/h2&gt;&lt;p&gt;类型还影响注入：&lt;code&gt;INT&lt;/code&gt; 字段被拼进 SQL 时，&lt;code&gt;1 and 1=1&lt;/code&gt; 这类 payload 会直接语法报错——&lt;strong&gt;类型严格本身就是一层防护&lt;/strong&gt;。所以字段类型用对，不只是性能问题。&lt;/p&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088135/" &gt;MySQL DDL&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088134/" &gt;MySQL 查询怎么写&lt;/a&gt;&lt;/p&gt;</description></item></channel></rss>
+&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;一、&lt;code&gt;utf8&lt;/code&gt; 不是 &lt;code&gt;utf8mb4&lt;/code&gt;。&lt;/strong&gt; MySQL 的 &lt;code&gt;utf8&lt;/code&gt; 是三字节，存不了 emoji 和部分生僻字。建库建表统一 &lt;code&gt;utf8mb4&lt;/code&gt;，不然线上会报 &lt;code&gt;Incorrect string value&lt;/code&gt;。&lt;/p&gt;</description></item></channel></rss>

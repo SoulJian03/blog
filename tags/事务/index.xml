@@ -70,20 +70,4 @@
 &lt;li&gt;&lt;strong&gt;幻读&lt;/strong&gt;：同一事务内两次同样的范围查询，第二次多出了新插入的行&lt;/li&gt;
 &lt;/ul&gt;
 &lt;h2 id="rc-与-rr-的实际行为差别"&gt;RC 与 RR 的实际行为差别
-&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;RC（读已提交）&lt;/strong&gt;：每次 &lt;code&gt;SELECT&lt;/code&gt; 都拿最新快照，能看到别人已提交的修改。语句级快照，行级记录锁，&lt;strong&gt;没有间隙锁&lt;/strong&gt;。&lt;/p&gt;
-&lt;p&gt;&lt;strong&gt;RR（可重复读）&lt;/strong&gt;：事务开始时拍一张快照，整个事务内读到的都是这张快照（MVCC）。加锁时用&lt;strong&gt;行级记录锁 + 间隙锁（Next-Key Lock）&lt;/strong&gt;，所以能防住大部分幻读。&lt;/p&gt;
-&lt;p&gt;这解释了为什么很多互联网公司把默认改成 RC：&lt;strong&gt;RR 的间隙锁容易造成死锁&lt;/strong&gt;，而 RC 锁范围小、并发更好。&lt;/p&gt;
-&lt;h2 id="什么时候会用到锁"&gt;什么时候会用到锁
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="SQL"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-sql" data-lang="sql"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="k"&gt;SELECT&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="p"&gt;...&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="k"&gt;FOR&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="k"&gt;UPDATE&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="c1"&gt;-- 排他锁
-&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="k"&gt;SELECT&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="p"&gt;...&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="k"&gt;LOCK&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="k"&gt;IN&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="k"&gt;SHARE&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="k"&gt;MODE&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="c1"&gt;-- 共享锁（MySQL 8 也支持 FOR SHARE）&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;&lt;code&gt;FOR UPDATE&lt;/code&gt; 在 RR 下会加间隙锁，在 RC 下只锁行——这是死锁排查时的关键差异。&lt;/p&gt;
-&lt;h2 id="排查死锁"&gt;排查死锁
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="SQL"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-sql" data-lang="sql"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="k"&gt;SHOW&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="n"&gt;ENGINE&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="n"&gt;INNODB&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="n"&gt;STATUS&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="c1"&gt;-- 看 LATEST DETECTED DEADLOCK 段&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;里面会给出两个事务分别持有什么锁、在等什么锁。最常见的成因：&lt;strong&gt;两个事务以相反顺序更新同一批行&lt;/strong&gt;。解决办法是统一加锁顺序，或缩短事务。&lt;/p&gt;
-&lt;h2 id="常见误解"&gt;常见误解
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;RR 就没有幻读&lt;/strong&gt;：MVCC 的快照读没有，但 &lt;code&gt;FOR UPDATE&lt;/code&gt; 的当前读在边界条件下仍可能遇到，要靠间隙锁兜住。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;事务越长越好&lt;/strong&gt;：长事务一直持有锁、撑大 undo，是性能杀手。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;改了隔离级别就万事大吉&lt;/strong&gt;：代码里的加锁顺序才是死锁的根因。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088134/" &gt;MySQL 查询怎么写&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088304/" &gt;MySQL 账号与权限&lt;/a&gt;&lt;/p&gt;</description></item></channel></rss>
+&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;RC（读已提交）&lt;/strong&gt;：每次 &lt;code&gt;SELECT&lt;/code&gt; 都拿最新快照，能看到别人已提交的修改。语句级快照，行级记录锁，&lt;strong&gt;没有间隙锁&lt;/strong&gt;。&lt;/p&gt;</description></item></channel></rss>

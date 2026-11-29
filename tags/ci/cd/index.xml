@@ -31,63 +31,7 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;p&gt;&lt;strong&gt;构建机是整条链上最值钱的一台机器&lt;/strong&gt;：它同时拥有代码读取权限和部署权限，且通常没有任何人盯着。&lt;/p&gt;
-&lt;h2 id="构建机上的四个高价值目标"&gt;构建机上的四个高价值目标
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;&lt;strong&gt;环境变量&lt;/strong&gt;：云 AK、数据库口令、镜像仓库密码，绝大多数流水线都放在这里。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;Runner 的注册 token&lt;/strong&gt;：能注册新 Runner，等于能接入任意构建任务。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;共享缓存&lt;/strong&gt;：&lt;code&gt;~/.m2&lt;/code&gt;、&lt;code&gt;node_modules&lt;/code&gt;、Docker layer cache，可被投毒影响其他项目。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;SSH 私钥 / kubeconfig&lt;/strong&gt;：部署到服务器的凭据。&lt;/li&gt;
-&lt;/ol&gt;
-&lt;h2 id="三条常见利用路径"&gt;三条常见利用路径
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;PR 触发型&lt;/strong&gt;：向公开仓库提 PR，让 CI 在构建机上执行你的脚本（&lt;code&gt;pull_request_target&lt;/code&gt; 配置不当时最危险）。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;依赖投毒&lt;/strong&gt;：发布同名包到公共源（typosquatting），或利用依赖混淆（内部包名在公网可注册）。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;制品覆盖&lt;/strong&gt;：制品库允许匿名上传，覆盖一个已发布的版本号。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h2 id="判断与最小验证"&gt;判断与最小验证
-&lt;/h2&gt;&lt;p&gt;只读检查就能判断大半：&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;git log --all -S &lt;span class="s2"&gt;&amp;#34;AKID&amp;#34;&lt;/span&gt; &lt;span class="c1"&gt;# 历史里的硬编码密钥&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;gitlab-ci.yml 里是否 printenv &lt;span class="c1"&gt;# 是否打印全部环境变量&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;对流水线文件的检查重点：&lt;strong&gt;是否把密钥写进 &lt;code&gt;echo&lt;/code&gt;、是否允许 fork 的 PR 拿到 secrets、&lt;code&gt;script&lt;/code&gt; 段是否可被仓库内容注入&lt;/strong&gt;。&lt;/p&gt;
-&lt;h2 id="加固清单"&gt;加固清单
-&lt;/h2&gt;&lt;table&gt;
-&lt;thead&gt;
-&lt;tr&gt;
-&lt;th&gt;项&lt;/th&gt;
-&lt;th&gt;做法&lt;/th&gt;
-&lt;/tr&gt;
-&lt;/thead&gt;
-&lt;tbody&gt;
-&lt;tr&gt;
-&lt;td&gt;密钥&lt;/td&gt;
-&lt;td&gt;用 OIDC 短时凭据或 Vault 注入，禁止明文环境变量&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;权限&lt;/td&gt;
-&lt;td&gt;Runner 按项目隔离，禁止共享 Runner 跑多项目&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;PR&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;pull_request_target&lt;/code&gt; 不 checkout 不可信代码，secrets 不对 fork 开放&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;依赖&lt;/td&gt;
-&lt;td&gt;锁定版本 + 私有源优先，内部包名在公网占位&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;制品&lt;/td&gt;
-&lt;td&gt;制品库开启鉴权，版本不可覆盖，加签名校验&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;审计&lt;/td&gt;
-&lt;td&gt;构建日志与制品哈希留存，可追溯&amp;quot;这个包是谁构建的&amp;quot;&lt;/td&gt;
-&lt;/tr&gt;
-&lt;/tbody&gt;
-&lt;/table&gt;
-&lt;p&gt;最后一条最容易被忽略：出事之后，能不能回答&amp;quot;&lt;strong&gt;线上这个镜像对应哪次提交、哪台机器构建的&lt;/strong&gt;&amp;quot;，决定了你能不能定位。&lt;/p&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088322/" &gt;云 AK/SK 泄露&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088325/" &gt;容器逃逸五条路&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088127/" &gt;Jenkins 未授权&lt;/a&gt;&lt;/p&gt;
-&lt;img src="https://www.souljian.cn/img/cicd-supply-chain.svg" alt="CI/CD 四个环节与各自的信任边界"&gt;</description></item><item><title>Jenkins 未授权：三个入口与版本判法</title><link>https://www.souljian.cn/p/751088127/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088127/</guid><description>&lt;h2 id="第一屏先看版本头"&gt;第一屏：先看版本头
+&lt;p&gt;&lt;strong&gt;构建机是整条链上最值钱的一台机器&lt;/strong&gt;：它同时拥有代码读取权限和部署权限，且通常没有任何人盯着。&lt;/p&gt;</description></item><item><title>Jenkins 未授权：三个入口与版本判法</title><link>https://www.souljian.cn/p/751088127/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088127/</guid><description>&lt;h2 id="第一屏先看版本头"&gt;第一屏：先看版本头
 &lt;/h2&gt;&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;curl -sI https://target/ &lt;span class="p"&gt;|&lt;/span&gt; grep -i x-jenkins&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
 &lt;p&gt;返回 &lt;code&gt;X-Jenkins: 2.xxx&lt;/code&gt; 就把版本拿到了。这一步比任何扫描都准。&lt;/p&gt;
 &lt;table&gt;
@@ -122,34 +66,4 @@
 &lt;/tbody&gt;
 &lt;/table&gt;
 &lt;h2 id="最小验证无害"&gt;最小验证（无害）
-&lt;/h2&gt;&lt;p&gt;先确认匿名能读：&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;curl -s https://target/api/json &lt;span class="p"&gt;|&lt;/span&gt; head -40&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;能看到任务列表就是匿名可读。再判是不是老版本：&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;curl -s -o /dev/null -w &lt;span class="s2"&gt;&amp;#34;%{http_code}&amp;#34;&lt;/span&gt; &lt;span class="se"&gt;\
-&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt; &lt;span class="s2"&gt;&amp;#34;https://target/securityRealm/user/admin/descriptorByName/jenkins.security.ApiTokenProperty/generateNewToken&amp;#34;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;回 200/302 而不是 404，说明动态路由可达，老版本 RCE 有机会。&lt;/p&gt;
-&lt;h2 id="为什么-ci-服务器特别危险"&gt;为什么 CI 服务器特别危险
-&lt;/h2&gt;&lt;p&gt;Jenkins 天然持有：代码仓库凭据、镜像仓库口令、部署用的 SSH key、云厂商 AK。&lt;strong&gt;它被拿下，等于整条交付链被拿下&lt;/strong&gt;，比拿一台普通 Web 服务器严重得多。&lt;/p&gt;
-&lt;p&gt;所以实战里 Jenkins 的优先级高于一般资产，判到未授权就先看凭据，而不是先想 RCE。&lt;/p&gt;
-&lt;h2 id="打不通怎么查"&gt;打不通怎么查
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;&lt;code&gt;X-Jenkins&lt;/code&gt; 头被去掉&lt;/strong&gt;：反向代理抹了头，看 &lt;code&gt;/api/json&lt;/code&gt; 里的版本字段或报错页。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;/script 回 403&lt;/strong&gt;：需要登录，走老版本动态路由那条。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;动态路由也 404&lt;/strong&gt;：版本已经修了（2.138+），这条路结束。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;有登录页但匿名可读&lt;/strong&gt;：只泄露信息，不含 RCE，报告按中危写，别夸大。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h2 id="加固"&gt;加固
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;关闭匿名读：&lt;code&gt;Configure Global Security&lt;/code&gt; 里去掉 &lt;code&gt;Anyone can do anything&lt;/code&gt;&lt;/li&gt;
-&lt;li&gt;升级到 2.138.1 / LTS 2.121.3 以上，彻底修掉 CVE-2018-1000861&lt;/li&gt;
-&lt;li&gt;Jenkins &lt;strong&gt;绝不暴露公网&lt;/strong&gt;，只在内网或 VPN 后&lt;/li&gt;
-&lt;li&gt;凭据用 Jenkins Credentials 存，别写在 Job 脚本里&lt;/li&gt;
-&lt;li&gt;开审计插件，记录谁在 &lt;code&gt;/script&lt;/code&gt; 里跑过什么&lt;/li&gt;
-&lt;/ol&gt;
-&lt;h2 id="常见误解"&gt;常见误解
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;「Jenkins 只是个构建工具」&lt;/strong&gt;：它是凭据中心 + 部署入口，价值等于运维堡垒机。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;「有登录页就没问题」&lt;/strong&gt;：匿名可读 + 老版本动态路由，两样都不需要账号。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;「升级 Jenkins 很麻烦」&lt;/strong&gt;：比被拿一次便宜得多。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088193/" &gt;Nacos 未授权&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088186/" &gt;Log4j2 复现&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088181/" &gt;用友 NC 常见入口&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088195/" &gt;Fastjson 反序列化&lt;/a&gt;&lt;/p&gt;</description></item></channel></rss>
+&lt;/h2&gt;&lt;p&gt;先确认匿名能读：&lt;/p&gt;</description></item></channel></rss>

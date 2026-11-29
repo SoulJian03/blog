@@ -36,35 +36,7 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;p&gt;核心认知：&lt;strong&gt;逃逸几乎都不是&amp;quot;容器漏洞&amp;quot;，而是&amp;quot;给多了权限&amp;quot;&lt;/strong&gt;。Docker 默认的隔离在配置正确时相当可靠，出问题的都是加了特权、挂了 socket、或挂载了宿主机目录。&lt;/p&gt;
-&lt;h2 id="逐条判定与利用要点"&gt;逐条判定与利用要点
-&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;1. docker.sock&lt;/strong&gt;&lt;/p&gt;
-&lt;p&gt;容器内执行 &lt;code&gt;docker ps&lt;/code&gt; 成功，就等于拿到了宿主机 Docker 的控制权。典型利用：起一个挂载宿主机 &lt;code&gt;/&lt;/code&gt; 的特权容器，chroot 进去。&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;docker run -v /:/host --privileged -it alpine chroot /host sh&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;&lt;strong&gt;2. 特权容器&lt;/strong&gt;&lt;/p&gt;
-&lt;p&gt;&lt;code&gt;--privileged&lt;/code&gt; 相当于关掉了大部分隔离。检查 &lt;code&gt;/dev&lt;/code&gt; 下是否出现宿主机磁盘（&lt;code&gt;/dev/sda&lt;/code&gt;），有的话直接挂载读取。&lt;/p&gt;
-&lt;p&gt;&lt;strong&gt;3. Capability&lt;/strong&gt;&lt;/p&gt;
-&lt;p&gt;&lt;code&gt;CAP_SYS_ADMIN&lt;/code&gt; 可以做 &lt;code&gt;mount&lt;/code&gt;、&lt;code&gt;cgroup release_agent&lt;/code&gt; 逃逸；&lt;code&gt;CAP_DAC_READ_SEARCH&lt;/code&gt; 可配合 &lt;code&gt;cap_dac_read_search&lt;/code&gt; 读任意文件。&lt;code&gt;capsh --print&lt;/code&gt; 里出现这些就值得试。&lt;/p&gt;
-&lt;p&gt;&lt;strong&gt;4. 宿主机挂载&lt;/strong&gt;&lt;/p&gt;
-&lt;p&gt;&lt;code&gt;mount | grep -E &amp;quot;/host|/root|/etc&amp;quot;&lt;/code&gt;。挂到 &lt;code&gt;/etc&lt;/code&gt; 就能改宿主机的 cron、SSH 配置。&lt;/p&gt;
-&lt;p&gt;&lt;strong&gt;5. 内核漏洞&lt;/strong&gt;&lt;/p&gt;
-&lt;p&gt;Dirty Pipe（CVE-2022-0847）、cgroup v1 的 &lt;code&gt;release_agent&lt;/code&gt;、&lt;code&gt;overlayfs&lt;/code&gt; 相关 CVE。这一类依赖具体内核版本，先 &lt;code&gt;uname -r&lt;/code&gt; 再查。&lt;/p&gt;
-&lt;h2 id="k8s-侧的三个额外入口"&gt;K8s 侧的三个额外入口
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;&lt;code&gt;hostPath&lt;/code&gt; 挂载&lt;/strong&gt;：Pod 定义里挂了宿主机路径。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;&lt;code&gt;hostNetwork: true&lt;/code&gt; + &lt;code&gt;hostPID: true&lt;/code&gt;&lt;/strong&gt;：能直接看到宿主机进程、抓宿主机流量。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;ServiceAccount Token 过权&lt;/strong&gt;：&lt;code&gt;/var/run/secrets/kubernetes.io/serviceaccount/token&lt;/code&gt; 能调 API Server 且 RBAC 过宽。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h2 id="修复清单"&gt;修复清单
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;不挂 &lt;code&gt;docker.sock&lt;/code&gt;；需要管控就用专用 sidecar 或 API 网关。&lt;/li&gt;
-&lt;li&gt;禁用 &lt;code&gt;--privileged&lt;/code&gt;，按需 &lt;code&gt;--cap-add&lt;/code&gt; 单项能力。&lt;/li&gt;
-&lt;li&gt;只挂必要的目录，且用只读挂载。&lt;/li&gt;
-&lt;li&gt;宿主机及时打内核补丁，K8s 限制 &lt;code&gt;hostPath&lt;/code&gt; 白名单。&lt;/li&gt;
-&lt;li&gt;用 &lt;code&gt;docker bench&lt;/code&gt; / &lt;code&gt;kube-bench&lt;/code&gt; 做基线核查。&lt;/li&gt;
-&lt;/ol&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088204/" &gt;Docker 与 K8s 的暴露面&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088117/" &gt;Linux 提权：SUID、内核漏洞与 Docker 逃逸&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088326/" &gt;CI/CD 供应链&lt;/a&gt;&lt;/p&gt;
-&lt;img src="https://www.souljian.cn/img/container-escape.svg" alt="容器逃逸五条路径与对应判定"&gt;</description></item><item><title>Docker 与 K8s 的暴露面：2375、10250、6443 与镜像仓库</title><link>https://www.souljian.cn/p/751088204/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088204/</guid><description>&lt;h2 id="先按端口认资产"&gt;先按端口认资产
+&lt;p&gt;核心认知：&lt;strong&gt;逃逸几乎都不是&amp;quot;容器漏洞&amp;quot;，而是&amp;quot;给多了权限&amp;quot;&lt;/strong&gt;。Docker 默认的隔离在配置正确时相当可靠，出问题的都是加了特权、挂了 socket、或挂载了宿主机目录。&lt;/p&gt;</description></item><item><title>Docker 与 K8s 的暴露面：2375、10250、6443 与镜像仓库</title><link>https://www.souljian.cn/p/751088204/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088204/</guid><description>&lt;h2 id="先按端口认资产"&gt;先按端口认资产
 &lt;/h2&gt;&lt;p&gt;容器环境的暴露面和传统主机完全不同，先记这张表：&lt;/p&gt;
 &lt;table&gt;
 &lt;thead&gt;
@@ -107,42 +79,4 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;p&gt;扫描时 &lt;code&gt;nmap -p 2375,2376,10250,10255,6443,2379,5000&lt;/code&gt; 一把梭，命中率取决于对方有没有把集群暴露到公网。&lt;/p&gt;
-&lt;h2 id="2375-为什么等于-root"&gt;2375 为什么等于 root
-&lt;/h2&gt;&lt;p&gt;Docker API 没开 TLS 认证时，能调 API 就等于有宿主机 root：&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 只做只读验证&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;curl -s http://target:2375/version
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;curl -s http://target:2375/containers/json&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;能看到版本和容器列表就说明是通的。&lt;strong&gt;再往下一步（起容器挂 / 目录）属于实际入侵，测试环境里也别做，用报告说明风险即可。&lt;/strong&gt;&lt;/p&gt;
-&lt;p&gt;正确做法：&lt;code&gt;dockerd&lt;/code&gt; 只监听 unix socket，或上 TLS + 客户端证书，2375 永远不对外。&lt;/p&gt;
-&lt;h2 id="kubelet-10250-怎么判"&gt;kubelet 10250 怎么判
-&lt;/h2&gt;&lt;p&gt;匿名访问返回 401 是正常的；返回 403 说明匿名关着；能直接访问 &lt;code&gt;/pods&lt;/code&gt; 或 &lt;code&gt;/metrics&lt;/code&gt; 的属于配置错误。拿到 kubelet 的 exec 权限等价于在节点上拿 shell。&lt;/p&gt;
-&lt;p&gt;修复：kubelet 开 &lt;code&gt;--anonymous-auth=false&lt;/code&gt; 和 webhook 认证，10250 只允许控制面访问。&lt;/p&gt;
-&lt;h2 id="apiserver-与-etcd"&gt;apiserver 与 etcd
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;apiserver&lt;/strong&gt;：匿名默认关，但不少集群开了 &lt;code&gt;--anonymous-auth=true&lt;/code&gt; 或发了过宽 RBAC 的 token。判法：&lt;code&gt;curl -k https://target:6443/version&lt;/code&gt;，返回 JSON 就是可达。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;etcd&lt;/strong&gt;：&lt;code&gt;etcdctl --endpoints=http://target:2379 get / --prefix --keys-only&lt;/code&gt; 能列全部 key。有 serviceaccount token 就等于集群管理员。修复：etcd 开客户端证书认证，端口只在内网。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h2 id="镜像和镜像仓库"&gt;镜像和镜像仓库
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;code&gt;docker history&lt;/code&gt; 能看到构建历史里的命令，常带明文密码&lt;/li&gt;
-&lt;li&gt;镜像层里能翻出 &lt;code&gt;.env&lt;/code&gt;、&lt;code&gt;id_rsa&lt;/code&gt;、数据库口令&lt;/li&gt;
-&lt;li&gt;Harbor 默认项目 &lt;code&gt;library&lt;/code&gt; 常是公开的，弱口令进去能拉全部私有镜像&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;自查命令：&lt;code&gt;docker image inspect&lt;/code&gt; + &lt;code&gt;docker history --no-trunc&lt;/code&gt;，把每个镜像过一遍。&lt;/p&gt;
-&lt;h2 id="它不能干什么常见误解"&gt;它不能干什么（常见误解）
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;容器不等于虚拟机&lt;/strong&gt;：共享内核，逃逸门槛低，别以为&amp;quot;在容器里就安全&amp;quot;&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;在容器里不等于隔离&lt;/strong&gt;：&lt;code&gt;--privileged&lt;/code&gt;、挂 &lt;code&gt;docker.sock&lt;/code&gt;、挂宿主目录，任一条就等于没隔离&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;K8s 的 NetworkPolicy 不等于防火墙&lt;/strong&gt;：默认不启用，很多集群根本没配&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;镜像扫描器不保证安全&lt;/strong&gt;：它只查已知 CVE，配置错误和硬编码密钥它不管&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h2 id="加固清单能落地的五条"&gt;加固清单（能落地的五条）
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;2375 关掉，只留 unix socket；必须远程就上 TLS 双向认证&lt;/li&gt;
-&lt;li&gt;kubelet 关匿名，10250 只放控制面&lt;/li&gt;
-&lt;li&gt;etcd 开证书认证，绝不暴露公网&lt;/li&gt;
-&lt;li&gt;容器禁止 &lt;code&gt;--privileged&lt;/code&gt;、禁止挂 &lt;code&gt;docker.sock&lt;/code&gt;、禁止挂宿主根目录&lt;/li&gt;
-&lt;li&gt;镜像构建用多阶段，别把 &lt;code&gt;.git&lt;/code&gt;、&lt;code&gt;.env&lt;/code&gt;、构建工具打进最终镜像&lt;/li&gt;
-&lt;/ol&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088151/" &gt;代码审计入门&lt;/a&gt;&lt;/p&gt;</description></item></channel></rss>
+&lt;p&gt;扫描时 &lt;code&gt;nmap -p 2375,2376,10250,10255,6443,2379,5000&lt;/code&gt; 一把梭，命中率取决于对方有没有把集群暴露到公网。&lt;/p&gt;</description></item></channel></rss>

@@ -3,36 +3,4 @@
 &lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;① 客户端 → 服务端：SYN, seq=x &amp;#34;我想连，序号 x&amp;#34;
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;② 服务端 → 客户端：SYN+ACK, seq=y, ack=x+1 &amp;#34;可以，我的序号 y&amp;#34;
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;③ 客户端 → 服务端：ACK, ack=y+1 &amp;#34;收到&amp;#34;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;&lt;strong&gt;三次的本质是&amp;quot;双方都确认对方能收能发&amp;quot;。&lt;/strong&gt;&lt;/p&gt;
-&lt;ul&gt;
-&lt;li&gt;第一次：服务端知道&amp;quot;客户端能发&amp;quot;&lt;/li&gt;
-&lt;li&gt;第二次：客户端知道&amp;quot;服务端能收能发&amp;quot;&lt;/li&gt;
-&lt;li&gt;第三次：服务端知道&amp;quot;客户端能收&amp;quot;&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;两次不够：客户端的 SYN 可能延迟很久才到，服务端回了 SYN+ACK 但客户端早就不想连了。&lt;strong&gt;没有第三次确认，服务端会为一个不存在的连接保留资源。&lt;/strong&gt;&lt;/p&gt;
-&lt;h2 id="为什么挥手是四次"&gt;为什么挥手是四次
-&lt;/h2&gt;&lt;p&gt;TCP 全双工，两个方向要&lt;strong&gt;分别关闭&lt;/strong&gt;：&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;① 客户端 → FIN &amp;#34;我不发了&amp;#34; ② 服务端 → ACK &amp;#34;知道&amp;#34;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;③ 服务端 → FIN &amp;#34;我也不发了&amp;#34; ④ 客户端 → ACK &amp;#34;知道&amp;#34;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;二、三步之间服务端可能还有数据没发完，所以 ACK 和 FIN 不能合并——这就是比握手多一次的原因。&lt;/p&gt;
-&lt;h2 id="time_wait-为什么必须存在"&gt;TIME_WAIT 为什么必须存在
-&lt;/h2&gt;&lt;p&gt;主动关闭的一方进入 &lt;code&gt;TIME_WAIT&lt;/code&gt;，等 2MSL（Linux 默认 60 秒）才真正关闭：&lt;/p&gt;
-&lt;ol&gt;
-&lt;li&gt;&lt;strong&gt;保证最后的 ACK 能到达&lt;/strong&gt;（丢了对方会重发 FIN）&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;让旧报文在网络里自然消亡&lt;/strong&gt;，避免串到新连接&lt;/li&gt;
-&lt;/ol&gt;
-&lt;p&gt;&lt;strong&gt;TIME_WAIT 多不是 bug&lt;/strong&gt;，是主动关闭方的正常状态。真正的问题是端口耗尽。&lt;/p&gt;
-&lt;h2 id="两个故障怎么查"&gt;两个故障怎么查
-&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;SYN Flood（半连接堆积）&lt;/strong&gt;&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;ss -s
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;netstat -an &lt;span class="p"&gt;|&lt;/span&gt; grep SYN_RECV &lt;span class="p"&gt;|&lt;/span&gt; wc -l&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;大量 &lt;code&gt;SYN_RECV&lt;/code&gt; 且源 IP 分散，就是被打了。处置：开 &lt;code&gt;syncookies&lt;/code&gt;、上抗 D、限速。&lt;/p&gt;
-&lt;p&gt;&lt;strong&gt;TIME_WAIT 过多&lt;/strong&gt;&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;ss -tan state time-wait &lt;span class="p"&gt;|&lt;/span&gt; wc -l&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;集中在客户端侧（短连接高频调用）时，两种解法：&lt;strong&gt;改连接池/长连接&lt;/strong&gt;（治本），或调 &lt;code&gt;tcp_tw_reuse&lt;/code&gt;（治标，别动 &lt;code&gt;tcp_tw_recycle&lt;/code&gt;，NAT 下会出错）。&lt;/p&gt;
-&lt;h2 id="抓包怎么看握手"&gt;抓包怎么看握手
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;tcpdump -i any -n &lt;span class="s2"&gt;&amp;#34;tcp port 80 and (tcp[tcpflags] &amp;amp; (tcp-syn|tcp-ack) != 0)&amp;#34;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;看到 &lt;code&gt;S&lt;/code&gt; → &lt;code&gt;S.&lt;/code&gt; → &lt;code&gt;.&lt;/code&gt; 三个包就是握手成功。只有 &lt;code&gt;S&lt;/code&gt; 一直重发，说明 SYN+ACK 没回来（被拦或队列满）。&lt;/p&gt;
-&lt;h2 id="一个常被误判的点"&gt;一个常被误判的点
-&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;&amp;ldquo;连不上就是网络不通&amp;rdquo;&lt;/strong&gt;——不一定。服务端 &lt;code&gt;accept&lt;/code&gt; 队列满了也表现为握手无响应，这时 &lt;code&gt;ping&lt;/code&gt; 是通的。判断顺序：能 ping 通但端口连不上 → 先看服务端监听与 backlog，再看中间防火墙。&lt;/p&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088113/" &gt;OSI 七层&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088118/" &gt;HTTP 与 HTTPS&lt;/a&gt;&lt;/p&gt;</description></item></channel></rss>
+&lt;p&gt;&lt;strong&gt;三次的本质是&amp;quot;双方都确认对方能收能发&amp;quot;。&lt;/strong&gt;&lt;/p&gt;</description></item></channel></rss>

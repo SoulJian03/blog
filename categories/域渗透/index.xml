@@ -41,29 +41,7 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;p&gt;还有一类不是 ACL 而是&lt;strong&gt;委派&lt;/strong&gt;：&lt;code&gt;TrustedToAuthForDelegation&lt;/code&gt;（无约束委派）和 &lt;code&gt;msDS-AllowedToDelegateTo&lt;/code&gt;（约束委派）。前者配合打印机漏洞（SpoolSample）能直接拿到域控票据。&lt;/p&gt;
-&lt;h2 id="用-bloodyad-落地"&gt;用 bloodyAD 落地
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;bloodyAD -d corp.local -u user -p pass --host dc01 get writable
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;bloodyAD -d corp.local -u user -p pass --host dc01 &lt;span class="nb"&gt;set&lt;/span&gt; password target &lt;span class="s1"&gt;&amp;#39;NewPass123!&amp;#39;&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;bloodyAD -d corp.local -u user -p pass --host dc01 add dcsync target&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;&lt;code&gt;get writable&lt;/code&gt; 把&amp;quot;我对谁有写权限&amp;quot;一次性列出来，比手工翻 ACL 快得多。&lt;/p&gt;
-&lt;h2 id="为什么生产环境里真的有这些"&gt;为什么生产环境里真的有这些
-&lt;/h2&gt;&lt;p&gt;不是管理员故意配的，通常是四类历史操作留下的：&lt;/p&gt;
-&lt;ol&gt;
-&lt;li&gt;&lt;strong&gt;老系统上线时的临时授权&lt;/strong&gt;：给某个服务账号 &lt;code&gt;GenericAll&lt;/code&gt; 方便部署，上线后忘了收。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;OU 委派&lt;/strong&gt;：把&amp;quot;重置部门用户密码&amp;quot;的权限委给 IT 值班账号，范围写成了整个 OU。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;迁移遗留&lt;/strong&gt;：域迁移工具为了省事给了 &lt;code&gt;WriteDacl&lt;/code&gt;。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;配置错误&lt;/strong&gt;：脚本批量建用户时把 &lt;code&gt;AddSelf&lt;/code&gt; 加到了所有人。&lt;/li&gt;
-&lt;/ol&gt;
-&lt;h2 id="检测看什么"&gt;检测看什么
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;4662&lt;/strong&gt;：对目录对象的写操作，重点看 &lt;code&gt;Properties&lt;/code&gt; 里是否出现 &lt;code&gt;1131f6ad-9c07-11d1-f79f-00c04fc2dcd2&lt;/code&gt;（DCSync 相关权限 GUID）。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;4724 / 4738&lt;/strong&gt;：密码重置、账号属性修改。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;&lt;code&gt;msDS-KeyCredentialLink&lt;/code&gt; 被写&lt;/strong&gt;：影子凭据攻击，Windows 里几乎没有正常业务会写这个属性。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;一个简单判据：&lt;strong&gt;普通账号对高权限对象发起了写操作，且操作时间不在变更窗口&lt;/strong&gt;，就值得查。&lt;/p&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088310/" &gt;域内信息收集&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088166/" &gt;黄金票据、白银票据与 DCSync&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088311/" &gt;域内横向三种通道&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088313/" &gt;ADCS 证书攻击&lt;/a&gt;&lt;/p&gt;
-&lt;img src="https://www.souljian.cn/img/acl-abuse-paths.svg" alt="五类可滥用 ACL 权限对应的接管路径"&gt;</description></item><item><title>AD 域基础：域、OU、GPO 与一次登录到底发生了什么</title><link>https://www.souljian.cn/p/751088309/</link><pubDate>Sat, 28 Nov 2026 22:05:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088309/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;还有一类不是 ACL 而是&lt;strong&gt;委派&lt;/strong&gt;：&lt;code&gt;TrustedToAuthForDelegation&lt;/code&gt;（无约束委派）和 &lt;code&gt;msDS-AllowedToDelegateTo&lt;/code&gt;（约束委派）。前者配合打印机漏洞（SpoolSample）能直接拿到域控票据。&lt;/p&gt;</description></item><item><title>AD 域基础：域、OU、GPO 与一次登录到底发生了什么</title><link>https://www.souljian.cn/p/751088309/</link><pubDate>Sat, 28 Nov 2026 22:05:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088309/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="先把名词对上"&gt;先把名词对上
 &lt;/h2&gt;&lt;table&gt;
 &lt;thead&gt;
@@ -112,124 +90,9 @@
 &lt;/tbody&gt;
 &lt;/table&gt;
 &lt;h2 id="域里到底有哪几台机器"&gt;域里到底有哪几台机器
-&lt;/h2&gt;&lt;p&gt;最少一套：&lt;strong&gt;DC&lt;/strong&gt;（认证 + 目录）、&lt;strong&gt;DNS&lt;/strong&gt;（域内解析，通常和 DC 同机）、&lt;strong&gt;成员服务器&lt;/strong&gt;（文件、Exchange、ADCS 等）、&lt;strong&gt;客户端&lt;/strong&gt;。域控之间通过复制同步，&lt;code&gt;repadmin /showrepl&lt;/code&gt; 能看复制状态。&lt;/p&gt;
-&lt;p&gt;真正决定&amp;quot;能不能打通&amp;quot;的往往不是漏洞，而是：&lt;strong&gt;你手上有没有一个域账号&lt;/strong&gt;，以及&lt;strong&gt;这台机器在不在域里&lt;/strong&gt;。&lt;/p&gt;
-&lt;h2 id="一次登录走了哪几步"&gt;一次登录走了哪几步
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;客户端先向 DNS 查 &lt;code&gt;_kerberos._tcp&lt;/code&gt; 记录，找到 KDC（也就是 DC）。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;AS 交换&lt;/strong&gt;：客户端用密码哈希派生的密钥加密时间戳，向 KDC 要 TGT。DC 验证通过后返回 TGT（用 &lt;code&gt;krbtgt&lt;/code&gt; 的密钥加密）。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;TGS 交换&lt;/strong&gt;：要访问某服务时，拿 TGT 向 KDC 申请该服务的票据（Service Ticket）。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;AP 交换&lt;/strong&gt;：把服务票据交给目标服务，服务用自己的账号密钥解密验证。&lt;/li&gt;
-&lt;/ol&gt;
-&lt;p&gt;这条链解释了三件事：为什么拿到 &lt;code&gt;krbtgt&lt;/code&gt; 哈希能伪造任意身份（黄金票据）、为什么服务账号弱口令能被离线爆破（Kerberoasting）、为什么&amp;quot;票据&amp;quot;能在不输入密码的情况下横向（Pass-the-Ticket）。&lt;/p&gt;
-&lt;h2 id="打域前必须先有一台域内主机"&gt;打域前必须先有一台域内主机
-&lt;/h2&gt;&lt;p&gt;从外网直接打域控的成功率极低：域控通常不出网、只开 88/389/445 等少数端口，且强口令 + 补丁齐全。现实路径几乎都是：&lt;/p&gt;
-&lt;p&gt;&lt;strong&gt;外网入口 → 一台普通成员主机 → 提权到本地管理员 → 抓凭据 → 用域身份做信息收集 → 找到路径 → 打域控&lt;/strong&gt;&lt;/p&gt;
-&lt;p&gt;所以域渗透的第一课不是&amp;quot;打域控&amp;quot;，而是&amp;quot;我怎么知道自己站在域的哪一层&amp;quot;。&lt;/p&gt;
-&lt;h2 id="怎么确认自己已经在域里"&gt;怎么确认自己已经在域里
-&lt;/h2&gt;&lt;table&gt;
-&lt;thead&gt;
-&lt;tr&gt;
-&lt;th&gt;判断&lt;/th&gt;
-&lt;th&gt;命令&lt;/th&gt;
-&lt;/tr&gt;
-&lt;/thead&gt;
-&lt;tbody&gt;
-&lt;tr&gt;
-&lt;td&gt;本机是否加域&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;systeminfo&lt;/code&gt; 看&amp;quot;域&amp;quot;字段，或 &lt;code&gt;whoami /fqdn&lt;/code&gt;&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;当前身份属于哪个域&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;echo %USERDOMAIN%&lt;/code&gt;&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;域控是谁&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;nltest /dsgetdc:&amp;lt;域名&amp;gt;&lt;/code&gt;&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;有哪些域用户&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;net user /domain&lt;/code&gt;&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;当前账号有什么域权限&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;whoami /groups&lt;/code&gt;，看是否在 Domain Admins&lt;/td&gt;
-&lt;/tr&gt;
-&lt;/tbody&gt;
-&lt;/table&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088310/" &gt;域内信息收集&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088150/" &gt;Kerberoasting 与 AS-REP Roasting&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088166/" &gt;黄金票据、白银票据与 DCSync&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088314/" &gt;域内五个常见入口&lt;/a&gt;&lt;/p&gt;
-&lt;img src="https://www.souljian.cn/img/ad-domain-structure.svg" alt="AD 域结构：域控、OU、成员服务器与客户端的关系"&gt;</description></item><item><title>ADCS 证书攻击：ESC1 到 ESC8 怎么判、怎么打</title><link>https://www.souljian.cn/p/751088313/</link><pubDate>Sat, 28 Nov 2026 22:05:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088313/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;/h2&gt;&lt;p&gt;最少一套：&lt;strong&gt;DC&lt;/strong&gt;（认证 + 目录）、&lt;strong&gt;DNS&lt;/strong&gt;（域内解析，通常和 DC 同机）、&lt;strong&gt;成员服务器&lt;/strong&gt;（文件、Exchange、ADCS 等）、&lt;strong&gt;客户端&lt;/strong&gt;。域控之间通过复制同步，&lt;code&gt;repadmin /showrepl&lt;/code&gt; 能看复制状态。&lt;/p&gt;</description></item><item><title>ADCS 证书攻击：ESC1 到 ESC8 怎么判、怎么打</title><link>https://www.souljian.cn/p/751088313/</link><pubDate>Sat, 28 Nov 2026 22:05:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088313/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="先理解它在干什么"&gt;先理解它在干什么
-&lt;/h2&gt;&lt;p&gt;ADCS 是域里的证书颁发机构（CA）。域用户可以向 CA 申请证书，证书里带着身份。问题在于：&lt;strong&gt;如果模板允许申请人在证书里指定主体（SAN），那这张证书就等于任意用户的身份凭证&lt;/strong&gt;——包括域控的机器账号。&lt;/p&gt;
-&lt;p&gt;拿到域控机器账号的证书，就能用它申请 Kerberos 票据，直接 DCSync。&lt;/p&gt;
-&lt;h2 id="八类错误配置"&gt;八类错误配置
-&lt;/h2&gt;&lt;table&gt;
-&lt;thead&gt;
-&lt;tr&gt;
-&lt;th&gt;编号&lt;/th&gt;
-&lt;th&gt;条件&lt;/th&gt;
-&lt;th&gt;能拿到谁&lt;/th&gt;
-&lt;/tr&gt;
-&lt;/thead&gt;
-&lt;tbody&gt;
-&lt;tr&gt;
-&lt;td&gt;ESC1&lt;/td&gt;
-&lt;td&gt;模板允许&amp;quot;在请求中指定主体&amp;quot;，且申请权限对普通用户开放&lt;/td&gt;
-&lt;td&gt;任意用户（填域管 SAN）&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;ESC2&lt;/td&gt;
-&lt;td&gt;模板用途是&amp;quot;任意目的&amp;quot;&lt;/td&gt;
-&lt;td&gt;同 ESC1 的变体&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;ESC3&lt;/td&gt;
-&lt;td&gt;有&amp;quot;注册代理&amp;quot;证书模板可申请&lt;/td&gt;
-&lt;td&gt;代理他人申请&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;ESC4&lt;/td&gt;
-&lt;td&gt;普通用户对模板有写权限&lt;/td&gt;
-&lt;td&gt;改模板成 ESC1&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;ESC5&lt;/td&gt;
-&lt;td&gt;PKI 对象（CA 容器、模板容器）ACL 过宽&lt;/td&gt;
-&lt;td&gt;间接控制 CA&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;ESC6&lt;/td&gt;
-&lt;td&gt;CA 开了 &lt;code&gt;EditFlags&lt;/code&gt; 允许 SAN&lt;/td&gt;
-&lt;td&gt;任意 SAN&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;ESC7&lt;/td&gt;
-&lt;td&gt;CA 管理员权限可被普通用户获取&lt;/td&gt;
-&lt;td&gt;批准被拒的请求&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;ESC8&lt;/td&gt;
-&lt;td&gt;CA 的 HTTP 注册接口允许 NTLM 中继&lt;/td&gt;
-&lt;td&gt;中继域控认证拿证书&lt;/td&gt;
-&lt;/tr&gt;
-&lt;/tbody&gt;
-&lt;/table&gt;
-&lt;h2 id="侦察与利用"&gt;侦察与利用
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;certipy find -u user@corp.local -p pass -dc-ip 10.0.0.10 -vulnerable
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;certipy req -u user@corp.local -p pass -ca CORP-CA -template User -upn administrator@corp.local
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;certipy auth -pfx administrator.pfx -dc-ip 10.0.0.10&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;第一条只读不写，把可利用模板列出来；第二条申请；第三条把证书换成票据。&lt;strong&gt;只读侦察在任何授权评估里都是第一步&lt;/strong&gt;。&lt;/p&gt;
-&lt;p&gt;ESC8 的中继思路：&lt;code&gt;ntlmrelayx.py -t http://ca/certsrv/certfnsh.asp -smb2support --adcs&lt;/code&gt;，等域控来认证（打印机漏洞、或强制认证手段），换回一张域控证书。&lt;/p&gt;
-&lt;h2 id="检测特征"&gt;检测特征
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;证书申请日志&lt;/strong&gt;：CA 上的事件 4886/4887，看模板名和 SAN 是否异常。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;SAN 里出现高权限账号&lt;/strong&gt;：正常的用户证书不会带 &lt;code&gt;administrator@&lt;/code&gt; 或 &lt;code&gt;DC01$&lt;/code&gt;。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;&lt;code&gt;certipy&lt;/code&gt;/&lt;code&gt;Certify&lt;/code&gt; 的落地&lt;/strong&gt;：EDR 对这两个工具的特征识别得比较准。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;CA 的 HTTP 注册接口暴露&lt;/strong&gt;：这是配置问题，不是攻击痕迹，靠资产梳理发现。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;一句话结论：&lt;strong&gt;ADCS 的价值不在漏洞多深，而在&amp;quot;合法流程 + 错误配置&amp;quot;&lt;/strong&gt;，它看起来像正常申请证书，很多环境不会为此告警。&lt;/p&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088312/" &gt;ACL 与委派滥用&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088166/" &gt;黄金票据、白银票据与 DCSync&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088309/" &gt;AD 域基础&lt;/a&gt;&lt;/p&gt;
-&lt;img src="https://www.souljian.cn/img/adcs-esc-chain.svg" alt="ADCS 证书攻击链：从模板错误配置到域控票据"&gt;</description></item><item><title>域内横向三种通道：SMB、WMI、WinRM 怎么选</title><link>https://www.souljian.cn/p/751088311/</link><pubDate>Sat, 28 Nov 2026 22:05:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088311/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;/h2&gt;&lt;p&gt;ADCS 是域里的证书颁发机构（CA）。域用户可以向 CA 申请证书，证书里带着身份。问题在于：&lt;strong&gt;如果模板允许申请人在证书里指定主体（SAN），那这张证书就等于任意用户的身份凭证&lt;/strong&gt;——包括域控的机器账号。&lt;/p&gt;</description></item><item><title>域内横向三种通道：SMB、WMI、WinRM 怎么选</title><link>https://www.souljian.cn/p/751088311/</link><pubDate>Sat, 28 Nov 2026 22:05:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088311/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="三条通道的差别"&gt;三条通道的差别
 &lt;/h2&gt;&lt;table&gt;
 &lt;thead&gt;
@@ -265,54 +128,7 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;p&gt;选择逻辑很实际：&lt;strong&gt;445 通就优先 SMB，445 被封试 WinRM，135 通常最后考虑&lt;/strong&gt;（动态端口容易被防火墙挡住）。&lt;/p&gt;
-&lt;h2 id="用-netexec-先做一轮能不能"&gt;用 NetExec 先做一轮&amp;quot;能不能&amp;quot;
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;netexec smb 10.0.0.0/24 -u user -p pass --shares
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;netexec smb 10.0.0.0/24 -u user -p pass -x whoami
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;netexec winrm 10.0.0.0/24 -u user -p pass
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;netexec smb 10.0.0.0/24 -u user -H &amp;lt;nthash&amp;gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;&lt;code&gt;--shares&lt;/code&gt; 看共享、&lt;code&gt;-x&lt;/code&gt; 试执行、&lt;code&gt;-H&lt;/code&gt; 走哈希。一轮跑完就知道哪些机器能进、以什么身份进。&lt;/p&gt;
-&lt;h2 id="哈希怎么来"&gt;哈希怎么来
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;本地管理员同口令&lt;/strong&gt;：一台机器抓到本地管理员哈希，往往能横到同网段一片机器（&lt;code&gt;--local-auth&lt;/code&gt;）。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;域管会话&lt;/strong&gt;：&lt;code&gt;netexec smb &amp;lt;段&amp;gt; -u user -p pass --loggedin-users&lt;/code&gt;，找哪台机器上有域管会话，打那台机器。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;内存里的票据&lt;/strong&gt;：&lt;code&gt;sekurlsa::tickets&lt;/code&gt; 导出后再 &lt;code&gt;Pass-the-Ticket&lt;/code&gt;，不需要密码。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h2 id="留痕与检测视角"&gt;留痕与检测视角
-&lt;/h2&gt;&lt;table&gt;
-&lt;thead&gt;
-&lt;tr&gt;
-&lt;th&gt;行为&lt;/th&gt;
-&lt;th&gt;日志位置&lt;/th&gt;
-&lt;th&gt;判断&lt;/th&gt;
-&lt;/tr&gt;
-&lt;/thead&gt;
-&lt;tbody&gt;
-&lt;tr&gt;
-&lt;td&gt;创建并启动服务&lt;/td&gt;
-&lt;td&gt;系统日志 7045 + 7036&lt;/td&gt;
-&lt;td&gt;服务名随机、二进制指向 &lt;code&gt;cmd.exe /c&lt;/code&gt;&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;WMI 执行&lt;/td&gt;
-&lt;td&gt;安全日志 4688 子进程 + WMI 活动日志&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;WmiPrvSE.exe&lt;/code&gt; 起了 &lt;code&gt;cmd&lt;/code&gt;/&lt;code&gt;powershell&lt;/code&gt;&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;WinRM 登录&lt;/td&gt;
-&lt;td&gt;安全日志 4624 类型 3 + 操作日志&lt;/td&gt;
-&lt;td&gt;来源是内网主机而非跳板机&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;共享写入&lt;/td&gt;
-&lt;td&gt;5140/5145&lt;/td&gt;
-&lt;td&gt;往 &lt;code&gt;ADMIN$&lt;/code&gt;、&lt;code&gt;NETLOGON&lt;/code&gt; 写 exe&lt;/td&gt;
-&lt;/tr&gt;
-&lt;/tbody&gt;
-&lt;/table&gt;
-&lt;p&gt;防守方盯的是&amp;quot;&lt;strong&gt;凭据合法、行为异常&lt;/strong&gt;&amp;quot;：账号密码没错、但凌晨从一台办公 PC 连了 20 台服务器，这比漏洞特征更容易抓。&lt;/p&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088084/" &gt;内网横向移动技术全景&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088185/" &gt;Pass-the-Hash&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088312/" &gt;ACL 与委派滥用&lt;/a&gt;&lt;/p&gt;
-&lt;img src="https://www.souljian.cn/img/lateral-channels.svg" alt="SMB、WMI、WinRM 三种横向通道的端口、凭据与留痕对比"&gt;</description></item><item><title>域内五个常见入口：从 Exchange 到打印服务</title><link>https://www.souljian.cn/p/751088314/</link><pubDate>Sat, 28 Nov 2026 22:05:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088314/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;选择逻辑很实际：&lt;strong&gt;445 通就优先 SMB，445 被封试 WinRM，135 通常最后考虑&lt;/strong&gt;（动态端口容易被防火墙挡住）。&lt;/p&gt;</description></item><item><title>域内五个常见入口：从 Exchange 到打印服务</title><link>https://www.souljian.cn/p/751088314/</link><pubDate>Sat, 28 Nov 2026 22:05:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088314/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="五个入口按出问题的概率排"&gt;五个入口，按&amp;quot;出问题的概率&amp;quot;排
 &lt;/h2&gt;&lt;table&gt;
 &lt;thead&gt;
@@ -350,33 +166,7 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;p&gt;这五类的共同点：&lt;strong&gt;它们都需要域身份，也都可能直接给出域身份&lt;/strong&gt;。评估顺序通常是 Exchange → 共享 → 打印 → ADFS → VPN。&lt;/p&gt;
-&lt;h2 id="exchange-三个可查点"&gt;Exchange 三个可查点
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;&lt;strong&gt;是否可以从外网访问 &lt;code&gt;/owa/&lt;/code&gt;、&lt;code&gt;/ews/&lt;/code&gt;&lt;/strong&gt;：能访问就意味着口令爆破面暴露在公网。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;补丁级别&lt;/strong&gt;：Exchange 的历史漏洞（ProxyLogon、ProxyShell）都能直接读邮件、写 webshell。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;EWS 是否允许普通用户&lt;/strong&gt;：拿到一个普通邮箱账号后，能否通过 EWS 读全组织邮件。&lt;/li&gt;
-&lt;/ol&gt;
-&lt;h2 id="打印服务为什么危险"&gt;打印服务为什么危险
-&lt;/h2&gt;&lt;p&gt;&lt;code&gt;PrintNightmare&lt;/code&gt;（CVE-2021-34527）的核心是：&lt;strong&gt;普通域用户可以在域内任意机器上加载打印驱动&lt;/strong&gt;，而驱动以 SYSTEM 运行。即使单机补丁齐全，只要域内还有一台没打补丁的机器，就能从那台机器拿 SYSTEM。&lt;/p&gt;
-&lt;p&gt;判断方法：&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="PowerShell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-powershell" data-lang="powershell"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nb"&gt;Get-Service&lt;/span&gt; &lt;span class="n"&gt;Spooler&lt;/span&gt; &lt;span class="p"&gt;|&lt;/span&gt; &lt;span class="nb"&gt;Select &lt;/span&gt;&lt;span class="n"&gt;Status&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="n"&gt;reg&lt;/span&gt; &lt;span class="n"&gt;query&lt;/span&gt; &lt;span class="s2"&gt;&amp;#34;HKLM\Software\Policies\Microsoft\Windows NT\Printers\PointAndPrint&amp;#34;&lt;/span&gt; &lt;span class="p"&gt;/&lt;/span&gt;&lt;span class="n"&gt;v&lt;/span&gt; &lt;span class="n"&gt;RestrictDriverInstallationToAdministrators&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;&lt;code&gt;RestrictDriverInstallationToAdministrators = 1&lt;/code&gt; 才是安全配置。&lt;/p&gt;
-&lt;h2 id="共享目录的两种玩法"&gt;共享目录的两种玩法
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;可写共享 + 计划任务&lt;/strong&gt;：往脚本目录写一个 &lt;code&gt;.bat&lt;/code&gt;，等管理员登录执行。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;可写共享 + DLL 劫持&lt;/strong&gt;：往目录放同名 DLL，等进程加载。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;这两种都不需要漏洞，靠的是&lt;strong&gt;配置错误&lt;/strong&gt;，所以在真实环境里比 CVE 更常见。&lt;/p&gt;
-&lt;h2 id="评估时的顺序建议"&gt;评估时的顺序建议
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;先做资产与服务盘点，确认这五类各有多少套、哪些出网。&lt;/li&gt;
-&lt;li&gt;再看补丁与配置，判断&amp;quot;哪个入口是开着的&amp;quot;。&lt;/li&gt;
-&lt;li&gt;最后才动手验证，且每个入口只做最小验证（能读到一个文件、能拿到一次回连就停）。&lt;/li&gt;
-&lt;/ol&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088309/" &gt;AD 域基础&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088310/" &gt;域内信息收集&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088311/" &gt;域内横向三种通道&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088165/" &gt;BloodHound&lt;/a&gt;&lt;/p&gt;
-&lt;img src="https://www.souljian.cn/img/domain-entry-surfaces.svg" alt="域内五类常见入口与服务面"&gt;</description></item><item><title>域内信息收集：一个普通域账号能查出多少东西</title><link>https://www.souljian.cn/p/751088310/</link><pubDate>Sat, 28 Nov 2026 22:05:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088310/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;这五类的共同点：&lt;strong&gt;它们都需要域身份，也都可能直接给出域身份&lt;/strong&gt;。评估顺序通常是 Exchange → 共享 → 打印 → ADFS → VPN。&lt;/p&gt;</description></item><item><title>域内信息收集：一个普通域账号能查出多少东西</title><link>https://www.souljian.cn/p/751088310/</link><pubDate>Sat, 28 Nov 2026 22:05:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088310/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="三个层次别一上来就提权"&gt;三个层次，别一上来就提权
 &lt;/h2&gt;&lt;table&gt;
 &lt;thead&gt;
@@ -404,161 +194,11 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;p&gt;关键认知：&lt;strong&gt;AD 的设计是&amp;quot;查询开放、修改受限&amp;quot;&lt;/strong&gt;。普通域用户默认能读目录里绝大部分对象，包括谁在哪个组、谁的 ACL 指向谁。这些信息足够画出攻击路径。&lt;/p&gt;
-&lt;h2 id="我要知道什么--用什么查"&gt;我要知道什么 → 用什么查
-&lt;/h2&gt;&lt;table&gt;
-&lt;thead&gt;
-&lt;tr&gt;
-&lt;th&gt;我要知道&lt;/th&gt;
-&lt;th&gt;工具 / 命令&lt;/th&gt;
-&lt;/tr&gt;
-&lt;/thead&gt;
-&lt;tbody&gt;
-&lt;tr&gt;
-&lt;td&gt;域内有多少用户、哪些是管理员&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;net user /domain&lt;/code&gt;；PowerView &lt;code&gt;Get-DomainUser -AdminCount&lt;/code&gt;&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;哪些账号设了&amp;quot;不需要 Kerberos 预认证&amp;quot;&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;Get-DomainUser -PreauthNotRequired&lt;/code&gt;（AS-REP Roasting 的目标）&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;哪些服务账号有 SPN&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;Get-DomainUser -SPN&lt;/code&gt;（Kerberoasting 的目标）&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;域管都在哪些机器登录过&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;Get-DomainUser -Properties samaccountname,lastlogon&lt;/code&gt; + &lt;code&gt;Get-DomainComputer&lt;/code&gt;&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;机器上谁有本地管理员&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;Find-LocalAdminAccess&lt;/code&gt;、&lt;code&gt;netexec smb &amp;lt;段&amp;gt; -u &amp;lt;u&amp;gt; -p &amp;lt;p&amp;gt;&lt;/code&gt;&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;哪些 ACL 指向我&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;Get-DomainObjectAcl -ResolveGUIDs&lt;/code&gt; 后筛 &lt;code&gt;IdentityReference&lt;/code&gt;&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;有没有委派配置&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;Get-DomainUser -TrustedToAuth&lt;/code&gt;、&lt;code&gt;Find-Delegate&lt;/code&gt;&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;域间信任关系&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;Get-DomainTrust&lt;/code&gt;、&lt;code&gt;nltest /domain_trusts&lt;/code&gt;&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;共享目录&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;Find-DomainShare&lt;/code&gt;、&lt;code&gt;netexec smb --shares&lt;/code&gt;&lt;/td&gt;
-&lt;/tr&gt;
-&lt;/tbody&gt;
-&lt;/table&gt;
-&lt;p&gt;PowerView 与 ADFind 的取舍：PowerView 直接返回对象，可继续管道处理；ADFind 是单次 LDAP 查询，落地痕迹更小。两者查的是同一份目录数据。&lt;/p&gt;
-&lt;h2 id="bloodhound-采集与读图"&gt;BloodHound 采集与读图
-&lt;/h2&gt;&lt;p&gt;采集（域内主机上）：&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="PowerShell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-powershell" data-lang="powershell"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="p"&gt;.\&lt;/span&gt;&lt;span class="n"&gt;SharpHound&lt;/span&gt;&lt;span class="p"&gt;.&lt;/span&gt;&lt;span class="py"&gt;exe&lt;/span&gt; &lt;span class="n"&gt;-c&lt;/span&gt; &lt;span class="n"&gt;All&lt;/span&gt; &lt;span class="p"&gt;-&lt;/span&gt;&lt;span class="n"&gt;-zipfilename&lt;/span&gt; &lt;span class="n"&gt;dc&lt;/span&gt;&lt;span class="p"&gt;.&lt;/span&gt;&lt;span class="n"&gt;zip&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;读图只需看四种边：&lt;/p&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;MemberOf / AdminTo&lt;/strong&gt;：谁是谁的管理员，最快的提权路径。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;CanRDP / CanPSRemote&lt;/strong&gt;：能远程登录，等于能在那台机器上执行代码。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;GenericAll / WriteDacl / ForceChangePassword&lt;/strong&gt;：能改别人，等于能接管别人。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;HasSession&lt;/strong&gt;：谁在那台机器有会话，抓凭据的入口。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;路径长度 ≤3 的边，基本都能在一晚上打通。图上出现&amp;quot;普通用户 → 某服务账号 → 域管&amp;quot;这种三段链，就是这次评估的核心发现。&lt;/p&gt;
-&lt;h2 id="三个容易踩的坑"&gt;三个容易踩的坑
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;&lt;strong&gt;LDAP 查询会被拦&lt;/strong&gt;：EDR 对 &lt;code&gt;SharpHound&lt;/code&gt; 的特征、以及对 &lt;code&gt;samr&lt;/code&gt;/&lt;code&gt;lsarpc&lt;/code&gt; 的高频调用都敏感。生产环境先小范围试一条查询。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;只看用户不看机器&lt;/strong&gt;：机器账号默认口令是机器名小写 + &lt;code&gt;$&lt;/code&gt;，老环境里改过密码的少，这条常被忽略。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;查到不等于能用&lt;/strong&gt;：ACL 指向你，但目标对象在你没有权限的 OU 里，或需要走 SMB 而 445 被封，路径就是断的。验证一步再往下。&lt;/li&gt;
-&lt;/ol&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088165/" &gt;BloodHound：把域里的权限关系画成图&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088312/" &gt;ACL 与委派滥用&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088309/" &gt;AD 域基础&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088314/" &gt;域内五个常见入口&lt;/a&gt;&lt;/p&gt;
-&lt;img src="https://www.souljian.cn/img/ad-recon-layers.svg" alt="域内信息收集的三个层次：从无凭据到域管各能查到什么"&gt;</description></item><item><title>BloodHound：把域里的权限关系画成图</title><link>https://www.souljian.cn/p/751088165/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088165/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;关键认知：&lt;strong&gt;AD 的设计是&amp;quot;查询开放、修改受限&amp;quot;&lt;/strong&gt;。普通域用户默认能读目录里绝大部分对象，包括谁在哪个组、谁的 ACL 指向谁。这些信息足够画出攻击路径。&lt;/p&gt;</description></item><item><title>BloodHound：把域里的权限关系画成图</title><link>https://www.souljian.cn/p/751088165/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088165/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="它解决什么问题"&gt;它解决什么问题
-&lt;/h2&gt;&lt;p&gt;域里的权限关系是网状的：A 对 B 有 GenericAll、B 是 C 的组成员、C 能 RBCD 到 D……手工查 ACL 根本看不出「从普通用户到域管有几跳」。&lt;/p&gt;
-&lt;p&gt;BloodHound 把这些关系抽成图，直接算&lt;strong&gt;最短路径&lt;/strong&gt;。&lt;/p&gt;
-&lt;h2 id="两步采集--分析"&gt;两步：采集 + 分析
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;1. SharpHound（采集器）在域内跑，输出 zip
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;2. BloodHound（图形界面）导入 zip，跑查询&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;采集内容：用户、组、计算机、OU、GPO、会话（谁登录在哪台机器）、ACL、信任关系。&lt;/p&gt;
-&lt;p&gt;&lt;strong&gt;采集本身会留痕&lt;/strong&gt;：LDAP 查询量激增、SMB 会话枚举。蓝队看到「某台机器短时间大量 LDAP 查询 + 遍历共享」就是信号。&lt;/p&gt;
-&lt;h2 id="图里最该看的四个查询"&gt;图里最该看的四个查询
-&lt;/h2&gt;&lt;table&gt;
-&lt;thead&gt;
-&lt;tr&gt;
-&lt;th&gt;查询&lt;/th&gt;
-&lt;th&gt;看什么&lt;/th&gt;
-&lt;/tr&gt;
-&lt;/thead&gt;
-&lt;tbody&gt;
-&lt;tr&gt;
-&lt;td&gt;Shortest Paths to Domain Admins&lt;/td&gt;
-&lt;td&gt;从当前身份到域管几跳、每跳靠什么权限&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;Find Principals with DCSync Rights&lt;/td&gt;
-&lt;td&gt;谁能 DCSync&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;Shortest Paths to High Value Targets&lt;/td&gt;
-&lt;td&gt;到 DC、文件服务器、备份系统的最短路径&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;Find Kerberoastable Users&lt;/td&gt;
-&lt;td&gt;哪些带 SPN 的账号权限高&lt;/td&gt;
-&lt;/tr&gt;
-&lt;/tbody&gt;
-&lt;/table&gt;
-&lt;p&gt;第一条是攻击视角，第二、四条是&lt;strong&gt;防守视角的重点&lt;/strong&gt;——这类关系本该极少。&lt;/p&gt;
-&lt;h2 id="为什么它比手工查-acl-有效"&gt;为什么它比手工查 ACL 有效
-&lt;/h2&gt;&lt;p&gt;GenericAll、WriteDACL、GenericWrite、AddMember、ForceChangePassword 这些权限散落在上千条 ACL 里，人眼看不出组合效果。图的算法能算出来：&lt;strong&gt;我对某个 OU 有 GenericAll，OU 里有台机器，那台机器能 RBCD 到 DC&lt;/strong&gt;。&lt;/p&gt;
-&lt;h2 id="蓝队怎么用它"&gt;蓝队怎么用它
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;&lt;strong&gt;定期跑基线&lt;/strong&gt;：存下「到域管的最短路径」，之后 diff，新增一条就是新风险&lt;/li&gt;
-&lt;li&gt;找出「不该有 DCSync 权限」的账号，收回&lt;/li&gt;
-&lt;li&gt;找出「高权限账号登录在普通工作站」的会话关系，这类最容易被横向&lt;/li&gt;
-&lt;li&gt;找出「带 SPN 的高权限账号」，改成 gMSA&lt;/li&gt;
-&lt;/ol&gt;
-&lt;h2 id="常见误解"&gt;常见误解
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;「它是个漏洞利用工具」：它是关系分析工具，本身不利用任何漏洞。&lt;/li&gt;
-&lt;li&gt;「跑一次就够了」：域关系天天变，基线要定期更新。&lt;/li&gt;
-&lt;li&gt;「只有攻击方用」：蓝队用它做权限治理，比事后查日志更前置。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088310/" &gt;域内信息收集&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088309/" &gt;AD 域基础&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088314/" &gt;域内五个常见入口&lt;/a&gt;&lt;/p&gt;</description></item><item><title>Kerberoasting 与 AS-REP Roasting：普通域用户就能发起的域攻击</title><link>https://www.souljian.cn/p/751088150/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088150/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;/h2&gt;&lt;p&gt;域里的权限关系是网状的：A 对 B 有 GenericAll、B 是 C 的组成员、C 能 RBCD 到 D……手工查 ACL 根本看不出「从普通用户到域管有几跳」。&lt;/p&gt;</description></item><item><title>Kerberoasting 与 AS-REP Roasting：普通域用户就能发起的域攻击</title><link>https://www.souljian.cn/p/751088150/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088150/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="为什么这两种特别值得看"&gt;为什么这两种特别值得看
-&lt;/h2&gt;&lt;p&gt;它们&lt;strong&gt;不需要域管权限&lt;/strong&gt;，一个普通域用户就能发起，而且爆破在本地离线做，DC 上看不到爆破过程。护网里非常常见。&lt;/p&gt;
-&lt;h2 id="kerberoasting"&gt;Kerberoasting
-&lt;/h2&gt;&lt;p&gt;原理：任何域用户都能请求某个 SPN 的服务票据（TGS），而 TGS 的一部分用&lt;strong&gt;服务账号的哈希加密&lt;/strong&gt;。把票据拿回来离线爆破，就能还原服务账号口令。&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;1. 枚举带 SPN 的账号（服务账号几乎都有）
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;2. 请求这些 SPN 的 TGS
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;3. 导出票据，用 hashcat 离线跑字典&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;关键在于：&lt;strong&gt;服务账号往往长期不换口令，而且经常是域管&lt;/strong&gt;，所以成功率高、收益大。&lt;/p&gt;
-&lt;p&gt;检测：4769 事件里 &lt;code&gt;Ticket Encryption Type&lt;/code&gt; 为 RC4（0x17）的请求激增。现代域控默认 AES，出现 RC4 就是可疑信号。&lt;/p&gt;
-&lt;h2 id="as-rep-roasting"&gt;AS-REP Roasting
-&lt;/h2&gt;&lt;p&gt;原理：账号如果关了「需要预认证」，任何人可以直接请求它的 AS-REP，而 AS-REP 的一部分用该账号哈希加密，于是能离线爆破。&lt;/p&gt;
-&lt;p&gt;前提很明确：&lt;strong&gt;目标账号这个属性被勾上了&lt;/strong&gt;（默认是关的，只有历史遗留账号才会开）。&lt;/p&gt;
-&lt;p&gt;检测：4768 事件里预认证标志为「未要求」，且同一来源对多个账号请求。&lt;/p&gt;
-&lt;h2 id="打不通怎么查"&gt;打不通怎么查
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;拿不到 TGS&lt;/strong&gt;：账号没有 SPN，或 SPN 拼错（最常见）&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;爆破不出&lt;/strong&gt;：口令足够强，或票据用 AES 加密（成本高得多）&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;没有可用账号&lt;/strong&gt;：AS-REP 依赖那个属性，默认关闭&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;请求被封&lt;/strong&gt;：DC 有限速，或触发了 4769 告警&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h2 id="防御"&gt;防御
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;服务账号用 &lt;strong&gt;gMSA&lt;/strong&gt;，口令自动轮换，爆出来也没用&lt;/li&gt;
-&lt;li&gt;服务账号&lt;strong&gt;不给域管权限&lt;/strong&gt;，最小权限&lt;/li&gt;
-&lt;li&gt;别关「需要预认证」，那是 AS-REP 的唯一入口&lt;/li&gt;
-&lt;li&gt;监控 4769 里的 RC4 请求与异常量&lt;/li&gt;
-&lt;li&gt;定期审计「带 SPN 且长期未改口令」的账号&lt;/li&gt;
-&lt;/ol&gt;
-&lt;h2 id="常见误解"&gt;常见误解
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;「需要域管才能打」：恰恰相反，普通域用户就够，这正是它危险的原因。&lt;/li&gt;
-&lt;li&gt;「爆破在 DC 上会留痕」：爆破是离线的，DC 只看到请求了票据。&lt;/li&gt;
-&lt;li&gt;「改了服务账号口令就安全」：仍允许 RC4 的话，下次照样能爆。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088166/" &gt;黄金票据、白银票据与 DCSync&lt;/a&gt;&lt;/p&gt;</description></item><item><title>黄金票据、白银票据与 DCSync：区别与检测</title><link>https://www.souljian.cn/p/751088166/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088166/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;/h2&gt;&lt;p&gt;它们&lt;strong&gt;不需要域管权限&lt;/strong&gt;，一个普通域用户就能发起，而且爆破在本地离线做，DC 上看不到爆破过程。护网里非常常见。&lt;/p&gt;</description></item><item><title>黄金票据、白银票据与 DCSync：区别与检测</title><link>https://www.souljian.cn/p/751088166/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088166/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="三者一句话各说一遍"&gt;三者一句话各说一遍
 &lt;/h2&gt;&lt;table&gt;
 &lt;thead&gt;
@@ -590,33 +230,4 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;p&gt;共同点：&lt;strong&gt;都靠拿到密钥，而不是破解口令&lt;/strong&gt;，所以改口令、重装终端都不一定清得掉。黄金票据要把 krbtgt 换两次口令才作废。&lt;/p&gt;
-&lt;h2 id="判定的关键线索"&gt;判定的关键线索
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;黄金票据&lt;/strong&gt;：TGT 的 &lt;code&gt;Ticket Options&lt;/code&gt; 里 Forwardable/Renewable 异常、有效期超长（十年）、PAC 校验失败；日志上 4769 大量出现但对应 4768 缺失。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;白银票据&lt;/strong&gt;：有 4769（TGS 请求）却没有对应的 4768（TGT 请求），等于没拿 TGT 就拿到了服务票据。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;DCSync&lt;/strong&gt;：4662 事件里对 &lt;code&gt;replicating directory changes&lt;/code&gt; 的访问，且来源不是 DC 本身，这是&lt;strong&gt;最明确的信号&lt;/strong&gt;。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;单条都可能误报，组合才准：4662 + 非 DC 来源 + 复制权限，基本可以认定。&lt;/p&gt;
-&lt;h2 id="为什么不是人人都能打"&gt;为什么不是人人都能打
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;黄金票据：必须先拿到 krbtgt 的 NTLM 哈希（通常要先拿下 DC，或有 DCSync 权限）&lt;/li&gt;
-&lt;li&gt;白银票据：必须知道目标服务的机器账号哈希&lt;/li&gt;
-&lt;li&gt;DCSync：账号必须在 Domain Admins、Domain Controllers、Enterprise Admins 里，或拥有复制权限&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;这三条都属于「已经很高权限之后的动作」，不是入口手法。&lt;/p&gt;
-&lt;h2 id="防御"&gt;防御
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;&lt;strong&gt;krbtgt 定期轮换&lt;/strong&gt;（换两次，间隔超过最大票据寿命），这是废掉黄金票据的唯一方式&lt;/li&gt;
-&lt;li&gt;监控 &lt;strong&gt;4662&lt;/strong&gt; 的复制访问，尤其来自工作站/成员服务器的&lt;/li&gt;
-&lt;li&gt;服务账号用 &lt;strong&gt;gMSA&lt;/strong&gt;，口令自动轮换，机器账号哈希难复用&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;分层管理&lt;/strong&gt;：域管账号不能登录普通机器&lt;/li&gt;
-&lt;li&gt;开 &lt;strong&gt;PAC 校验&lt;/strong&gt;，提高伪造票据的失败率&lt;/li&gt;
-&lt;/ol&gt;
-&lt;h2 id="常见误解"&gt;常见误解
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;「改了域管口令就清干净了」：票据和哈希还在有效期，必须换 krbtgt。&lt;/li&gt;
-&lt;li&gt;「黄金票据能永久用」：krbtgt 一换就废，这也是应急响应的标准动作。&lt;/li&gt;
-&lt;li&gt;「DCSync 只是导出哈希」：它等于拿到了整个域的身份。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088150/" &gt;Kerberoasting 与 AS-R&lt;/a&gt;&lt;/p&gt;</description></item></channel></rss>
+&lt;p&gt;共同点：&lt;strong&gt;都靠拿到密钥，而不是破解口令&lt;/strong&gt;，所以改口令、重装终端都不一定清得掉。黄金票据要把 krbtgt 换两次口令才作废。&lt;/p&gt;</description></item></channel></rss>

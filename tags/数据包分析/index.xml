@@ -85,85 +85,11 @@
 &lt;/tbody&gt;
 &lt;/table&gt;
 &lt;h2 id="排障时真正有用的三个字段"&gt;排障时真正有用的三个字段
-&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;TTL。&lt;/strong&gt; 初始值常见 64（Linux/macOS）、128（Windows）、255（网络设备）。抓到的 TTL 减去经过的跳数就是初始值。看到 TTL=52，基本可以判断是 Linux 且过了 12 跳。&lt;/p&gt;
-&lt;p&gt;&lt;strong&gt;标识 + 片偏移。&lt;/strong&gt; 大包被分片时，用这两个字段重组。抓包看到&amp;quot;只有第一片、后续没来&amp;quot;，就是中间设备丢片，典型症状是&amp;quot;网页能开、传大文件卡住&amp;quot;。&lt;/p&gt;
-&lt;p&gt;&lt;strong&gt;协议号。&lt;/strong&gt; 防火墙拦了&amp;quot;某个应用&amp;quot;但没拦 IP 时，看这个字段能确认到底拦的是 TCP 还是 ICMP。&lt;/p&gt;
-&lt;h2 id="分片与-mtu"&gt;分片与 MTU
-&lt;/h2&gt;&lt;p&gt;以太网 MTU 1500，IP 总长最大 1500。超过就分片，代价是任一片丢了整个包重传。&lt;/p&gt;
-&lt;p&gt;隧道场景（IPsec、GRE、VXLAN）会额外加头，导致实际可用 MTU 变小，典型故障是 &lt;strong&gt;ping 通、SSH 能连、但大文件传不动&lt;/strong&gt;。验证方法：&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;ping -M &lt;span class="k"&gt;do&lt;/span&gt; -s &lt;span class="m"&gt;1472&lt;/span&gt; target &lt;span class="c1"&gt;# 1472+28=1500，不分片&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;失败就把 &lt;code&gt;-s&lt;/code&gt; 往下调，找到能过的最大值，就是路径 MTU。&lt;/p&gt;
-&lt;h2 id="常见误解"&gt;常见误解
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;&amp;ldquo;校验和能发现丢包&amp;rdquo;&lt;/strong&gt;：只校验首部，数据部分靠上层（TCP）保证。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;&amp;ldquo;TTL 是时间&amp;rdquo;&lt;/strong&gt;：是跳数，不是秒。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;&amp;ldquo;分片是攻击者的手段，正常不会有&amp;rdquo;&lt;/strong&gt;：正常网络里大包分片很常见，别一律当攻击。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088237/" &gt;端口是什么&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088229/" &gt;ARP 协议&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088232/" &gt;DHCP 协议&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088240/" &gt;常见端口与默认服务一览&lt;/a&gt;&lt;/p&gt;</description></item><item><title>数据包解包：抓到一个包后怎么看懂它</title><link>https://www.souljian.cn/p/751088241/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088241/</guid><description>&lt;p&gt;&lt;strong&gt;文中命令仅用于自有环境或已获授权的系统，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;TTL。&lt;/strong&gt; 初始值常见 64（Linux/macOS）、128（Windows）、255（网络设备）。抓到的 TTL 减去经过的跳数就是初始值。看到 TTL=52，基本可以判断是 Linux 且过了 12 跳。&lt;/p&gt;</description></item><item><title>数据包解包：抓到一个包后怎么看懂它</title><link>https://www.souljian.cn/p/751088241/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088241/</guid><description>&lt;p&gt;&lt;strong&gt;文中命令仅用于自有环境或已获授权的系统，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="解包就是逐层剥头"&gt;解包就是逐层剥头
 &lt;/h2&gt;&lt;p&gt;抓到的原始是一串字节，解包是按协议约定一层层剥：&lt;/p&gt;
 &lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;以太网帧 → 看类型字段（0x0800=IP）→ 剥 14 字节
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;IP 数据报 → 看协议字段（6=TCP）→ 剥 20 字节（带选项会更多）
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;TCP 段 → 看端口 → 剥 20 字节
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;应用数据 → HTTP/DNS/TLS 明文或密文&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;Wireshark 里就是那个分层树：&lt;code&gt;Frame → Ethernet II → Internet Protocol → Transmission Control Protocol → HTTP&lt;/code&gt;，每行点开都是字段值。&lt;/p&gt;
-&lt;h2 id="每层该看什么"&gt;每层该看什么
-&lt;/h2&gt;&lt;table&gt;
-&lt;thead&gt;
-&lt;tr&gt;
-&lt;th&gt;层&lt;/th&gt;
-&lt;th&gt;看什么&lt;/th&gt;
-&lt;th&gt;用来判断&lt;/th&gt;
-&lt;/tr&gt;
-&lt;/thead&gt;
-&lt;tbody&gt;
-&lt;tr&gt;
-&lt;td&gt;Frame&lt;/td&gt;
-&lt;td&gt;抓包时间、序号、长度&lt;/td&gt;
-&lt;td&gt;有没有丢包、间隔是否异常&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;Ethernet&lt;/td&gt;
-&lt;td&gt;源/目 MAC&lt;/td&gt;
-&lt;td&gt;是否同网段、有没有 ARP 欺骗&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;IP&lt;/td&gt;
-&lt;td&gt;源/目 IP、TTL、标识&lt;/td&gt;
-&lt;td&gt;谁发给谁、过了几跳、是否分片&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;TCP&lt;/td&gt;
-&lt;td&gt;端口、序号、ACK、标志位&lt;/td&gt;
-&lt;td&gt;连接是否建立、是否重传、是否被 RST&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;应用&lt;/td&gt;
-&lt;td&gt;请求行、Host、状态码&lt;/td&gt;
-&lt;td&gt;具体在做什么操作&lt;/td&gt;
-&lt;/tr&gt;
-&lt;/tbody&gt;
-&lt;/table&gt;
-&lt;h2 id="tcp-流为什么要重组"&gt;TCP 流为什么要重组
-&lt;/h2&gt;&lt;p&gt;一个 HTTP 响应可能被切成几十个 TCP 段。Wireshark 的 &lt;code&gt;Follow TCP Stream&lt;/code&gt; 按序号把段拼回完整内容，这才是人能读的。&lt;/p&gt;
-&lt;p&gt;两个最值得看的字段：&lt;/p&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;Seq/Ack&lt;/strong&gt;：能看出丢包（重复 ACK）、重传（同一 Seq 出现两次）。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;Flags&lt;/strong&gt;：&lt;code&gt;SYN&lt;/code&gt; 建连、&lt;code&gt;SYN,ACK&lt;/code&gt; 回应、&lt;code&gt;RST&lt;/code&gt; 拒绝或中断、&lt;code&gt;FIN&lt;/code&gt; 正常关闭。看到 &lt;code&gt;RST&lt;/code&gt; 就是硬拒绝，是最快的判断。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h2 id="加密了还能看什么"&gt;加密了还能看什么
-&lt;/h2&gt;&lt;p&gt;TLS 之后看不到 HTTP 内容，但仍能看到：&lt;/p&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;SNI&lt;/strong&gt;：ClientHello 里的域名，知道访问了哪个站&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;证书&lt;/strong&gt;：CN、签发者、有效期&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;握手版本与套件&lt;/strong&gt;：判断客户端老不老&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;流量特征&lt;/strong&gt;：上下行大小、时序，可做指纹&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;这也是为什么&amp;quot;上 HTTPS 就安全&amp;quot;是错的——元数据泄露一样能画像。&lt;/p&gt;
-&lt;h2 id="常见误区"&gt;常见误区
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;&amp;ldquo;解包要写脚本&amp;rdquo;&lt;/strong&gt;：Wireshark 点开就是解包结果，脚本只在批量处理时用（tshark）。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;&amp;ldquo;看到乱码就是加密&amp;rdquo;&lt;/strong&gt;：也可能是字符集不对（gbk/utf-8），先看 Content-Type。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;&amp;ldquo;重组出来的顺序一定对&amp;rdquo;&lt;/strong&gt;：乱序、重传会让文本错位，看 Seq 才准。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088119/" &gt;数据包封装&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088113/" &gt;OSI 七层与 TCP/IP&lt;/a&gt;&lt;/p&gt;</description></item></channel></rss>
+&lt;p&gt;Wireshark 里就是那个分层树：&lt;code&gt;Frame → Ethernet II → Internet Protocol → Transmission Control Protocol → HTTP&lt;/code&gt;，每行点开都是字段值。&lt;/p&gt;</description></item></channel></rss>

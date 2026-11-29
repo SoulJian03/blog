@@ -1,68 +1,6 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>接口测试 on SoulJian</title><link>https://www.souljian.cn/tags/%E6%8E%A5%E5%8F%A3%E6%B5%8B%E8%AF%95/</link><description>Recent content in 接口测试 on SoulJian</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 22:50:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/%E6%8E%A5%E5%8F%A3%E6%B5%8B%E8%AF%95/index.xml" rel="self" type="application/rss+xml"/><item><title>API 安全测试：从 Swagger 泄露到越权批量</title><link>https://www.souljian.cn/p/751088153/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088153/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="api-和-web-测试最大的差别"&gt;API 和 Web 测试最大的差别
-&lt;/h2&gt;&lt;p&gt;Web 靠页面和表单，API 靠接口清单和参数。&lt;strong&gt;先拿到接口清单，测试才有方向。&lt;/strong&gt;&lt;/p&gt;
-&lt;h2 id="六个必查点"&gt;六个必查点
-&lt;/h2&gt;&lt;table&gt;
-&lt;thead&gt;
-&lt;tr&gt;
-&lt;th&gt;检查项&lt;/th&gt;
-&lt;th&gt;怎么查&lt;/th&gt;
-&lt;th&gt;常见结果&lt;/th&gt;
-&lt;/tr&gt;
-&lt;/thead&gt;
-&lt;tbody&gt;
-&lt;tr&gt;
-&lt;td&gt;文档泄露&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;/swagger-ui.html&lt;/code&gt;、&lt;code&gt;/v2/api-docs&lt;/code&gt;、&lt;code&gt;/openapi.json&lt;/code&gt;、&lt;code&gt;/actuator&lt;/code&gt;&lt;/td&gt;
-&lt;td&gt;接口和参数直接摊开&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;认证方式&lt;/td&gt;
-&lt;td&gt;去掉 token 重放、用过期 token、换 &lt;code&gt;X-API-Key&lt;/code&gt;&lt;/td&gt;
-&lt;td&gt;有些接口压根没鉴权&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;越权&lt;/td&gt;
-&lt;td&gt;两个账号互换 ID / 改 role 参数&lt;/td&gt;
-&lt;td&gt;水平与垂直越权&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;速率限制&lt;/td&gt;
-&lt;td&gt;对登录、短信、查询接口高频请求&lt;/td&gt;
-&lt;td&gt;无限制就代表可爆破、可拖数据&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;批量接口&lt;/td&gt;
-&lt;td&gt;一次传多个 ID，看是否只校验第一个&lt;/td&gt;
-&lt;td&gt;越权放大器&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;参数污染&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;?id=1&amp;amp;id=2&lt;/code&gt;、JSON 里重复键&lt;/td&gt;
-&lt;td&gt;后端取第一个还是最后一个不一致&lt;/td&gt;
-&lt;/tr&gt;
-&lt;/tbody&gt;
-&lt;/table&gt;
-&lt;h2 id="graphql-的两个专属问题"&gt;GraphQL 的两个专属问题
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;内省开启&lt;/strong&gt;：&lt;code&gt;{__schema{types{name}}}&lt;/code&gt; 能列出全部类型和字段，等于免费文档。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;查询深度不限&lt;/strong&gt;：嵌套查询可以把服务端打瘫（DoS），也能绕过字段级权限读到敏感字段。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h2 id="文档泄露是最省力的一步"&gt;文档泄露是最省力的一步
-&lt;/h2&gt;&lt;p&gt;Spring Boot 项目里这几条几乎必试：&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;/v2/api-docs
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;/v3/api-docs
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;/swagger-resources
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;/swagger-ui/index.html
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;/actuator/env （可能带配置和口令）&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;拿到接口清单后，把管理类接口（&lt;code&gt;/admin&lt;/code&gt;、&lt;code&gt;/internal&lt;/code&gt;、&lt;code&gt;/export&lt;/code&gt;）挑出来重点测，比全量扫效率高得多。&lt;/p&gt;
-&lt;h2 id="常见误解"&gt;常见误解
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;「API 用 HTTPS 就安全」&lt;/strong&gt;：加密只防窃听，接口本身的鉴权才是关键。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;「前端没调用的接口不存在」&lt;/strong&gt;：旧版本接口、调试接口大量留在线上。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;「限速只是防 DDoS」&lt;/strong&gt;：没有限速，短信轰炸、验证码爆破、数据爬取全都成立。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088131/" &gt;业务逻辑漏洞&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088155/" &gt;JWT 安全&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088138/" &gt;越权与 IDOR&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088226/" &gt;OAuth2 授权码模式&lt;/a&gt;&lt;/p&gt;</description></item><item><title>小程序渗透测试实战（全流程）</title><link>https://www.souljian.cn/p/751088106/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088106/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;/h2&gt;&lt;p&gt;Web 靠页面和表单，API 靠接口清单和参数。&lt;strong&gt;先拿到接口清单，测试才有方向。&lt;/strong&gt;&lt;/p&gt;</description></item><item><title>小程序渗透测试实战（全流程）</title><link>https://www.souljian.cn/p/751088106/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088106/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="一小程序渗透测试流程图"&gt;一、小程序渗透测试流程图
 &lt;/h2&gt;&lt;img src="https://www.souljian.cn/img/miniprogram-pentest.svg" alt="小程序渗透测试全流程：抓包配置 → 协议分析 → 接口测试 → 反编译 → 业务逻辑"&gt;
 &lt;h2 id="二六步测试流程"&gt;二、六步测试流程
@@ -127,5 +65,4 @@
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;修复建议
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;整改复查&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
 &lt;h2 id="三小结"&gt;三、小结
-&lt;/h2&gt;&lt;p&gt;小程序渗透的核心是&lt;strong&gt;接口 + 业务逻辑&lt;/strong&gt;。接口测试关注越权和注入，反编译关注硬编码凭据，业务逻辑关注权限和支付。抓包是第一关，证书固定绕过是关键。&lt;/p&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088101/" &gt;渗透思路&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088139/" &gt;一次授权渗透测试的完整流程&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088189/" &gt;输入框怎么测&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088188/" &gt;登录窗口怎么测&lt;/a&gt;&lt;/p&gt;</description></item></channel></rss>
+&lt;/h2&gt;&lt;p&gt;小程序渗透的核心是&lt;strong&gt;接口 + 业务逻辑&lt;/strong&gt;。接口测试关注越权和注入，反编译关注硬编码凭据，业务逻辑关注权限和支付。抓包是第一关，证书固定绕过是关键。&lt;/p&gt;</description></item></channel></rss>

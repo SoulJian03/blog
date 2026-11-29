@@ -22,34 +22,4 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;p&gt;这个「漏洞」不是代码缺陷，是 2011 年源码包被人植入后门后流传出去的。&lt;strong&gt;只有 2.3.4 这一个版本受影响&lt;/strong&gt;，官方仓库里的包是干净的。&lt;/p&gt;
-&lt;h2 id="怎么判版本"&gt;怎么判版本
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;nc -nv target &lt;span class="m"&gt;21&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 或者登录后看 banner&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;banner 里出现 &lt;code&gt;220 (vsFTPd 2.3.4)&lt;/code&gt; 就确认了。看不到 banner 就用 &lt;code&gt;nmap -sV -p 21 target&lt;/code&gt; 做指纹。&lt;/p&gt;
-&lt;h2 id="触发方式与原理"&gt;触发方式与原理
-&lt;/h2&gt;&lt;p&gt;后门逻辑：用户名里包含 &lt;code&gt;:)&lt;/code&gt; 时，服务端会在 &lt;strong&gt;6200 端口&lt;/strong&gt;起一个监听，并把 shell 绑上去。&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 1. 用带笑脸的用户名登录（密码随意）&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;nc -nv target &lt;span class="m"&gt;21&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 2. 连 6200&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;nc -nv target &lt;span class="m"&gt;6200&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;连上 6200 直接是 root shell，因为 vsftpd 通常以 root 启动。&lt;/p&gt;
-&lt;p&gt;&lt;strong&gt;验证只做 &lt;code&gt;id&lt;/code&gt; 这一条命令&lt;/strong&gt;，别在客户环境里执行其他操作，也别留文件。&lt;/p&gt;
-&lt;h2 id="打不通怎么查"&gt;打不通怎么查
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;banner 不是 2.3.4&lt;/strong&gt;：确实没有这个后门，收手。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;21 连不上&lt;/strong&gt;：FTP 没开或被防火墙拦，先确认端口。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;6200 连不上&lt;/strong&gt;：后门没被触发（用户名没带 &lt;code&gt;:)&lt;/code&gt;），或 6200 被安全组封了（后门起了但外部访问不到）。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;登录被拒&lt;/strong&gt;：服务器可能关了匿名登录，但后门触发不依赖登录成功，用户名发出去就够。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h2 id="修复"&gt;修复
-&lt;/h2&gt;&lt;p&gt;升级到任意新版本即可，这个问题早在 2011 年就被修掉了。生产环境还要做三件事：&lt;/p&gt;
-&lt;ol&gt;
-&lt;li&gt;别用网上来路不明的源码包装 FTP 服务&lt;/li&gt;
-&lt;li&gt;校验安装包的哈希/签名&lt;/li&gt;
-&lt;li&gt;FTP 本身就该淘汰，换 SFTP 或对象存储&lt;/li&gt;
-&lt;/ol&gt;
-&lt;h2 id="一条延伸"&gt;一条延伸
-&lt;/h2&gt;&lt;p&gt;这个案例的价值不在漏洞本身，而在于提醒：&lt;strong&gt;供应链投毒比代码漏洞更致命&lt;/strong&gt;。装完服务后 &lt;code&gt;ps&lt;/code&gt;、&lt;code&gt;ss -antp&lt;/code&gt; 看一眼有没有莫名多出来的监听端口，比打补丁更能发现问题。&lt;/p&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088164/" &gt;永恒之蓝漏洞复现&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088136/" &gt;Redis 未授权&lt;/a&gt;&lt;/p&gt;</description></item></channel></rss>
+&lt;p&gt;这个「漏洞」不是代码缺陷，是 2011 年源码包被人植入后门后流传出去的。&lt;strong&gt;只有 2.3.4 这一个版本受影响&lt;/strong&gt;，官方仓库里的包是干净的。&lt;/p&gt;</description></item></channel></rss>

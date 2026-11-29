@@ -30,53 +30,7 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;p&gt;关键点：&lt;strong&gt;漏洞本质不是&amp;quot;文件读取&amp;quot;，而是&amp;quot;Tomcat 信任了直连 AJP 的人&amp;quot;&lt;/strong&gt;。如果 AJP 端口只对前置的 httpd 开放，这条链就不成立。&lt;/p&gt;
-&lt;h2 id="先拿到工具"&gt;先拿到工具
-&lt;/h2&gt;&lt;p&gt;&lt;code&gt;ajpShooter.py&lt;/code&gt; &lt;strong&gt;不是系统自带的，也不是 Burp/MSF 附带的&lt;/strong&gt;，得自己去仓库取：&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;git clone https://github.com/00theway/Ghostcat-CNVD-2020-10487
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nb"&gt;cd&lt;/span&gt; Ghostcat-CNVD-2020-10487
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;python3 ajpShooter.py -h &lt;span class="c1"&gt;# 看参数，只用标准库，不需要 pip 装东西&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;仓库地址：&lt;a class="link" href="https://github.com/00theway/Ghostcat-CNVD-2020-10487" target="_blank" rel="noopener"
-&gt;github.com/00theway/Ghostcat-CNVD-2020-10487&lt;/a&gt;&lt;/p&gt;
-&lt;h2 id="最小验证请求"&gt;最小验证请求
-&lt;/h2&gt;&lt;p&gt;证明&amp;quot;存在&amp;quot;只需要读到应用内的文件，不需要往下走到命令执行（工具的 &lt;code&gt;read&lt;/code&gt; 模式就是干这个）：&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;python3 ajpShooter.py http://target:8080 &lt;span class="m"&gt;8009&lt;/span&gt; /WEB-INF/web.xml read&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;四个位置参数依次是：&lt;strong&gt;站点 URL（带 http:// 和端口，多应用部署时带上 context path，如 &lt;code&gt;http://target:8080/demo/&lt;/code&gt;）&lt;/strong&gt;、&lt;strong&gt;AJP 端口&lt;/strong&gt;、&lt;strong&gt;要读的文件路径&lt;/strong&gt;、&lt;strong&gt;&lt;code&gt;read&lt;/code&gt; 模式&lt;/strong&gt;。AJP 不在目标 IP 上时用 &lt;code&gt;--ajp-ip&lt;/code&gt; 单独指定。&lt;/p&gt;
-&lt;p&gt;判断依据：返回体里出现 &lt;code&gt;web-app&lt;/code&gt;、&lt;code&gt;servlet-mapping&lt;/code&gt; 这类 XML 结构，说明文件确实被读出来了。读到文件就已经成立，&lt;code&gt;eval&lt;/code&gt; 模式（把文件当 JSP 执行）不在本文范围，也不要在这里试。&lt;/p&gt;
-&lt;h2 id="只有-metasploit-时"&gt;只有 Metasploit 时
-&lt;/h2&gt;&lt;p&gt;MSF 自带同名模块，不用 clone 脚本：&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;msfconsole
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;use auxiliary/admin/http/tomcat/ghostcat
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;show actions &lt;span class="c1"&gt;# 选择读取动作&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nb"&gt;set&lt;/span&gt; RHOSTS target
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nb"&gt;set&lt;/span&gt; RPORT &lt;span class="m"&gt;8080&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;run&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;模块的具体选项用 &lt;code&gt;show options&lt;/code&gt; 看，AJP 端口和要读的文件各是一个单独参数。读取结果同样以能否看到 &lt;code&gt;WEB-INF&lt;/code&gt; 下的 XML 结构为准。&lt;/p&gt;
-&lt;p&gt;用 curl 打 8009 不会有正常响应——AJP 不是 HTTP 协议，硬发 HTTP 只会拿到空包或连接被关，&lt;strong&gt;别拿这个结果当&amp;quot;不存在&amp;quot;&lt;/strong&gt;。想先确认端口是不是 AJP，用 &lt;code&gt;nc -vz target 8009&lt;/code&gt; 确认可达即可，协议判别交给上面两个工具。&lt;/p&gt;
-&lt;h2 id="复现步骤"&gt;复现步骤
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;确认 8009 从外部可达：&lt;code&gt;nc -vz target 8009&lt;/code&gt;；能连通且返回不是立即 RST。&lt;/li&gt;
-&lt;li&gt;确认目标运行的是 Tomcat：访问 8080 看 Server 头、错误页样式、&lt;code&gt;/docs&lt;/code&gt; 是否存在。&lt;/li&gt;
-&lt;li&gt;用上面的工具指定&amp;quot;HTTP 端口 + AJP 端口 + 目标文件&amp;quot;读取 &lt;code&gt;WEB-INF/web.xml&lt;/code&gt;。&lt;/li&gt;
-&lt;li&gt;记录读到的上下文路径（&lt;code&gt;servlet-context&lt;/code&gt; 参数对应哪个应用），换其他应用路径各读一次确认范围。&lt;/li&gt;
-&lt;li&gt;到此为止，写下&amp;quot;可读任意文件、范围包含 X 个应用&amp;quot;，交付即完成。&lt;/li&gt;
-&lt;/ol&gt;
-&lt;h2 id="打不通怎么查按可能性从高到低"&gt;打不通怎么查（按可能性从高到低）
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;&lt;strong&gt;AJP 没开或不在 8009&lt;/strong&gt;：看 &lt;code&gt;server.xml&lt;/code&gt; 里有没有 &lt;code&gt;protocol=&amp;quot;AJP/1.3&amp;quot;&lt;/code&gt; 的 &lt;code&gt;Connector&lt;/code&gt;，端口是否被改过。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;端口只对内网/前置机开放&lt;/strong&gt;：从你所在的位置 &lt;code&gt;nc&lt;/code&gt; 不通，但从同网段通，说明是网络边界限制，不是漏洞不存在。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;9.0.31 之后的老版本&lt;/strong&gt;：连接器在，但 &lt;code&gt;secretRequired&lt;/code&gt; 默认变成 &lt;code&gt;true&lt;/code&gt;，没有正确 secret 的 AJP 请求被拒。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;前置做了白名单或防火墙&lt;/strong&gt;：AJP 流量不是 HTTP，多数 WAF 不解析，但边界防火墙按端口拦截是有效的。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;打到了错误的上下文&lt;/strong&gt;：多应用部署时 &lt;code&gt;servlet-context&lt;/code&gt; 写错会读到 404 或空，逐个应用试一次。&lt;/li&gt;
-&lt;/ol&gt;
-&lt;h2 id="影响与修复"&gt;影响与修复
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;不需要 AJP 就用最彻底的方式&lt;/strong&gt;：从 &lt;code&gt;server.xml&lt;/code&gt; 注释掉整个 AJP &lt;code&gt;Connector&lt;/code&gt;，重启。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;必须保留 AJP&lt;/strong&gt;（前面挂 httpd）：升级到 9.0.31 / 8.5.51 / 7.0.100 以上；同时显式配置 &lt;code&gt;secretRequired=&amp;quot;true&amp;quot;&lt;/code&gt; 与一致的 &lt;code&gt;secret&lt;/code&gt;，并把 &lt;code&gt;address&lt;/code&gt; 绑到前置机的地址，不要留 &lt;code&gt;0.0.0.0&lt;/code&gt;。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;边界收口&lt;/strong&gt;：8009 只允许前置代理 IP 访问，其余一律拒绝。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;检测视角&lt;/strong&gt;：8009 出现非前置机的连接、AJP 报文里 &lt;code&gt;req_attribute&lt;/code&gt; 携带异常路径、访问 &lt;code&gt;WEB-INF&lt;/code&gt; 或 &lt;code&gt;META-INF&lt;/code&gt; 的记录，都是值得查的信号。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088193/" &gt;Nacos 未授权&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088186/" &gt;Log4j2 复现&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088181/" &gt;用友 NC 常见入口&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088127/" &gt;Jenkins 未授权&lt;/a&gt;&lt;/p&gt;</description></item><item><title>Spring4Shell-CVE-2022-22965复现</title><link>https://www.souljian.cn/p/751088170/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088170/</guid><description>&lt;p&gt;&lt;strong&gt;文中命令仅用于自有环境或已获授权的系统，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;关键点：&lt;strong&gt;漏洞本质不是&amp;quot;文件读取&amp;quot;，而是&amp;quot;Tomcat 信任了直连 AJP 的人&amp;quot;&lt;/strong&gt;。如果 AJP 端口只对前置的 httpd 开放，这条链就不成立。&lt;/p&gt;</description></item><item><title>Spring4Shell-CVE-2022-22965复现</title><link>https://www.souljian.cn/p/751088170/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088170/</guid><description>&lt;p&gt;&lt;strong&gt;文中命令仅用于自有环境或已获授权的系统，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="一spring4shell-利用链"&gt;一、Spring4Shell 利用链
 &lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;① 发现 Spring Boot → ② 确认版本/JDK/Tomcat → ③ class.module.classLoader 绑定链 → ④ 改写日志配置写入 JSP → ⑤ 访问触发 → ⑥ RCE&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
 &lt;h2 id="二漏洞信息"&gt;二、漏洞信息
@@ -99,5 +53,4 @@
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;或打官方补丁
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;WAF 拦截 ${ 表达式&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
 &lt;h2 id="五小结"&gt;五、小结
-&lt;/h2&gt;&lt;p&gt;Spring4Shell 是 Spring Framework 的远程代码执行漏洞。&lt;strong&gt;升级补丁&lt;/strong&gt;是唯一有效的防御手段。&lt;/p&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/spring-family-overview/" &gt;Spring家族漏洞速览&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088171/" &gt;Spring Cloud Gateway&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088159/" &gt;Spring Boot Actuator&lt;/a&gt;&lt;/p&gt;</description></item></channel></rss>
+&lt;/h2&gt;&lt;p&gt;Spring4Shell 是 Spring Framework 的远程代码执行漏洞。&lt;strong&gt;升级补丁&lt;/strong&gt;是唯一有效的防御手段。&lt;/p&gt;</description></item></channel></rss>

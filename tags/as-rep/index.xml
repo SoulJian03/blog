@@ -1,36 +1,3 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>AS-REP on SoulJian</title><link>https://www.souljian.cn/tags/as-rep/</link><description>Recent content in AS-REP on SoulJian</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 23:50:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/as-rep/index.xml" rel="self" type="application/rss+xml"/><item><title>Kerberoasting 与 AS-REP Roasting：普通域用户就能发起的域攻击</title><link>https://www.souljian.cn/p/751088150/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088150/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="为什么这两种特别值得看"&gt;为什么这两种特别值得看
-&lt;/h2&gt;&lt;p&gt;它们&lt;strong&gt;不需要域管权限&lt;/strong&gt;，一个普通域用户就能发起，而且爆破在本地离线做，DC 上看不到爆破过程。护网里非常常见。&lt;/p&gt;
-&lt;h2 id="kerberoasting"&gt;Kerberoasting
-&lt;/h2&gt;&lt;p&gt;原理：任何域用户都能请求某个 SPN 的服务票据（TGS），而 TGS 的一部分用&lt;strong&gt;服务账号的哈希加密&lt;/strong&gt;。把票据拿回来离线爆破，就能还原服务账号口令。&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;1. 枚举带 SPN 的账号（服务账号几乎都有）
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;2. 请求这些 SPN 的 TGS
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;3. 导出票据，用 hashcat 离线跑字典&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;关键在于：&lt;strong&gt;服务账号往往长期不换口令，而且经常是域管&lt;/strong&gt;，所以成功率高、收益大。&lt;/p&gt;
-&lt;p&gt;检测：4769 事件里 &lt;code&gt;Ticket Encryption Type&lt;/code&gt; 为 RC4（0x17）的请求激增。现代域控默认 AES，出现 RC4 就是可疑信号。&lt;/p&gt;
-&lt;h2 id="as-rep-roasting"&gt;AS-REP Roasting
-&lt;/h2&gt;&lt;p&gt;原理：账号如果关了「需要预认证」，任何人可以直接请求它的 AS-REP，而 AS-REP 的一部分用该账号哈希加密，于是能离线爆破。&lt;/p&gt;
-&lt;p&gt;前提很明确：&lt;strong&gt;目标账号这个属性被勾上了&lt;/strong&gt;（默认是关的，只有历史遗留账号才会开）。&lt;/p&gt;
-&lt;p&gt;检测：4768 事件里预认证标志为「未要求」，且同一来源对多个账号请求。&lt;/p&gt;
-&lt;h2 id="打不通怎么查"&gt;打不通怎么查
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;拿不到 TGS&lt;/strong&gt;：账号没有 SPN，或 SPN 拼错（最常见）&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;爆破不出&lt;/strong&gt;：口令足够强，或票据用 AES 加密（成本高得多）&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;没有可用账号&lt;/strong&gt;：AS-REP 依赖那个属性，默认关闭&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;请求被封&lt;/strong&gt;：DC 有限速，或触发了 4769 告警&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h2 id="防御"&gt;防御
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;服务账号用 &lt;strong&gt;gMSA&lt;/strong&gt;，口令自动轮换，爆出来也没用&lt;/li&gt;
-&lt;li&gt;服务账号&lt;strong&gt;不给域管权限&lt;/strong&gt;，最小权限&lt;/li&gt;
-&lt;li&gt;别关「需要预认证」，那是 AS-REP 的唯一入口&lt;/li&gt;
-&lt;li&gt;监控 4769 里的 RC4 请求与异常量&lt;/li&gt;
-&lt;li&gt;定期审计「带 SPN 且长期未改口令」的账号&lt;/li&gt;
-&lt;/ol&gt;
-&lt;h2 id="常见误解"&gt;常见误解
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;「需要域管才能打」：恰恰相反，普通域用户就够，这正是它危险的原因。&lt;/li&gt;
-&lt;li&gt;「爆破在 DC 上会留痕」：爆破是离线的，DC 只看到请求了票据。&lt;/li&gt;
-&lt;li&gt;「改了服务账号口令就安全」：仍允许 RC4 的话，下次照样能爆。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088166/" &gt;黄金票据、白银票据与 DCSync&lt;/a&gt;&lt;/p&gt;</description></item></channel></rss>
+&lt;/h2&gt;&lt;p&gt;它们&lt;strong&gt;不需要域管权限&lt;/strong&gt;，一个普通域用户就能发起，而且爆破在本地离线做，DC 上看不到爆破过程。护网里非常常见。&lt;/p&gt;</description></item></channel></rss>

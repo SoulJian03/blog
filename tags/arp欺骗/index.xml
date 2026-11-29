@@ -1,34 +1,3 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>ARP欺骗 on SoulJian</title><link>https://www.souljian.cn/tags/arp%E6%AC%BA%E9%AA%97/</link><description>Recent content in ARP欺骗 on SoulJian</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Sat, 28 Nov 2026 21:10:00 +0800</lastBuildDate><atom:link href="https://www.souljian.cn/tags/arp%E6%AC%BA%E9%AA%97/index.xml" rel="self" type="application/rss+xml"/><item><title>ARP 协议：它解决什么，为什么能被欺骗</title><link>https://www.souljian.cn/p/751088229/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088229/</guid><description>&lt;p&gt;&lt;strong&gt;文中命令仅用于自有环境或已获授权的系统，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="它解决什么问题"&gt;它解决什么问题
-&lt;/h2&gt;&lt;p&gt;IP 包要在以太网里发出去，必须知道对方的 MAC 地址。ARP 就是&amp;quot;已知 IP，求 MAC&amp;quot;的协议，工作在二层，不跨网段。&lt;/p&gt;
-&lt;h2 id="工作过程"&gt;工作过程
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;主机 A 要发包给 &lt;code&gt;192.168.1.10&lt;/code&gt;，查本地 ARP 缓存，没有记录。&lt;/li&gt;
-&lt;li&gt;A 广播 ARP 请求：&lt;code&gt;谁是 192.168.1.10？请告诉 192.168.1.1（我的 MAC）&lt;/code&gt;。&lt;/li&gt;
-&lt;li&gt;目标单播回应自己的 MAC。&lt;/li&gt;
-&lt;li&gt;A 把 &lt;code&gt;IP → MAC&lt;/code&gt; 写进缓存，默认存活几分钟。&lt;/li&gt;
-&lt;/ol&gt;
-&lt;p&gt;关键点：&lt;strong&gt;ARP 请求是广播、应答是单播，而且协议本身没有任何认证&lt;/strong&gt;。谁先答、答得对不对，A 都信。&lt;/p&gt;
-&lt;h2 id="怎么看"&gt;怎么看
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;arp -a &lt;span class="c1"&gt;# Windows / macOS&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;ip neigh show &lt;span class="c1"&gt;# Linux&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;arping -I eth0 192.168.1.1 &lt;span class="c1"&gt;# 主动发 ARP 探测&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;缓存表里的 MAC 如果是网关的、但和网关真实 MAC 不一致，就要怀疑被欺骗。&lt;/p&gt;
-&lt;h2 id="arp-欺骗为什么能成"&gt;ARP 欺骗为什么能成
-&lt;/h2&gt;&lt;p&gt;攻击者持续发伪造的 ARP 应答：&amp;quot;&lt;code&gt;192.168.1.1&lt;/code&gt;（网关）的 MAC 是我&amp;quot;。受害者的缓存被覆盖，去网关的流量就全进了攻击者机器。&lt;/p&gt;
-&lt;p&gt;后果：同网段流量可被嗅探、可被篡改（中间人）、可被断网（把 MAC 指到一个不存在的地址）。&lt;/p&gt;
-&lt;p&gt;这就是为什么&lt;strong&gt;同网段就是信任边界&lt;/strong&gt;——在同一个广播域里，ARP 没有防线。&lt;/p&gt;
-&lt;h2 id="三种防御按有效性排"&gt;三种防御（按有效性排）
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;&lt;strong&gt;静态 ARP 绑定&lt;/strong&gt;：关键服务器和网关手工绑定 MAC。有效，但维护成本高，机器一换网卡就断。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;交换机端口安全 + DHCP Snooping + ARP 防护&lt;/strong&gt;：在接入交换机上限制每端口 MAC 数量、校验 ARP 报文合法性。这是企业网的标准做法。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;VLAN 隔离&lt;/strong&gt;：把大网段拆小，缩小广播域。数据库、运维网段单独 VLAN，是最根本的。&lt;/li&gt;
-&lt;/ol&gt;
-&lt;p&gt;终端侧装 ARP 防火墙软件属于&amp;quot;聊胜于无&amp;quot;，攻击者换个发包频率就绕过去了。&lt;/p&gt;
-&lt;h2 id="常见误解"&gt;常见误解
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;&amp;ldquo;ARP 只在内网，不关我事&amp;rdquo;&lt;/strong&gt;：内网横向第一步就是 ARP 欺骗嗅探，护网里天天见。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;&amp;ldquo;加了 VLAN 就安全了&amp;rdquo;&lt;/strong&gt;：同 VLAN 内照样能骗，VLAN 只是缩小范围。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;&amp;ldquo;交换机能看到 ARP 异常&amp;rdquo;&lt;/strong&gt;：普通交换机不看内容，得靠专门的 ARP 防护或流量镜像分析。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088237/" &gt;端口是什么&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088232/" &gt;DHCP 协议&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088236/" &gt;IP 数据报字段&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088240/" &gt;常见端口与默认服务一览&lt;/a&gt;&lt;/p&gt;</description></item></channel></rss>
+&lt;/h2&gt;&lt;p&gt;IP 包要在以太网里发出去，必须知道对方的 MAC 地址。ARP 就是&amp;quot;已知 IP，求 MAC&amp;quot;的协议，工作在二层，不跨网段。&lt;/p&gt;</description></item></channel></rss>

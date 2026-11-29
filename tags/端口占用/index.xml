@@ -111,26 +111,4 @@
 &lt;li&gt;&lt;code&gt;FD&lt;/code&gt; 列带 &lt;code&gt;u&lt;/code&gt; 是读写打开，带 &lt;code&gt;w&lt;/code&gt; 是只写；名字后面挂 &lt;code&gt;(deleted)&lt;/code&gt; 说明文件已被删除但句柄还占着。&lt;/li&gt;
 &lt;li&gt;同一进程出现 IPv4 与 IPv6 两行属正常双栈监听，不是两个服务。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;p&gt;&lt;strong&gt;应急视角&lt;/strong&gt;：拿到一个可疑端口，按这个顺序往下走。&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;lsof -nP -i:4444 &lt;span class="c1"&gt;# 1. 谁在监听&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;lsof -p &amp;lt;PID&amp;gt; &lt;span class="c1"&gt;# 2. 这个进程还开了哪些文件、连了哪些地址&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;ls -l /proc/&amp;lt;PID&amp;gt;/exe &lt;span class="c1"&gt;# 3. 可执行文件的真实路径（Linux）&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;lsof +L1 &lt;span class="p"&gt;|&lt;/span&gt; grep -i &lt;span class="s2"&gt;&amp;#34;&amp;lt;PID&amp;gt;&amp;#34;&lt;/span&gt; &lt;span class="c1"&gt;# 4. 有没有&amp;#34;已删除但仍被占用&amp;#34;的文件（常见于木马删除自身）&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;cp /proc/&amp;lt;PID&amp;gt;/exe /tmp/evidence.bin &lt;span class="c1"&gt;# 5. 杀之前先留证&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;第 4 步是最容易漏的：木马跑起来后把自身文件删掉，&lt;code&gt;ls&lt;/code&gt; 看不到，&lt;code&gt;lsof +L1&lt;/code&gt; 能看到它占着一个 &lt;code&gt;(deleted)&lt;/code&gt; 的句柄。&lt;/p&gt;
-&lt;h2 id="五个坑"&gt;五个坑
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;&lt;strong&gt;不加 &lt;code&gt;-n -P&lt;/code&gt;&lt;/strong&gt;：主机名反解会把一条命令卡成十几秒，还可能因为 DNS 不通直接挂住。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;普通用户看不到别人的进程&lt;/strong&gt;：只看到自己那一半，误判成&amp;quot;没有异常&amp;quot;。应急时用 root 重跑。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;容器里看不到宿主机进程&lt;/strong&gt;：容器内的 lsof 只有容器自己的 PID 命名空间，需要到宿主机执行。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;&lt;code&gt;-i&lt;/code&gt; 不同时匹配 UDP&lt;/strong&gt;：只写 &lt;code&gt;-i&lt;/code&gt; 会包含 UDP，但要精确到某个协议得写 &lt;code&gt;-iTCP&lt;/code&gt; / &lt;code&gt;-iUDP&lt;/code&gt;。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;macOS 和 Linux 输出字段不同&lt;/strong&gt;：macOS 没有 &lt;code&gt;/proc&lt;/code&gt;，&lt;code&gt;DEVICE&lt;/code&gt; 列是一串地址；Linux 上是设备号。照抄别人的命令时注意。&lt;/li&gt;
-&lt;/ol&gt;
-&lt;h2 id="什么时候别用它"&gt;什么时候别用它
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;只想看端口和进程对应关系：&lt;code&gt;ss -lntp&lt;/code&gt;（Linux）更快，不用装额外包&lt;/li&gt;
-&lt;li&gt;想看流量内容：&lt;code&gt;tcpdump&lt;/code&gt;，lsof 只看连接不看数据&lt;/li&gt;
-&lt;li&gt;想查端口是不是被防火墙挡了：去看 &lt;code&gt;iptables -L&lt;/code&gt; / &lt;code&gt;nft list ruleset&lt;/code&gt;，lsof 只能告诉你本机有没有在听&lt;/li&gt;
-&lt;/ul&gt;
-&lt;!-- 说明：本文监听端口输出为本机实跑，已删去无关行 --&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088144/" &gt;nc 用法与参数速查&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088120/" &gt;tcpdump 用法与过滤语法速查&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088207/" &gt;fping 用法&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088115/" &gt;nmap 用法与参数速查&lt;/a&gt;&lt;/p&gt;</description></item></channel></rss>
+&lt;p&gt;&lt;strong&gt;应急视角&lt;/strong&gt;：拿到一个可疑端口，按这个顺序往下走。&lt;/p&gt;</description></item></channel></rss>

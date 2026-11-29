@@ -27,28 +27,4 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;p&gt;&lt;strong&gt;别一上来就 &lt;code&gt;apt-key del&lt;/code&gt; 乱删&lt;/strong&gt;。先看是哪个仓库、哪把 key：&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;apt update 2&amp;gt;&lt;span class="p"&gt;&amp;amp;&lt;/span&gt;&lt;span class="m"&gt;1&lt;/span&gt; &lt;span class="p"&gt;|&lt;/span&gt; grep -E &lt;span class="s2"&gt;&amp;#34;NO_PUBKEY|KEYEXPIRED|EXPKEYSIG&amp;#34;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;h2 id="修法一装官方-keyring推荐2026-年后-apt-key-已弃用"&gt;修法一：装官方 keyring（推荐，2026 年后 apt-key 已弃用）
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;wget https://http.kali.org/kali/pool/main/k/kali-archive-keyring/kali-archive-keyring_2024.1_all.deb
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;sudo dpkg -i kali-archive-keyring_2024.1_all.deb
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;sudo apt update&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;新版 Kali 用 &lt;code&gt;/usr/share/keyrings/&lt;/code&gt; 下的 keyring 文件，sources.list 里写成：&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;deb [signed-by=/usr/share/keyrings/kali-archive-keyring.gpg] http://http.kali.org/kali kali-rolling main contrib non-free non-free-firmware&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;h2 id="修法二手工导入老版本适用"&gt;修法二：手工导入（老版本适用）
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;sudo curl -fsSL https://archive.kali.org/archive-key.asc &lt;span class="p"&gt;|&lt;/span&gt; sudo gpg --dearmor -o /usr/share/keyrings/kali-archive-keyring.gpg&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;h2 id="修法三只删某一把坏-key"&gt;修法三：只删某一把坏 key
-&lt;/h2&gt;&lt;p&gt;先列出当前 key：&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;sudo apt-key list &lt;span class="c1"&gt;# 老版本&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;gpg --list-keys --keyid-format LONG &lt;span class="c1"&gt;# 新版本看 keyring&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;拿到后 8 位 ID 后删掉再导入：&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;sudo apt-key del 1234ABCD&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;h2 id="三个坑"&gt;三个坑
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;&lt;strong&gt;&lt;code&gt;apt-key&lt;/code&gt; 在 Debian 12/Kali 2023+ 已废弃&lt;/strong&gt;，能跑但会告警，新写法是 &lt;code&gt;signed-by&lt;/code&gt;。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;换了国内镜像后 key 不对&lt;/strong&gt;：镜像同步了包但 keyring 是旧的，重装 keyring 即可。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;时间不对也会报密钥无效&lt;/strong&gt;：系统时钟漂到未来，会误判过期，先 &lt;code&gt;date&lt;/code&gt; 看一眼。&lt;/li&gt;
-&lt;/ol&gt;
-&lt;h2 id="判断是否修好"&gt;判断是否修好
-&lt;/h2&gt;&lt;p&gt;&lt;code&gt;apt update&lt;/code&gt; 结尾没有 &lt;code&gt;W:&lt;/code&gt; 和 &lt;code&gt;E:&lt;/code&gt;，且 &lt;code&gt;apt list --upgradable&lt;/code&gt; 能正常列出更新，就算好了。&lt;/p&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088213/" &gt;Kali 换国内源&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088208/" &gt;scp 用法与参数速查&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088212/" &gt;Linux 服务器加固清单&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088206/" &gt;Prometheus + Grafana&lt;/a&gt;&lt;/p&gt;</description></item></channel></rss>
+&lt;p&gt;&lt;strong&gt;别一上来就 &lt;code&gt;apt-key del&lt;/code&gt; 乱删&lt;/strong&gt;。先看是哪个仓库、哪把 key：&lt;/p&gt;</description></item></channel></rss>

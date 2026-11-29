@@ -31,63 +31,7 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;p&gt;&lt;strong&gt;构建机是整条链上最值钱的一台机器&lt;/strong&gt;：它同时拥有代码读取权限和部署权限，且通常没有任何人盯着。&lt;/p&gt;
-&lt;h2 id="构建机上的四个高价值目标"&gt;构建机上的四个高价值目标
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;&lt;strong&gt;环境变量&lt;/strong&gt;：云 AK、数据库口令、镜像仓库密码，绝大多数流水线都放在这里。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;Runner 的注册 token&lt;/strong&gt;：能注册新 Runner，等于能接入任意构建任务。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;共享缓存&lt;/strong&gt;：&lt;code&gt;~/.m2&lt;/code&gt;、&lt;code&gt;node_modules&lt;/code&gt;、Docker layer cache，可被投毒影响其他项目。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;SSH 私钥 / kubeconfig&lt;/strong&gt;：部署到服务器的凭据。&lt;/li&gt;
-&lt;/ol&gt;
-&lt;h2 id="三条常见利用路径"&gt;三条常见利用路径
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;PR 触发型&lt;/strong&gt;：向公开仓库提 PR，让 CI 在构建机上执行你的脚本（&lt;code&gt;pull_request_target&lt;/code&gt; 配置不当时最危险）。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;依赖投毒&lt;/strong&gt;：发布同名包到公共源（typosquatting），或利用依赖混淆（内部包名在公网可注册）。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;制品覆盖&lt;/strong&gt;：制品库允许匿名上传，覆盖一个已发布的版本号。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h2 id="判断与最小验证"&gt;判断与最小验证
-&lt;/h2&gt;&lt;p&gt;只读检查就能判断大半：&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;git log --all -S &lt;span class="s2"&gt;&amp;#34;AKID&amp;#34;&lt;/span&gt; &lt;span class="c1"&gt;# 历史里的硬编码密钥&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;gitlab-ci.yml 里是否 printenv &lt;span class="c1"&gt;# 是否打印全部环境变量&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;对流水线文件的检查重点：&lt;strong&gt;是否把密钥写进 &lt;code&gt;echo&lt;/code&gt;、是否允许 fork 的 PR 拿到 secrets、&lt;code&gt;script&lt;/code&gt; 段是否可被仓库内容注入&lt;/strong&gt;。&lt;/p&gt;
-&lt;h2 id="加固清单"&gt;加固清单
-&lt;/h2&gt;&lt;table&gt;
-&lt;thead&gt;
-&lt;tr&gt;
-&lt;th&gt;项&lt;/th&gt;
-&lt;th&gt;做法&lt;/th&gt;
-&lt;/tr&gt;
-&lt;/thead&gt;
-&lt;tbody&gt;
-&lt;tr&gt;
-&lt;td&gt;密钥&lt;/td&gt;
-&lt;td&gt;用 OIDC 短时凭据或 Vault 注入，禁止明文环境变量&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;权限&lt;/td&gt;
-&lt;td&gt;Runner 按项目隔离，禁止共享 Runner 跑多项目&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;PR&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;pull_request_target&lt;/code&gt; 不 checkout 不可信代码，secrets 不对 fork 开放&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;依赖&lt;/td&gt;
-&lt;td&gt;锁定版本 + 私有源优先，内部包名在公网占位&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;制品&lt;/td&gt;
-&lt;td&gt;制品库开启鉴权，版本不可覆盖，加签名校验&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;审计&lt;/td&gt;
-&lt;td&gt;构建日志与制品哈希留存，可追溯&amp;quot;这个包是谁构建的&amp;quot;&lt;/td&gt;
-&lt;/tr&gt;
-&lt;/tbody&gt;
-&lt;/table&gt;
-&lt;p&gt;最后一条最容易被忽略：出事之后，能不能回答&amp;quot;&lt;strong&gt;线上这个镜像对应哪次提交、哪台机器构建的&lt;/strong&gt;&amp;quot;，决定了你能不能定位。&lt;/p&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088322/" &gt;云 AK/SK 泄露&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088325/" &gt;容器逃逸五条路&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088127/" &gt;Jenkins 未授权&lt;/a&gt;&lt;/p&gt;
-&lt;img src="https://www.souljian.cn/img/cicd-supply-chain.svg" alt="CI/CD 四个环节与各自的信任边界"&gt;</description></item><item><title>对象存储公共桶：读权限是怎么被打开的</title><link>https://www.souljian.cn/p/751088323/</link><pubDate>Sat, 28 Nov 2026 23:15:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088323/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有云账号或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;构建机是整条链上最值钱的一台机器&lt;/strong&gt;：它同时拥有代码读取权限和部署权限，且通常没有任何人盯着。&lt;/p&gt;</description></item><item><title>对象存储公共桶：读权限是怎么被打开的</title><link>https://www.souljian.cn/p/751088323/</link><pubDate>Sat, 28 Nov 2026 23:15:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088323/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有云账号或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="四种成因"&gt;四种成因
 &lt;/h2&gt;&lt;table&gt;
 &lt;thead&gt;
@@ -115,58 +59,7 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;p&gt;最常见的是第一种，其次是第二种——批量上传脚本给所有对象加了公共读。&lt;/p&gt;
-&lt;h2 id="怎么判断"&gt;怎么判断
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;列桶&lt;/strong&gt;：&lt;code&gt;ListBuckets&lt;/code&gt; 成功说明 AK 有效，且能看到桶名（桶名本身就常暴露业务信息）。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;读对象&lt;/strong&gt;：直接构造 &lt;code&gt;https://&amp;lt;bucket&amp;gt;.&amp;lt;endpoint&amp;gt;/&amp;lt;key&amp;gt;&lt;/code&gt; 访问，返回 200 就是公共读。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;看目录&lt;/strong&gt;：多数控制台支持 &lt;code&gt;list-objects&lt;/code&gt;，能列出前缀下的所有 key——这比猜文件名有用得多。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;授权评估里只做&amp;quot;能否列出、能否读到第一个对象&amp;quot;，不做批量下载。&lt;/p&gt;
-&lt;h2 id="公共桶真正危险的地方"&gt;公共桶真正危险的地方
-&lt;/h2&gt;&lt;p&gt;不是&amp;quot;文件被看到&amp;quot;，而是&lt;strong&gt;桶里常常放着不该放的东西&lt;/strong&gt;：&lt;/p&gt;
-&lt;ul&gt;
-&lt;li&gt;数据库备份（&lt;code&gt;.sql&lt;/code&gt;、&lt;code&gt;.bak&lt;/code&gt;）&lt;/li&gt;
-&lt;li&gt;日志归档（含内网 IP、账号、token）&lt;/li&gt;
-&lt;li&gt;用户上传的证件照、合同&lt;/li&gt;
-&lt;li&gt;前端源码与配置文件（含其他服务的密钥）&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;所以发现公共桶之后的正确动作是&lt;strong&gt;按 key 前缀抽样判断内容类型&lt;/strong&gt;，而不是下载全量。&lt;/p&gt;
-&lt;h2 id="自查清单"&gt;自查清单
-&lt;/h2&gt;&lt;table&gt;
-&lt;thead&gt;
-&lt;tr&gt;
-&lt;th&gt;检查&lt;/th&gt;
-&lt;th&gt;做法&lt;/th&gt;
-&lt;/tr&gt;
-&lt;/thead&gt;
-&lt;tbody&gt;
-&lt;tr&gt;
-&lt;td&gt;桶 ACL&lt;/td&gt;
-&lt;td&gt;控制台逐个看&amp;quot;读写权限&amp;quot;，公共读写要单独审批&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;对象 ACL&lt;/td&gt;
-&lt;td&gt;用脚本抽样比对桶 ACL 与对象 ACL 是否一致&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;签名 URL&lt;/td&gt;
-&lt;td&gt;有效期是否过长（&amp;gt;7 天）、是否被写进前端代码&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;历史遗留&lt;/td&gt;
-&lt;td&gt;老桶、测试桶、按项目临时建的桶最容易漏&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;日志敏感&lt;/td&gt;
-&lt;td&gt;日志桶是否被误设公共读&lt;/td&gt;
-&lt;/tr&gt;
-&lt;/tbody&gt;
-&lt;/table&gt;
-&lt;h2 id="修法与注意点"&gt;修法与注意点
-&lt;/h2&gt;&lt;p&gt;把桶改回私有之前，先确认&lt;strong&gt;哪些业务在用公共 URL&lt;/strong&gt;：静态站点的图片、CDN 回源、第三方回调。直接改会导致线上图片 404。&lt;/p&gt;
-&lt;p&gt;正确顺序是：&lt;strong&gt;先统计访问来源 → 把静态资源迁到 CDN 或专用公共桶 → 再关掉业务桶的公共读&lt;/strong&gt;。&lt;/p&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088322/" &gt;云 AK/SK 泄露&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088324/" &gt;云 metadata SSRF&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088204/" &gt;Docker 与 K8s 的暴露面&lt;/a&gt;&lt;/p&gt;</description></item><item><title>容器逃逸五条路：从特权容器到 docker.sock</title><link>https://www.souljian.cn/p/751088325/</link><pubDate>Sat, 28 Nov 2026 23:15:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088325/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;最常见的是第一种，其次是第二种——批量上传脚本给所有对象加了公共读。&lt;/p&gt;</description></item><item><title>容器逃逸五条路：从特权容器到 docker.sock</title><link>https://www.souljian.cn/p/751088325/</link><pubDate>Sat, 28 Nov 2026 23:15:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088325/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="五条路按出现频率排"&gt;五条路，按出现频率排
 &lt;/h2&gt;&lt;table&gt;
 &lt;thead&gt;
@@ -204,35 +97,7 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;p&gt;核心认知：&lt;strong&gt;逃逸几乎都不是&amp;quot;容器漏洞&amp;quot;，而是&amp;quot;给多了权限&amp;quot;&lt;/strong&gt;。Docker 默认的隔离在配置正确时相当可靠，出问题的都是加了特权、挂了 socket、或挂载了宿主机目录。&lt;/p&gt;
-&lt;h2 id="逐条判定与利用要点"&gt;逐条判定与利用要点
-&lt;/h2&gt;&lt;p&gt;&lt;strong&gt;1. docker.sock&lt;/strong&gt;&lt;/p&gt;
-&lt;p&gt;容器内执行 &lt;code&gt;docker ps&lt;/code&gt; 成功，就等于拿到了宿主机 Docker 的控制权。典型利用：起一个挂载宿主机 &lt;code&gt;/&lt;/code&gt; 的特权容器，chroot 进去。&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;docker run -v /:/host --privileged -it alpine chroot /host sh&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;&lt;strong&gt;2. 特权容器&lt;/strong&gt;&lt;/p&gt;
-&lt;p&gt;&lt;code&gt;--privileged&lt;/code&gt; 相当于关掉了大部分隔离。检查 &lt;code&gt;/dev&lt;/code&gt; 下是否出现宿主机磁盘（&lt;code&gt;/dev/sda&lt;/code&gt;），有的话直接挂载读取。&lt;/p&gt;
-&lt;p&gt;&lt;strong&gt;3. Capability&lt;/strong&gt;&lt;/p&gt;
-&lt;p&gt;&lt;code&gt;CAP_SYS_ADMIN&lt;/code&gt; 可以做 &lt;code&gt;mount&lt;/code&gt;、&lt;code&gt;cgroup release_agent&lt;/code&gt; 逃逸；&lt;code&gt;CAP_DAC_READ_SEARCH&lt;/code&gt; 可配合 &lt;code&gt;cap_dac_read_search&lt;/code&gt; 读任意文件。&lt;code&gt;capsh --print&lt;/code&gt; 里出现这些就值得试。&lt;/p&gt;
-&lt;p&gt;&lt;strong&gt;4. 宿主机挂载&lt;/strong&gt;&lt;/p&gt;
-&lt;p&gt;&lt;code&gt;mount | grep -E &amp;quot;/host|/root|/etc&amp;quot;&lt;/code&gt;。挂到 &lt;code&gt;/etc&lt;/code&gt; 就能改宿主机的 cron、SSH 配置。&lt;/p&gt;
-&lt;p&gt;&lt;strong&gt;5. 内核漏洞&lt;/strong&gt;&lt;/p&gt;
-&lt;p&gt;Dirty Pipe（CVE-2022-0847）、cgroup v1 的 &lt;code&gt;release_agent&lt;/code&gt;、&lt;code&gt;overlayfs&lt;/code&gt; 相关 CVE。这一类依赖具体内核版本，先 &lt;code&gt;uname -r&lt;/code&gt; 再查。&lt;/p&gt;
-&lt;h2 id="k8s-侧的三个额外入口"&gt;K8s 侧的三个额外入口
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;&lt;code&gt;hostPath&lt;/code&gt; 挂载&lt;/strong&gt;：Pod 定义里挂了宿主机路径。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;&lt;code&gt;hostNetwork: true&lt;/code&gt; + &lt;code&gt;hostPID: true&lt;/code&gt;&lt;/strong&gt;：能直接看到宿主机进程、抓宿主机流量。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;ServiceAccount Token 过权&lt;/strong&gt;：&lt;code&gt;/var/run/secrets/kubernetes.io/serviceaccount/token&lt;/code&gt; 能调 API Server 且 RBAC 过宽。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h2 id="修复清单"&gt;修复清单
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;不挂 &lt;code&gt;docker.sock&lt;/code&gt;；需要管控就用专用 sidecar 或 API 网关。&lt;/li&gt;
-&lt;li&gt;禁用 &lt;code&gt;--privileged&lt;/code&gt;，按需 &lt;code&gt;--cap-add&lt;/code&gt; 单项能力。&lt;/li&gt;
-&lt;li&gt;只挂必要的目录，且用只读挂载。&lt;/li&gt;
-&lt;li&gt;宿主机及时打内核补丁，K8s 限制 &lt;code&gt;hostPath&lt;/code&gt; 白名单。&lt;/li&gt;
-&lt;li&gt;用 &lt;code&gt;docker bench&lt;/code&gt; / &lt;code&gt;kube-bench&lt;/code&gt; 做基线核查。&lt;/li&gt;
-&lt;/ol&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088204/" &gt;Docker 与 K8s 的暴露面&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088117/" &gt;Linux 提权：SUID、内核漏洞与 Docker 逃逸&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088326/" &gt;CI/CD 供应链&lt;/a&gt;&lt;/p&gt;
-&lt;img src="https://www.souljian.cn/img/container-escape.svg" alt="容器逃逸五条路径与对应判定"&gt;</description></item><item><title>云 AK/SK 泄露：一对密钥能撬开多大范围</title><link>https://www.souljian.cn/p/751088322/</link><pubDate>Sat, 28 Nov 2026 23:15:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088322/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有云账号或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;核心认知：&lt;strong&gt;逃逸几乎都不是&amp;quot;容器漏洞&amp;quot;，而是&amp;quot;给多了权限&amp;quot;&lt;/strong&gt;。Docker 默认的隔离在配置正确时相当可靠，出问题的都是加了特权、挂了 socket、或挂载了宿主机目录。&lt;/p&gt;</description></item><item><title>云 AK/SK 泄露：一对密钥能撬开多大范围</title><link>https://www.souljian.cn/p/751088322/</link><pubDate>Sat, 28 Nov 2026 23:15:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088322/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有云账号或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="泄露从哪来"&gt;泄露从哪来
 &lt;/h2&gt;&lt;table&gt;
 &lt;thead&gt;
@@ -260,148 +125,9 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;p&gt;前两类占绝大多数。&lt;code&gt;git log -S &amp;quot;LTAI&amp;quot;&lt;/code&gt; 这类历史遍历，比翻当前代码有效得多。&lt;/p&gt;
-&lt;h2 id="拿到之后先做三件事别急着动手"&gt;拿到之后先做三件事，别急着动手
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;&lt;strong&gt;判断是子账号还是主账号&lt;/strong&gt;：主账号 AK 往往能管理整个云账号下所有资源；子账号受 RAM 策略限制。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;判断权限范围&lt;/strong&gt;：调用 STS 的 &lt;code&gt;GetCallerIdentity&lt;/code&gt;，能返回账号 ID 与身份类型。这一步是只读的。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;找边界&lt;/strong&gt;：ECS、OSS、RDS、SLB、函数计算各自独立授权，一对 AK 可能只能操作其中一类。&lt;/li&gt;
-&lt;/ol&gt;
-&lt;h2 id="常见的高价值动作"&gt;常见的高价值动作
-&lt;/h2&gt;&lt;table&gt;
-&lt;thead&gt;
-&lt;tr&gt;
-&lt;th&gt;目标&lt;/th&gt;
-&lt;th&gt;判断方式&lt;/th&gt;
-&lt;/tr&gt;
-&lt;/thead&gt;
-&lt;tbody&gt;
-&lt;tr&gt;
-&lt;td&gt;OSS 桶&lt;/td&gt;
-&lt;td&gt;列桶、读对象（见 &lt;a class="link" href="https://www.souljian.cn/p/751088323/" &gt;对象存储公共桶&lt;/a&gt;）&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;ECS 实例&lt;/td&gt;
-&lt;td&gt;查实例列表、看可否重置密码/下发命令&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;RDS&lt;/td&gt;
-&lt;td&gt;查白名单、看可否改配置&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;函数计算&lt;/td&gt;
-&lt;td&gt;读函数代码与环境变量（常含数据库口令）&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;工单/日志服务&lt;/td&gt;
-&lt;td&gt;读历史操作记录，反推其他凭据&lt;/td&gt;
-&lt;/tr&gt;
-&lt;/tbody&gt;
-&lt;/table&gt;
-&lt;p&gt;函数计算和日志服务经常被忽略，但里面的环境变量往往比主机更值钱。&lt;/p&gt;
-&lt;h2 id="止血清单发现泄露后按顺序做"&gt;止血清单（发现泄露后按顺序做）
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;&lt;strong&gt;先禁用再轮换&lt;/strong&gt;：直接删 AK 会让业务中断，先 &lt;code&gt;Disable&lt;/code&gt;，观察一天确认没有在用的调用。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;查调用来源&lt;/strong&gt;：云审计日志里看这对 AK 最近 7 天从哪些 IP 调用过，判断是否已被使用。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;清历史&lt;/strong&gt;：&lt;code&gt;git filter-repo&lt;/code&gt; 重写历史并强制推送，同时通知所有克隆过的协作者重新拉取。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;加限制&lt;/strong&gt;：给新 AK 绑定 IP 白名单、缩小 RAM 权限、开启 MFA 保护的敏感操作。&lt;/li&gt;
-&lt;/ol&gt;
-&lt;h2 id="防守侧的最小闭环"&gt;防守侧的最小闭环
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;代码提交前扫密钥（&lt;code&gt;gitleaks&lt;/code&gt;、&lt;code&gt;trufflehog&lt;/code&gt;），CI 里做阻断。&lt;/li&gt;
-&lt;li&gt;所有长期密钥收敛到 KMS/Secrets Manager，业务侧只拿临时凭据。&lt;/li&gt;
-&lt;li&gt;云审计日志接入监控，规则：&lt;strong&gt;同一 AK 从新 IP 调用且涉及敏感 API&lt;/strong&gt;。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088323/" &gt;对象存储公共桶&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088326/" &gt;CI/CD 供应链&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088324/" &gt;云 metadata SSRF&lt;/a&gt;&lt;/p&gt;
-&lt;img src="https://www.souljian.cn/img/cloud-ak-leak-chain.svg" alt="云 AK 泄露后的侦察与止血链路"&gt;
-&lt;blockquote&gt;
-&lt;p&gt;工具出处：&lt;a class="link" href="https://github.com/gitleaks/gitleaks" target="_blank" rel="noopener"
-&gt;gitleaks&lt;/a&gt; · &lt;a class="link" href="https://github.com/trufflesecurity/trufflehog" target="_blank" rel="noopener"
-&gt;trufflehog&lt;/a&gt;&lt;/p&gt;
-&lt;/blockquote&gt;</description></item><item><title>云 metadata SSRF：169.254.169.254 这条链怎么成立</title><link>https://www.souljian.cn/p/751088324/</link><pubDate>Sat, 28 Nov 2026 23:15:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088324/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;前两类占绝大多数。&lt;code&gt;git log -S &amp;quot;LTAI&amp;quot;&lt;/code&gt; 这类历史遍历，比翻当前代码有效得多。&lt;/p&gt;</description></item><item><title>云 metadata SSRF：169.254.169.254 这条链怎么成立</title><link>https://www.souljian.cn/p/751088324/</link><pubDate>Sat, 28 Nov 2026 23:15:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088324/</guid><description>&lt;p&gt;&lt;strong&gt;只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
 &lt;h2 id="它是什么"&gt;它是什么
-&lt;/h2&gt;&lt;p&gt;云厂商给每个实例一个内部地址（常见 &lt;code&gt;169.254.169.254&lt;/code&gt;），实例里的程序可以不带凭据访问，用来取&lt;strong&gt;实例角色凭据、临时 AK、用户数据&lt;/strong&gt;。设计初衷是方便，代价是：&lt;strong&gt;任何能发起 HTTP 请求的地方，都能读到它&lt;/strong&gt;。&lt;/p&gt;
-&lt;h2 id="各家的差异"&gt;各家的差异
-&lt;/h2&gt;&lt;table&gt;
-&lt;thead&gt;
-&lt;tr&gt;
-&lt;th&gt;环境&lt;/th&gt;
-&lt;th&gt;路径&lt;/th&gt;
-&lt;th&gt;拿到什么&lt;/th&gt;
-&lt;/tr&gt;
-&lt;/thead&gt;
-&lt;tbody&gt;
-&lt;tr&gt;
-&lt;td&gt;AWS EC2 (IMDSv1)&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;/latest/meta-data/iam/security-credentials/&amp;lt;role&amp;gt;&lt;/code&gt;&lt;/td&gt;
-&lt;td&gt;临时 AK/SK + token&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;AWS EC2 (IMDSv2)&lt;/td&gt;
-&lt;td&gt;需先 PUT 取 token，再带 header 请求&lt;/td&gt;
-&lt;td&gt;同上，但需要能自定义请求头&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;阿里云 ECS&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;/latest/meta-data/&lt;/code&gt; 与 &lt;code&gt;/latest/user-data&lt;/code&gt;&lt;/td&gt;
-&lt;td&gt;实例信息，部分场景含角色凭据&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;腾讯云 CVM&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;/latest/meta-data/&lt;/code&gt;&lt;/td&gt;
-&lt;td&gt;实例信息&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;华为云 ECS&lt;/td&gt;
-&lt;td&gt;&lt;code&gt;/openstack/latest/meta_data.json&lt;/code&gt;&lt;/td&gt;
-&lt;td&gt;实例信息&lt;/td&gt;
-&lt;/tr&gt;
-&lt;/tbody&gt;
-&lt;/table&gt;
-&lt;p&gt;关键差别：&lt;strong&gt;IMDSv1 一个 GET 就够，IMDSv2 要求先拿 token&lt;/strong&gt;。所以很多&amp;quot;SSRF 打 metadata&amp;quot;的 exp 在 IMDSv2 环境里失效，不是思路错，是版本不同。&lt;/p&gt;
-&lt;h2 id="从-ssrf-到凭据的三步"&gt;从 SSRF 到凭据的三步
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;&lt;strong&gt;确认能出网到内网地址&lt;/strong&gt;：&lt;code&gt;http://169.254.169.254/latest/meta-data/&lt;/code&gt; 返回目录列表即成立。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;枚举角色名&lt;/strong&gt;：访问 &lt;code&gt;.../iam/security-credentials/&lt;/code&gt; 会返回角色名列表。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;取凭据&lt;/strong&gt;：拼上角色名，返回 JSON 里含 &lt;code&gt;AccessKeyId&lt;/code&gt;、&lt;code&gt;SecretAccessKey&lt;/code&gt;、&lt;code&gt;Token&lt;/code&gt;。&lt;/li&gt;
-&lt;/ol&gt;
-&lt;p&gt;拿到临时凭据后，按 &lt;a class="link" href="https://www.souljian.cn/p/751088322/" &gt;云 AK/SK 泄露&lt;/a&gt; 的流程判断权限范围。&lt;/p&gt;
-&lt;h2 id="常见绕过与限制"&gt;常见绕过与限制
-&lt;/h2&gt;&lt;table&gt;
-&lt;thead&gt;
-&lt;tr&gt;
-&lt;th&gt;限制&lt;/th&gt;
-&lt;th&gt;绕过思路&lt;/th&gt;
-&lt;/tr&gt;
-&lt;/thead&gt;
-&lt;tbody&gt;
-&lt;tr&gt;
-&lt;td&gt;只允许 http 协议&lt;/td&gt;
-&lt;td&gt;用 &lt;code&gt;gopher&lt;/code&gt; 构造原始请求（见 &lt;a class="link" href="https://www.souljian.cn/p/751088187/" &gt;SSRF 打 Redis&lt;/a&gt;）&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;域名黑名单&lt;/td&gt;
-&lt;td&gt;用 IP 直连、八进制/十六进制 IP、&lt;code&gt;[::]&lt;/code&gt; 写法&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;只允许特定域名&lt;/td&gt;
-&lt;td&gt;DNS 重绑定（自建 DNS 先解析到白名单域名再指向内网）&lt;/td&gt;
-&lt;/tr&gt;
-&lt;tr&gt;
-&lt;td&gt;IMDSv2&lt;/td&gt;
-&lt;td&gt;需要能控制请求方法与 header，多数 SSRF 做不到&lt;/td&gt;
-&lt;/tr&gt;
-&lt;/tbody&gt;
-&lt;/table&gt;
-&lt;h2 id="防守侧怎么做"&gt;防守侧怎么做
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;强制 IMDSv2&lt;/strong&gt;：AWS 可通过实例元数据选项设置 &lt;code&gt;HttpTokens=required&lt;/code&gt;，这是最有效的一招。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;限制实例角色权限&lt;/strong&gt;：元数据里的凭据权限 = 实例角色权限。角色只给最小范围，泄露的损失就有限。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;出网管控&lt;/strong&gt;：业务容器/实例不应能直连 &lt;code&gt;169.254.169.254&lt;/code&gt;，在出口做限制。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;检测&lt;/strong&gt;：内网流量里出现对 &lt;code&gt;169.254.169.254&lt;/code&gt; 的访问，且来源是 Web 应用进程，直接告警。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088171/" &gt;SSRF深入实战&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088187/" &gt;SSRF 打 Redis&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088322/" &gt;云 AK/SK 泄露&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088323/" &gt;对象存储公共桶&lt;/a&gt;&lt;/p&gt;
-&lt;img src="https://www.souljian.cn/img/metadata-ssrf-chain.svg" alt="SSRF 打云 metadata 的三步链路"&gt;</description></item><item><title>Docker 与 K8s 的暴露面：2375、10250、6443 与镜像仓库</title><link>https://www.souljian.cn/p/751088204/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088204/</guid><description>&lt;h2 id="先按端口认资产"&gt;先按端口认资产
+&lt;/h2&gt;&lt;p&gt;云厂商给每个实例一个内部地址（常见 &lt;code&gt;169.254.169.254&lt;/code&gt;），实例里的程序可以不带凭据访问，用来取&lt;strong&gt;实例角色凭据、临时 AK、用户数据&lt;/strong&gt;。设计初衷是方便，代价是：&lt;strong&gt;任何能发起 HTTP 请求的地方，都能读到它&lt;/strong&gt;。&lt;/p&gt;</description></item><item><title>Docker 与 K8s 的暴露面：2375、10250、6443 与镜像仓库</title><link>https://www.souljian.cn/p/751088204/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/751088204/</guid><description>&lt;h2 id="先按端口认资产"&gt;先按端口认资产
 &lt;/h2&gt;&lt;p&gt;容器环境的暴露面和传统主机完全不同，先记这张表：&lt;/p&gt;
 &lt;table&gt;
 &lt;thead&gt;
@@ -444,45 +170,7 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;p&gt;扫描时 &lt;code&gt;nmap -p 2375,2376,10250,10255,6443,2379,5000&lt;/code&gt; 一把梭，命中率取决于对方有没有把集群暴露到公网。&lt;/p&gt;
-&lt;h2 id="2375-为什么等于-root"&gt;2375 为什么等于 root
-&lt;/h2&gt;&lt;p&gt;Docker API 没开 TLS 认证时，能调 API 就等于有宿主机 root：&lt;/p&gt;
-&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 只做只读验证&lt;/span&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;curl -s http://target:2375/version
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;curl -s http://target:2375/containers/json&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;能看到版本和容器列表就说明是通的。&lt;strong&gt;再往下一步（起容器挂 / 目录）属于实际入侵，测试环境里也别做，用报告说明风险即可。&lt;/strong&gt;&lt;/p&gt;
-&lt;p&gt;正确做法：&lt;code&gt;dockerd&lt;/code&gt; 只监听 unix socket，或上 TLS + 客户端证书，2375 永远不对外。&lt;/p&gt;
-&lt;h2 id="kubelet-10250-怎么判"&gt;kubelet 10250 怎么判
-&lt;/h2&gt;&lt;p&gt;匿名访问返回 401 是正常的；返回 403 说明匿名关着；能直接访问 &lt;code&gt;/pods&lt;/code&gt; 或 &lt;code&gt;/metrics&lt;/code&gt; 的属于配置错误。拿到 kubelet 的 exec 权限等价于在节点上拿 shell。&lt;/p&gt;
-&lt;p&gt;修复：kubelet 开 &lt;code&gt;--anonymous-auth=false&lt;/code&gt; 和 webhook 认证，10250 只允许控制面访问。&lt;/p&gt;
-&lt;h2 id="apiserver-与-etcd"&gt;apiserver 与 etcd
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;apiserver&lt;/strong&gt;：匿名默认关，但不少集群开了 &lt;code&gt;--anonymous-auth=true&lt;/code&gt; 或发了过宽 RBAC 的 token。判法：&lt;code&gt;curl -k https://target:6443/version&lt;/code&gt;，返回 JSON 就是可达。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;etcd&lt;/strong&gt;：&lt;code&gt;etcdctl --endpoints=http://target:2379 get / --prefix --keys-only&lt;/code&gt; 能列全部 key。有 serviceaccount token 就等于集群管理员。修复：etcd 开客户端证书认证，端口只在内网。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h2 id="镜像和镜像仓库"&gt;镜像和镜像仓库
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;code&gt;docker history&lt;/code&gt; 能看到构建历史里的命令，常带明文密码&lt;/li&gt;
-&lt;li&gt;镜像层里能翻出 &lt;code&gt;.env&lt;/code&gt;、&lt;code&gt;id_rsa&lt;/code&gt;、数据库口令&lt;/li&gt;
-&lt;li&gt;Harbor 默认项目 &lt;code&gt;library&lt;/code&gt; 常是公开的，弱口令进去能拉全部私有镜像&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;自查命令：&lt;code&gt;docker image inspect&lt;/code&gt; + &lt;code&gt;docker history --no-trunc&lt;/code&gt;，把每个镜像过一遍。&lt;/p&gt;
-&lt;h2 id="它不能干什么常见误解"&gt;它不能干什么（常见误解）
-&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;容器不等于虚拟机&lt;/strong&gt;：共享内核，逃逸门槛低，别以为&amp;quot;在容器里就安全&amp;quot;&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;在容器里不等于隔离&lt;/strong&gt;：&lt;code&gt;--privileged&lt;/code&gt;、挂 &lt;code&gt;docker.sock&lt;/code&gt;、挂宿主目录，任一条就等于没隔离&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;K8s 的 NetworkPolicy 不等于防火墙&lt;/strong&gt;：默认不启用，很多集群根本没配&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;镜像扫描器不保证安全&lt;/strong&gt;：它只查已知 CVE，配置错误和硬编码密钥它不管&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h2 id="加固清单能落地的五条"&gt;加固清单（能落地的五条）
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;2375 关掉，只留 unix socket；必须远程就上 TLS 双向认证&lt;/li&gt;
-&lt;li&gt;kubelet 关匿名，10250 只放控制面&lt;/li&gt;
-&lt;li&gt;etcd 开证书认证，绝不暴露公网&lt;/li&gt;
-&lt;li&gt;容器禁止 &lt;code&gt;--privileged&lt;/code&gt;、禁止挂 &lt;code&gt;docker.sock&lt;/code&gt;、禁止挂宿主根目录&lt;/li&gt;
-&lt;li&gt;镜像构建用多阶段，别把 &lt;code&gt;.git&lt;/code&gt;、&lt;code&gt;.env&lt;/code&gt;、构建工具打进最终镜像&lt;/li&gt;
-&lt;/ol&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088151/" &gt;代码审计入门&lt;/a&gt;&lt;/p&gt;</description></item><item><title>SSRF深入实战：利用面与绕过手法</title><link>https://www.souljian.cn/p/ssrf-exploitation-bypass/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/ssrf-exploitation-bypass/</guid><description>&lt;h2 id="一ssrf-原理"&gt;一、SSRF 原理
+&lt;p&gt;扫描时 &lt;code&gt;nmap -p 2375,2376,10250,10255,6443,2379,5000&lt;/code&gt; 一把梭，命中率取决于对方有没有把集群暴露到公网。&lt;/p&gt;</description></item><item><title>SSRF深入实战：利用面与绕过手法</title><link>https://www.souljian.cn/p/ssrf-exploitation-bypass/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/ssrf-exploitation-bypass/</guid><description>&lt;h2 id="一ssrf-原理"&gt;一、SSRF 原理
 &lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;SSRF（Server-Side Request Forgery）：
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;服务器代替用户请求指定的 URL。攻击者控制 URL 参数，
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;让服务器请求内网地址或云元数据。&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
@@ -535,11 +223,4 @@
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;4. 网络层隔离（SSRF 出口在独立子网）
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;5. 云元数据使用 IMDSv2（要求 Token）&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
 &lt;h2 id="七小结"&gt;七、小结
-&lt;/h2&gt;&lt;p&gt;SSRF 的危害不仅在于&amp;quot;探测内网&amp;quot;，更在于&lt;strong&gt;打到内网未授权服务&lt;/strong&gt;（Redis/MQ/K8s API/云元数据）→ Getshell。防御关键是&lt;strong&gt;URL 白名单 + 协议限制 + 网络隔离&lt;/strong&gt;。&lt;/p&gt;
-&lt;h2 id="补充几个容易漏的入口"&gt;补充几个容易漏的入口
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;s3://bucket/file 云存储对象，命中后能读桶内文件
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;HTTP/2 与 h2c 部分组件只对 HTTP/1.1 做校验
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;127.1 / 127.2 127.0.0.1 的短写，绕过黑名单常见
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;gopher://127.0.0.1:6379/_ 直接对 Redis 发原生命令&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;gopher 是 SSRF 里最值钱的协议：它能发任意 TCP 载荷，等于把内网的 Redis、MySQL、FastCGI 都变成可写目标。&lt;/p&gt;
-&lt;p&gt;延伸阅读：&lt;a class="link" href="https://www.souljian.cn/p/751088116/" &gt;CSRF与SSRF入门&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088187/" &gt;SSRF 打 Redis&lt;/a&gt; · &lt;a class="link" href="https://www.souljian.cn/p/751088173/" &gt;XSS 原理&lt;/a&gt;&lt;/p&gt;</description></item></channel></rss>
+&lt;/h2&gt;&lt;p&gt;SSRF 的危害不仅在于&amp;quot;探测内网&amp;quot;，更在于&lt;strong&gt;打到内网未授权服务&lt;/strong&gt;（Redis/MQ/K8s API/云元数据）→ Getshell。防御关键是&lt;strong&gt;URL 白名单 + 协议限制 + 网络隔离&lt;/strong&gt;。&lt;/p&gt;</description></item></channel></rss>
