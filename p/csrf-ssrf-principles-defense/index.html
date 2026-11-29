@@ -1,0 +1,95 @@
+<!doctype html><html lang=zh-cn data-theme=dark><head><script>(function(){try{var e=localStorage.getItem("sj-theme");e!=="light"&&e!=="dark"&&(e="dark"),document.documentElement.dataset.theme=e}catch{document.documentElement.dataset.theme="dark"}})()</script><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>CSRF与SSRF入门（原理对比与防御） · SoulJian</title><meta name=description content="CSRF 与 SSRF 完整对比：原理差异、攻击链、检测方法、防御措施，帮助区分这两个容易混淆的概念。"><link rel=canonical href=https://www.souljian.cn/p/csrf-ssrf-principles-defense/><link rel=stylesheet href=/scss/style.min.e476531cf5f8aa7d567ab44c04c53b6b957924f2ad656810016b84e4c5dad774.css><link rel=preload href=/fonts/inter-latin.woff2 as=font type=font/woff2 crossorigin><link rel="shortcut icon" href=/favicon.png><meta property="og:title" content="CSRF与SSRF入门（原理对比与防御） · SoulJian"><meta property="og:description" content="CSRF 与 SSRF 完整对比：原理差异、攻击链、检测方法、防御措施，帮助区分这两个容易混淆的概念。"><meta property="og:url" content="https://www.souljian.cn/p/csrf-ssrf-principles-defense/"><meta property="og:site_name" content="SoulJian"><meta property="og:type" content="article"><meta property="og:locale" content="zh_CN"><meta property="og:image" content="https://www.souljian.cn/img/og-default.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="article:published_time" content="2026-08-29T14:00:00+08:00"><meta property="article:modified_time" content="2026-08-30T10:00:00+08:00"><meta name=twitter:card content="summary_large_image"><meta name=twitter:title content="CSRF与SSRF入门（原理对比与防御） · SoulJian"><meta name=twitter:description content="CSRF 与 SSRF 完整对比：原理差异、攻击链、检测方法、防御措施，帮助区分这两个容易混淆的概念。"><meta name=twitter:image content="https://www.souljian.cn/img/og-default.png"><script type=application/ld+json>{"@context":"https://schema.org","@type":"TechArticle","articleSection":"漏洞","author":{"@type":"Person","name":"SoulJian","sameAs":["https://github.com/souljian03"],"url":"https://www.souljian.cn/"},"dateModified":"2026-08-30T10:00:00+08:00","datePublished":"2026-08-29T14:00:00+08:00","description":"CSRF 与 SSRF 完整对比：原理差异、攻击链、检测方法、防御措施，帮助区分这两个容易混淆的概念。","headline":"CSRF与SSRF入门（原理对比与防御）","image":"https://www.souljian.cn/img/og-default.png","inLanguage":"zh-CN","keywords":"CSRF,SSRF,伪造请求,Web安全,对比","mainEntityOfPage":{"@id":"https://www.souljian.cn/p/csrf-ssrf-principles-defense/","@type":"WebPage"},"proficiencyLevel":"Expert"}</script><script type=application/ld+json>{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","item":"https://www.souljian.cn/","name":"首页","position":1},{"@type":"ListItem","item":"https://www.souljian.cn/categories/%E6%BC%8F%E6%B4%9E/","name":"漏洞","position":2},{"@type":"ListItem","item":"https://www.souljian.cn/p/csrf-ssrf-principles-defense/","name":"CSRF与SSRF入门（原理对比与防御）","position":3}]}</script></head><body><canvas class=fx-bg id=fxBg aria-hidden=true></canvas>
+<a class=skip-link href=#main>跳到正文</a><header class=topbar id=topbar><div class=topbar__in><a class=brand href=/><img class=brand__av src=/img/avatar_hu_e163622077040a6d.jpg width=28 height=28 alt><span class=brand__txt>
+<span class=brand__n>SoulJian</span>
+<span class=brand__s>安全笔记与产品</span></span></a><nav class=nav aria-label=主导航><a class=nav__a href=/notes/>笔记</a><a class=nav__a href=/work/>作品</a><a class=nav__a href=/commands/>速查</a></nav><div class=topbar__act><button class=kbdbtn type=button id=cmdkOpen aria-label=打开命令面板（全站搜索）>
+<svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+<span class=kbdbtn__t>搜索</span>
+<kbd class=kbdbtn__k>⌘K</kbd>
+</button>
+<button class=iconbtn type=button id=themeToggle aria-label=切换明暗主题>
+<svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><g data-theme-icon="dark"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.4v2.2m0 14.8v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.4 12h2.2m14.8.0h2.2m-17 7.4 1.6-1.6M17.8 6.2l1.6-1.6"/></g><g data-theme-icon="light" hidden=""><path d="M20.5 13.2A8.6 8.6.0 1110.8 3.5a6.8 6.8.0 009.7 9.7z"/></g></svg></button></div></div></header><main id=main tabindex=-1 class=main-single><div class="wrap art__wrap"><article class=art__main><a class=art__back href=/notes/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"/></svg>
+回到笔记</a><div class=art__meta><a class=art__cat href=/categories/%E6%BC%8F%E6%B4%9E/>漏洞</a>
+<span>跨站与请求伪造</span>
+<span class=art__sep>·</span>
+<time datetime=2026-08-29>2026-08-29</time>
+<span class=art__sep>·</span>
+<span>2 分钟</span></div><h1 class=art__title>CSRF与SSRF入门（原理对比与防御）</h1><p class=art__desc>CSRF 与 SSRF 完整对比：原理差异、攻击链、检测方法、防御措施，帮助区分这两个容易混淆的概念。</p><div class=art__tags><a class=art__tag href=/tags/csrf/>CSRF</a>
+<a class=art__tag href=/tags/ssrf/>SSRF</a>
+<a class=art__tag href=/tags/%E4%BC%AA%E9%80%A0%E8%AF%B7%E6%B1%82/>伪造请求</a>
+<a class=art__tag href=/tags/web%E5%AE%89%E5%85%A8/>Web安全</a>
+<a class=art__tag href=/tags/%E5%AF%B9%E6%AF%94/>对比</a></div><details class=tocm><summary class=tocm__sum><span>本篇目录</span>
+<span class=tocm__n>5 节</span></summary><nav class=tocm__list><a class=tocm__link href=#%e4%b8%80csrf-vs-ssrf-%e6%a0%b8%e5%bf%83%e5%8c%ba%e5%88%ab><span class=tocm__no>01</span>
+<span>一、CSRF vs SSRF 核心区别</span>
+</a><a class=tocm__link href=#%e4%ba%8ccsrf-%e6%94%bb%e5%87%bb%e6%b5%81%e7%a8%8b><span class=tocm__no>02</span>
+<span>二、CSRF 攻击流程</span>
+</a><a class=tocm__link href=#%e4%b8%89ssrf-%e6%94%bb%e5%87%bb%e6%b5%81%e7%a8%8b><span class=tocm__no>03</span>
+<span>三、SSRF 攻击流程</span>
+</a><a class=tocm__link href=#%e5%9b%9b%e9%98%b2%e5%be%a1%e6%8e%aa%e6%96%bd%e5%af%b9%e6%af%94><span class=tocm__no>04</span>
+<span>四、防御措施对比</span>
+</a><a class=tocm__link href=#%e4%ba%94%e5%b0%8f%e7%bb%93><span class=tocm__no>05</span>
+<span>五、小结</span></a></nav></details><div class=prose id=prose><h2 id=一csrf-vs-ssrf-核心区别>一、CSRF vs SSRF 核心区别</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>CSRF（Cross-Site Request Forgery）：
+</span></span><span class=line><span class=cl>  受害者浏览器 → 被攻击的服务器
+</span></span><span class=line><span class=cl>  攻击者利用受害者的身份发起请求
+</span></span><span class=line><span class=cl>
+</span></span><span class=line><span class=cl>SSRF（Server-Side Request Forgery）：
+</span></span><span class=line><span class=cl>  被攻击的服务器 → 攻击者指定的目标（内网）
+</span></span><span class=line><span class=cl>  攻击者利用服务器代理请求内网资源</span></span></code></pre></div></figure><h2 id=二csrf-攻击流程>二、CSRF 攻击流程</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=ln> 1</span><span class=cl>第 1 步：受害者登录目标网站（浏览器持有 Session Cookie）
+</span></span><span class=line><span class=ln> 2</span><span class=cl>第 2 步：攻击者构造恶意页面，包含跨站请求
+</span></span><span class=line><span class=ln> 3</span><span class=cl>第 3 步：受害者访问恶意页面
+</span></span><span class=line><span class=ln> 4</span><span class=cl>第 4 步：浏览器自动携带 Cookie 发起请求
+</span></span><span class=line><span class=ln> 5</span><span class=cl>第 5 步：服务器认为请求来自已登录用户 → 执行操作
+</span></span><span class=line><span class=ln> 6</span><span class=cl>
+</span></span><span class=line><span class=ln> 7</span><span class=cl>Payload 示例：
+</span></span><span class=line><span class=ln> 8</span><span class=cl>  &lt;img src=&#34;https://bank.com/transfer?to=hacker&amp;amount=10000&#34;&gt;
+</span></span><span class=line><span class=ln> 9</span><span class=cl>  &lt;form action=&#34;https://bank.com/transfer&#34; method=&#34;POST&#34;&gt;
+</span></span><span class=line><span class=ln>10</span><span class=cl>    &lt;input name=&#34;to&#34; value=&#34;hacker&#34;&gt;
+</span></span><span class=line><span class=ln>11</span><span class=cl>    &lt;input name=&#34;amount&#34; value=&#34;10000&#34;&gt;
+</span></span><span class=line><span class=ln>12</span><span class=cl>  &lt;/form&gt;</span></span></code></pre></div></figure><h2 id=三ssrf-攻击流程>三、SSRF 攻击流程</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=ln>1</span><span class=cl>第 1 步：找到 URL 参数/图片抓取接口
+</span></span><span class=line><span class=ln>2</span><span class=cl>第 2 步：让服务器请求内网地址
+</span></span><span class=line><span class=ln>3</span><span class=cl>第 3 步：探测内网服务（Redis/MySQL/K8s/云元数据）
+</span></span><span class=line><span class=ln>4</span><span class=cl>第 4 步：利用内网未授权服务
+</span></span><span class=line><span class=ln>5</span><span class=cl>
+</span></span><span class=line><span class=ln>6</span><span class=cl>Payload 示例：
+</span></span><span class=line><span class=ln>7</span><span class=cl>  GET /api?url=http://169.254.169.254/latest/meta-data/
+</span></span><span class=line><span class=ln>8</span><span class=cl>  GET /api?url=gopher://127.0.0.1:6379/_info</span></span></code></pre></div></figure><h2 id=四防御措施对比>四、防御措施对比</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=ln> 1</span><span class=cl>CSRF 防御：
+</span></span><span class=line><span class=ln> 2</span><span class=cl>  ① SameSite Cookie（Lax/Strict）
+</span></span><span class=line><span class=ln> 3</span><span class=cl>  ② CSRF Token（每个请求携带随机 Token）
+</span></span><span class=line><span class=ln> 4</span><span class=cl>  ③ Referer 检查
+</span></span><span class=line><span class=ln> 5</span><span class=cl>  ④ 敏感操作用 POST + Token
+</span></span><span class=line><span class=ln> 6</span><span class=cl>
+</span></span><span class=line><span class=ln> 7</span><span class=cl>SSRF 防御：
+</span></span><span class=line><span class=ln> 8</span><span class=cl>  ① URL 白名单
+</span></span><span class=line><span class=ln> 9</span><span class=cl>  ② 禁用非 http(s) 协议
+</span></span><span class=line><span class=ln>10</span><span class=cl>  ③ 禁止内网 IP
+</span></span><span class=line><span class=ln>11</span><span class=cl>  ④ 网络层隔离</span></span></code></pre></div></figure><h2 id=五小结>五、小结</h2><p>CSRF 利用的是<strong>浏览器自动携带 Cookie</strong> 的机制，SSRF 利用的是<strong>服务器代理请求</strong> 的机制。两者名字相似但原理完全不同，防御方式也完全不同。</p><p>延伸阅读：<a class=link href=/p/ssrf-exploitation-bypass/>SSRF深入实战</a> · <a class=link href=/p/751088191/>XSS 打 CSRF</a> · <a class=link href=/p/751088187/>SSRF 打 Redis</a> · <a class=link href=/p/751088173/>XSS 原理</a></p></div><footer class=art__foot><div class=art__meta2><span class=art__meta2-k>难度</span><span class="badge diff-4">进阶</span></div><div class=art__lic><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
+<span>本站内容仅用于授权测试环境下的安全学习。转载需署名作者并注明出处。</span></div><p class=art__lastmod>最后更新于 2026-08-30 10:00</p><nav class=art__nav aria-label=前后篇><a class=navcard href=/p/dhcp-dora-process-risks/><span class=navcard__d>前一篇</span>
+<span class=navcard__t>DHCP 协议：DORA 四步与三个安全风险</span>
+</a><a class="navcard navcard--next" href=/p/cors-misconfiguration-exploitation/><span class=navcard__d>后一篇</span>
+<span class=navcard__t>CORS 配置错误：什么时候真的能读到别人的数据</span></a></nav></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>5</span></p><nav class=toc__list><a class=toc__link href=#%e4%b8%80csrf-vs-ssrf-%e6%a0%b8%e5%bf%83%e5%8c%ba%e5%88%ab data-toc-target=一csrf-vs-ssrf-核心区别 aria-current=true><span class=toc__no>01</span>
+<span class=toc__txt>一、CSRF vs SSRF 核心区别</span>
+</a><a class=toc__link href=#%e4%ba%8ccsrf-%e6%94%bb%e5%87%bb%e6%b5%81%e7%a8%8b data-toc-target=二csrf-攻击流程><span class=toc__no>02</span>
+<span class=toc__txt>二、CSRF 攻击流程</span>
+</a><a class=toc__link href=#%e4%b8%89ssrf-%e6%94%bb%e5%87%bb%e6%b5%81%e7%a8%8b data-toc-target=三ssrf-攻击流程><span class=toc__no>03</span>
+<span class=toc__txt>三、SSRF 攻击流程</span>
+</a><a class=toc__link href=#%e5%9b%9b%e9%98%b2%e5%be%a1%e6%8e%aa%e6%96%bd%e5%af%b9%e6%af%94 data-toc-target=四防御措施对比><span class=toc__no>04</span>
+<span class=toc__txt>四、防御措施对比</span>
+</a><a class=toc__link href=#%e4%ba%94%e5%b0%8f%e7%bb%93 data-toc-target=五小结><span class=toc__no>05</span>
+<span class=toc__txt>五、小结</span></a></nav></aside></div><footer class=foot><div class=foot__flow aria-hidden=true><span class=foot__flow-line></span></div><div class=foot__in><div class=foot__row><div class=foot__brand><img class=foot__av src=/img/avatar_hu_14e84bd5e4565321.jpg width=36 height=36 alt><div class=foot__brandtxt><p class=foot__n>SoulJian</p><p class=foot__quote>人生所有的痛苦，皆来自于我执</p></div></div><nav class=foot__nav aria-label=页脚导航><a class=foot__link href=/notes/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7A2 2 0 005 5v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/></svg>
+<span>笔记</span>
+</a><a class=foot__link href=/work/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+<span>作品</span>
+</a><a class=foot__link href=/commands/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7 9.5 9.5 12 7 14.5m5.5.5H17"/></svg>
+<span>速查</span>
+</a><a class=foot__link href=/about/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8v9a2 2 0 01-1 1.7l-7 3.8a2 2 0 01-2 0l-7-3.8A2 2 0 013 17V8"/><path d="M3 8l9-5 9 5-9 5z"/><path d="M12 13v9"/></svg>
+<span>关于</span>
+</a><a class=foot__link href=https://github.com/souljian03 target=_blank rel=noopener><svg class="od-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2A10 10 0 008.84 21.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.89 1.53 2.34 1.09 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.56-1.11-4.56-4.95.0-1.09.39-1.99 1.03-2.69-.1-.25-.45-1.27.1-2.65.0.0.84-.27 2.75 1.03a9.5 9.5.0 015 0c1.91-1.3 2.75-1.03 2.75-1.03.55 1.38.2 2.4.1 2.65.64.7 1.03 1.6 1.03 2.69.0 3.85-2.34 4.7-4.57 4.95.36.31.68.92.68 1.85V21c0 .27.18.58.69.48A10 10 0 0012 2z"/></svg>
+<span>GitHub</span></a></nav></div><div class=foot__bar><span class=foot__note>本站内容仅用于授权环境下的安全学习</span>
+<span>© SoulJian</span></div></div></footer></main><script src=/js/main.035e10baba7c64fc4d07a180c34c616bea1f3e81b2afcbd9875d6a5ab1c59d17.js defer></script><script src=/js/bg-fx.6299010a9334581fb3e9934d53651f8d486179a397e38acb1c6012b74c122f6c.js defer></script><script src=/js/toc.8957bc987cf7483a92e08c204965f0d74da8f86fb57a66553f8a82af8b9eb97e.js defer></script><button class=totop type=button id=toTop aria-label=回到顶部>
+<svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+</button><script src=/js/scroll-top.d9a14ec3c667c96163df9d547da573616d1c13a4a9ae87ff52315ccb5f24a2f1.js defer></script><div class=zoombox id=zoombox hidden><img class=zoombox__img id=zoomboxImg alt>
+<button class=zoombox__close id=zoomboxClose type=button aria-label=关闭大图>
+<svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div><script src=/js/figure-zoom.740c4daf7bae16a82a174b021371572f94ab13994151c320657f4043b38d0189.js defer></script><div class=cmdk id=cmdk hidden><div class=cmdk__scrim data-cmdk-close></div><div class=cmdk__panel role=dialog aria-modal=true aria-label=全站搜索><div class=cmdk__head><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+<input class=cmdk__in id=cmdkInput type=text placeholder=搜索笔记、命令、页面… autocomplete=off aria-label=搜索 aria-controls=cmdkList aria-expanded=true role=combobox aria-autocomplete=list>
+<kbd class=cmdk__esc>esc</kbd></div><div class=cmdk__list id=cmdkList role=listbox aria-label=搜索结果></div><div class=cmdk__foot aria-hidden=true><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
+<span><kbd>↵</kbd> 打开</span>
+<span><kbd>esc</kbd> 关闭</span></div></div></div><script src=/js/cmdk.105fa897a4172b86e5f15159f03f9d15b80f3799273169c9719234894df5120a.js defer></script></body></html>
