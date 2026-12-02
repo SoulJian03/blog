@@ -74,14 +74,15 @@
 </span></span><span class=line><span class=cl><span class=c1># 公网VPS 的 8080 → SSH → 内网 10.0.0.5:80</span>
 </span></span><span class=line><span class=cl>
 </span></span><span class=line><span class=cl><span class=c1># 注意：需要跳板机 SSH 配置 GatewayPorts 参数</span>
-</span></span><span class=line><span class=cl>GatewayPorts clientspecified  <span class=c1># 允许绑定非 127.0.0.1</span></span></span></code></pre></div></figure><h2 id=四sshuttle整段子网代理>四、sshuttle：整段子网代理</h2><p>当内网有几十上百台机器需要访问时，逐条 <code>-L</code> 不现实。sshuttle 可以把整段子网路由到本机。</p><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=ln>1</span><span class=cl><span class=c1># 安装（Linux 原生支持）</span>
-</span></span><span class=line><span class=ln>2</span><span class=cl>sudo pip install sshuttle
-</span></span><span class=line><span class=ln>3</span><span class=cl>
-</span></span><span class=line><span class=ln>4</span><span class=cl><span class=c1># 把 10.0.0.0/24 整段子网代理到本机</span>
-</span></span><span class=line><span class=ln>5</span><span class=cl>sshuttle -r user@10.0.0.1 10.0.0.0/24
-</span></span><span class=line><span class=ln>6</span><span class=cl>
-</span></span><span class=line><span class=ln>7</span><span class=cl><span class=c1># 多子网</span>
-</span></span><span class=line><span class=ln>8</span><span class=cl>sshuttle -r user@10.0.0.1 10.0.0.0/24,10.10.0.0/16</span></span></code></pre></div></figure><p><strong>工作原理</strong>：sshuttle 通过 SSH 通道接管 IP 层路由，比 Socks5 更"透明"，不需要每个应用单独配 proxychains。</p><h2 id=五ssh-proxyjump-多级跳板>五、SSH ProxyJump 多级跳板</h2><p>内网多层时，可以用 <code>-J</code>（ProxyJump）一条命令穿透多级跳板：</p><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=cl><span class=c1># 攻击机 → 跳板1 → 跳板2 → 目标</span>
+</span></span><span class=line><span class=cl>GatewayPorts clientspecified  <span class=c1># 允许绑定非 127.0.0.1</span></span></span></code></pre></div></figure><h2 id=四sshuttle整段子网代理>四、sshuttle：整段子网代理</h2><p>当内网有几十上百台机器需要访问时，逐条 <code>-L</code> 不现实。sshuttle 可以把整段子网路由到本机。</p><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=ln>1</span><span class=cl><span class=c1># 安装（新版 Debian/Kali 直 pip 会被 PEP 668 拦，用 apt 或 pipx）</span>
+</span></span><span class=line><span class=ln>2</span><span class=cl>sudo apt install -y sshuttle
+</span></span><span class=line><span class=ln>3</span><span class=cl><span class=c1># 或用 pipx：pipx install sshuttle</span>
+</span></span><span class=line><span class=ln>4</span><span class=cl>
+</span></span><span class=line><span class=ln>5</span><span class=cl><span class=c1># 把 10.0.0.0/24 整段子网代理到本机</span>
+</span></span><span class=line><span class=ln>6</span><span class=cl>sshuttle -r user@10.0.0.1 10.0.0.0/24
+</span></span><span class=line><span class=ln>7</span><span class=cl>
+</span></span><span class=line><span class=ln>8</span><span class=cl><span class=c1># 多子网</span>
+</span></span><span class=line><span class=ln>9</span><span class=cl>sshuttle -r user@10.0.0.1 10.0.0.0/24,10.10.0.0/16</span></span></code></pre></div></figure><p><strong>工作原理</strong>：sshuttle 通过 SSH 通道接管 IP 层路由，比 Socks5 更"透明"，不需要每个应用单独配 proxychains。</p><h2 id=五ssh-proxyjump-多级跳板>五、SSH ProxyJump 多级跳板</h2><p>内网多层时，可以用 <code>-J</code>（ProxyJump）一条命令穿透多级跳板：</p><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=cl><span class=c1># 攻击机 → 跳板1 → 跳板2 → 目标</span>
 </span></span><span class=line><span class=cl>ssh -J user1@跳板1IP,user2@跳板2IP user3@10.20.0.5
 </span></span><span class=line><span class=cl>
 </span></span><span class=line><span class=cl><span class=c1># 建 socks 代理</span>
