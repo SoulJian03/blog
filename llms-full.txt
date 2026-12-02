@@ -2,9 +2,164 @@
 
 > 站点：https://www.souljian.cn
 > 作者：SoulJian
-> 内容：全站 190 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
+> 内容：全站 191 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
 > 引用时请保留每篇的 URL 与作者署名。
 > 使用边界：文中命令仅用于自有环境或已获授权的系统。
+
+
+---
+## 应急响应总览：从接警到复盘的六步框架
+
+- URL: https://www.souljian.cn/p/incident-response-overview/
+- 分类: 安全服务
+- 标签: 应急响应、事件分级、取证、溯源、复盘
+- 发布: 2026-12-03 / 更新: 2026-12-03
+- 摘要: 应急响应不是背命令，是按顺序做对六件事：接警分级、止损隔离、固定证据、排查溯源、清除恢复、复盘改进。每一步给产出物、判断基线和常见错误，附站内六篇专题的入口。
+
+
+**只对自有环境或已获书面授权的系统使用。生产环境处置前，先确认谁有权下隔离、重启、删除这些决定。**
+
+**一句话结论**：应急响应拼的不是命令量，是**顺序**。顺序是接警分级 → 止损隔离 → 固定证据 → 排查溯源 → 清除恢复 → 复盘改进。前两步做错，后面全是无效劳动。
+
+这篇是总览，不展开每个工具的参数。每一步给产出物、判断标准和常见错误，细节点进对应的专题。
+
+## 一、六步框架
+
+| 步骤 | 要产出什么 | 判断基线 | 常见错误 |
+|---|---|---|---|
+| 1 接警与分级 | 事件单、级别、负责人 | 是否有外联/横向/数据外传 | 所有告警都按最高级处理 |
+| 2 止损与隔离 | 隔离范围、影响业务清单 | 扩散速度 vs 业务影响 | 一上来关机、全段断网 |
+| 3 固定证据 | 内存、磁盘、日志、流量 | 易失证据是否先保全 | 先删文件再取证 |
+| 4 排查与溯源 | 入口、驻留、外联、影响面 | 能否串成因果链 | 只查单机、只看单条日志 |
+| 5 清除与恢复 | 清除记录、复测结果 | 后门是否复活、入口是否修复 | 只删文件不补入口 |
+| 6 复盘与改进 | 时间线、根因、改进项 | 每项有责任人和期限 | 写成流水账 |
+
+## 二、接警与分级：先判断“是不是事件”
+
+不是所有告警都要拉起整个团队。先回答四个问题：
+
+1. 有没有**确认的恶意行为**（不是“可疑”，是有证据）？
+2. 有没有**外联**（主动连接外部 C2、矿池、陌生 IP）？
+3. 有没有**横向**（同一账号/凭据出现在多台主机）？
+4. 有没有**数据外传**迹象（大流量上传、敏感文件被读取）？
+
+四个里中一个，就按事件处理；一个都没有，先按可疑告警观察。
+
+| 级别 | 判定 | 响应要求 |
+|---|---|---|
+| P1 | 核心系统失陷、数据外传、勒索扩散 | 立即拉起，30 分钟内隔离 |
+| P2 | 单台主机确认失陷、有外联 | 2 小时内处置，先隔离再查 |
+| P3 | 可疑告警、未确认 | 当日核查，补日志与基线 |
+| P4 | 误报、策略命中 | 记录并优化规则 |
+
+分级的意义是**分配人力和决策权**，不是给事件贴标签。P1 要有人能拍板断业务，P3 不需要。
+
+## 三、止损与隔离：先止血，别毁现场
+
+顺序很重要：
+
+```text
+1. 确认隔离范围（单机 / 网段 / 业务线）
+2. 保留远程通道（别把唯一入口也断了）
+3. 断外联优先于关机
+4. 需要断电时，先做内存镜像
+5. 记录隔离时间点与操作人
+```
+
+**不要做的事**：
+
+- 一上来重启。内存里的马、进程链、外连记录全丢。
+- 全段断网。扩散没确认，先把业务停了，损失可能比攻击更大。
+- 直接删文件。删了之后无法判断是马还是业务文件，也没法做样本分析。
+
+隔离的同时要同步业务方：影响哪些系统、预计多久、有没有替代入口。应急不是安全部门一个人的事。
+
+## 四、固定证据：先易失，后非易失
+
+| 证据 | 易失性 | 怎么取 |
+|---|---|---|
+| 内存 | 最高 | 内存镜像工具，先于关机 |
+| 网络连接 | 高 | `ss -antp`、`netstat -ano`、防火墙会话表 |
+| 进程 | 高 | `ps auxf`、任务管理器、EDR 进程树 |
+| 登录会话 | 中 | `who`、`last`、安全日志 4624 |
+| 磁盘文件 | 低 | 镜像或快照，算 hash |
+| 日志 | 低 | 外送副本，别只留本机 |
+
+取证的第一原则是**只读**：能快照就不改原盘，能复制就不在原文件上操作。每份证据记来源、时间、hash、取证人。
+
+## 五、排查与溯源：回答四个问题
+
+```text
+怎么进来的？  → 入口点（Web 漏洞/弱口令/钓鱼/供应链）
+做了什么？    → 命令、文件、账号、配置变更
+留下了什么？  → 持久化、后门、内存马、计划任务
+影响了谁？    → 横向范围、凭据泄露、数据外传
+```
+
+方法上按“定起点 → 串时间线 → 找证据 → 定影响面”走：
+
+- **定起点**：从最早的可疑时间往前推，别从最后一次告警往前猜。
+- **串时间线**：日志、文件、进程、注册表统一到一条时间轴。
+- **找证据**：每条结论都能追到一条原始记录。
+- **定影响面**：把凭据泄露和横向路径画出来，别只盯失陷主机。
+
+## 六、清除与恢复：顺序不能反
+
+```text
+1. 杀进程（先断外联，再杀）
+2. 删文件（先备份样本）
+3. 清持久化（计划任务、服务、启动项、账号）
+4. 修入口（漏洞、弱口令、暴露面）
+5. 打补丁、改密码、下线会话
+6. 复测：后门是否复活、入口是否可达、告警是否复现
+```
+
+第 4 步是最容易被跳过的。**不修入口，清多少次都会被重新上传**。
+
+恢复业务前做三件事：确认没有残留外联、确认入口已修复、确认备份没有被污染。
+
+## 七、复盘：写给别人看
+
+一份能用的复盘至少包含：
+
+| 部分 | 内容 |
+|---|---|
+| 时间线 | 从最早迹象到恢复，每个节点带证据来源 |
+| 根因 | 入口是什么、为什么没挡住 |
+| 处置 | 做了什么、谁做的、什么时候 |
+| 损失 | 影响系统、数据、业务时长 |
+| 改进 | 每项有责任人、期限、验收标准 |
+
+复盘不是追责会。写“某某操作失误”没有意义，写“为什么监控没发现、为什么权限这么大”才有意义。
+
+## 八、五个常见坑
+
+1. **先删后查**。证据没了，根因永远说不清。
+2. **只查单机**。横向事件不看其他主机，等于只看了半张图。
+3. **把日志缺口当无事发生**。日志被清的时间段要标注，不能当成“没发生”。
+4. **清除不修入口**。漏洞还在，后门还会回来。
+5. **复盘没有改进项**。写完就归档，下次同样的事再发生一遍。
+
+## 九、出处
+
+- NIST SP 800-61 Rev.2《Computer Security Incident Handling Guide》：事件响应生命周期（准备、检测与分析、遏制/根除/恢复、事后活动）的通用框架。
+- GB/T 24363-2009《信息安全技术 信息安全应急响应计划规范》：应急响应计划的结构与演练要求。
+- 站内命令与判法以实际环境验证为准，标准文本以官方发布版本为准。
+
+## 小结
+
+应急响应的六步里，最值钱的是前两步和后一步：**分级决定投入，隔离决定损失，复盘决定下次还会不会中**。中间的取证和排查是技术活，但顺序错了，技术再好也白搭。
+
+这套框架落到具体场景，看下面六篇：
+
+- [应急响应处置与事件溯源实战](https://www.souljian.cn/p/incident-response-forensics-practice/)：按事件类型选处置路径
+- [Linux 应急响应](https://www.souljian.cn/p/linux-incident-response-steps/)：止损、六类证据、后门位置
+- [银狐应急：一台疑似中招的终端怎么查](https://www.souljian.cn/p/silver-fox-endpoint-investigation/)：终端侧四步排查
+- [access.log 找攻击痕迹](https://www.souljian.cn/p/access-log-attack-trace-analysis/)：Web 入口的日志判法
+- [WebShell 流量特征](https://www.souljian.cn/p/webshell-traffic-detection/)：从流量认马
+- [时间线分析](https://www.souljian.cn/p/forensic-timeline-analysis/)：把多源日志排成一条线
+
+延伸阅读：[Linux/Windows 入侵排查指南](https://www.souljian.cn/p/host-intrusion-investigation-guide/) · [Volatility 内存取证](https://www.souljian.cn/p/volatility-memory-forensics-plugins/) · [告警降噪与误报处置](https://www.souljian.cn/p/alert-noise-reduction-false-positive/)
 
 
 ---
@@ -1186,11 +1341,15 @@ AI 服务的通病是"为了开箱即用，认证默认没有"。这不是某个
 - URL: https://www.souljian.cn/p/silver-fox-endpoint-investigation/
 - 分类: 安全服务
 - 标签: 银狐、应急响应、终端排查、取证
-- 发布: 2026-11-29 / 更新: 2026-11-29
+- 发布: 2026-11-29 / 更新: 2026-12-03
 - 摘要: 断网固证、查驻留、查外联、清除复测四步，以及每一步的正常基线长什么样。判断依据不是"文件看着可疑"，是"有没有运行痕迹"。
 
 
 **只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。**
+
+**一句话结论**：判断依据不是"文件看着可疑"，是"**有没有运行痕迹**"；顺序是断网固证 → 查驻留 → 查外联 → 清除复测。
+
+这是应急专题里“终端侧”的一环。整体顺序看：[应急响应总览](https://www.souljian.cn/p/incident-response-overview/)。
 
 ## 先判断要不要断网
 
@@ -1282,7 +1441,7 @@ netstat -ano | findstr 7777
 
 出口封禁已披露的域名与 IP；按特征全网扫描；把这次的事件写成一条可复用的排查清单。CNCERT 给的四条建议很实操：只从官网下载、自查 Run 项与计划任务、出口封禁、装终端防护并保持更新。
 
-延伸阅读：[应急响应处置与事件溯源实战](https://www.souljian.cn/p/incident-response-forensics-practice/) · [Linux 应急响应：先止损，再取证，最后清理](https://www.souljian.cn/p/linux-incident-response-steps/) · [Volatility 内存取证](https://www.souljian.cn/p/volatility-memory-forensics-plugins/) · [银狐的驻留与 C2](https://www.souljian.cn/p/silver-fox-persistence-c2/)
+延伸阅读：[应急响应总览](https://www.souljian.cn/p/incident-response-overview/) · [应急响应处置与事件溯源实战](https://www.souljian.cn/p/incident-response-forensics-practice/) · [Linux 应急响应：先止损，再取证，最后清理](https://www.souljian.cn/p/linux-incident-response-steps/) · [Volatility 内存取证](https://www.souljian.cn/p/volatility-memory-forensics-plugins/) · [银狐的驻留与 C2](https://www.souljian.cn/p/silver-fox-persistence-c2/)
 
 > 资料出处：[CNCERT 金钩 G03 报告](https://www.cert.org.cn/portal/yjtb/eydmtb/2026/11/27ae286da3f0454ead6047d81b8b8b90.htm) · [国家计算机病毒应急处理中心预警](http://www.cverc.org.cn/head/zhaiyao/news20260521-yhyj.htm)
 
@@ -2857,7 +3016,7 @@ Dirty Pipe（CVE-2022-0847）、cgroup v1 的 `release_agent`、`overlayfs` 相�
 - URL: https://www.souljian.cn/p/forensic-timeline-analysis/
 - 分类: 安全服务
 - 标签: 取证、时间线、应急响应、溯源
-- 发布: 2026-11-28 / 更新: 2026-11-28
+- 发布: 2026-11-28 / 更新: 2026-12-03
 - 摘要: 时间线的三个数据源、如何做归一化、以及怎么从一条线里读出攻击的起点与顺序。单看一个日志，只能说"这里有个异常"。把日志、文件、进程、注册表按时间排成一条线，才能回答：谁先动了什么、下一步是什么、最早的那一下在哪。
 
 
@@ -2866,6 +3025,10 @@ Dirty Pipe（CVE-2022-0847）、cgroup v1 的 `release_agent`、`overlayfs` 相�
 ## 时间线解决什么问题
 
 单看一个日志，只能说"这里有个异常"。把日志、文件、进程、注册表按时间排成一条线，才能回答：**谁先动了什么、下一步是什么、最早的那一下在哪**。
+
+**一句话结论**：时间线不是把日志按时间排序，是**先统一时区与字段，再按主机合并，最后找事件之间的间隔与因果**。
+
+这是应急专题里“溯源”这一环。整体顺序看：[应急响应总览](https://www.souljian.cn/p/incident-response-overview/)。
 
 ## 三个数据源
 
@@ -2880,6 +3043,32 @@ Dirty Pipe（CVE-2022-0847）、cgroup v1 的 `release_agent`、`overlayfs` 相�
 ## 归一化的四个字段
 
 任何事件都压成四列：`时间 | 主机 | 来源类型 | 描述`。多源时间统一到 UTC 或统一到本地时区，**只能选一个**，混着用必然出错。
+
+## 最小落地命令
+
+没有专业取证工具时，用系统自带命令也能拼出第一版时间线：
+
+```bash
+# Linux：文件时间线（按修改时间排序）
+find / -xdev -newermt '2026-12-01 00:00' -type f \
+  -printf '%TY-%Tm-%Td %TH:%TM:%TS %p\n' 2>/dev/null | sort | head -50
+
+# Linux：登录与命令历史
+last -aiF | head -30
+tail -200 /var/log/auth.log 2>/dev/null || tail -200 /var/log/secure
+cat ~/.bash_history 2>/dev/null | tail -50
+
+# Windows：安全日志里的登录与进程创建（PowerShell）
+Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4624,4688; StartTime='2026-12-01'} |
+  Select-Object TimeCreated, Id, Message | Sort-Object TimeCreated | Format-Table -Wrap
+
+# Windows：文件时间线
+Get-ChildItem C:\ -Recurse -ErrorAction SilentlyContinue |
+  Where-Object LastWriteTime -gt '2026-12-01' |
+  Select-Object LastWriteTime, FullName | Sort-Object LastWriteTime
+```
+
+工具只是省力，**关键是字段统一**：时间格式、时区、主机名、来源类型。格式不统一，排出来的线读不了。
 
 ## 怎么读一条线
 
@@ -2904,7 +3093,7 @@ Dirty Pipe（CVE-2022-0847）、cgroup v1 的 `release_agent`、`overlayfs` 相�
 
 一份能给别人看的时间线，应当包含：时间轴图（一张）、事件表（带原始日志引用）、结论段（起点、手法、影响范围）。**每个结论都能追溯到一条原始记录**，这是取证报告和猜测的分界线。
 
-延伸阅读：[Volatility 内存取证](https://www.souljian.cn/p/volatility-memory-forensics-plugins/) · [磁盘镜像与文件恢复](https://www.souljian.cn/p/disk-imaging-file-recovery/) · [access.log 找攻击痕迹](https://www.souljian.cn/p/access-log-attack-trace-analysis/)
+延伸阅读：[应急响应总览](https://www.souljian.cn/p/incident-response-overview/) · [Volatility 内存取证](https://www.souljian.cn/p/volatility-memory-forensics-plugins/) · [磁盘镜像与文件恢复](https://www.souljian.cn/p/disk-imaging-file-recovery/) · [access.log 找攻击痕迹](https://www.souljian.cn/p/access-log-attack-trace-analysis/)
 
 <img src="/img/forensic-timeline.svg" alt="时间线分析：多源事件归一化后读因果">
 
@@ -5377,140 +5566,154 @@ Vshell 让“单点失陷 → 集群控制”变得很轻量。用它会**生成
 
 
 ---
-## 应急响应处置与事件溯源实战
+## 应急响应处置与事件溯源：按事件类型选路径
 
 - URL: https://www.souljian.cn/p/incident-response-forensics-practice/
 - 分类: 安全服务
 - 标签: 应急响应、事件溯源、安全运维、日志分析、勒索
-- 发布: 2026-08-29 / 更新: 2026-08-29
-- 摘要: 不同类型安全事件的处置方式与事件溯源方法论：勒索/Webshell/爆破/横向等事件怎么处理，如何还原攻击链。应急响应的核心不是“会几条命令”，而是按事件类型选对处置路径 + 按方法论做溯源。
+- 发布: 2026-08-29 / 更新: 2026-12-03
+- 摘要: 勒索、WebShell、爆破、横向、挖矿五类事件的处置路径，以及“定起点、串时间线、找证据、定影响面”的溯源方法。先按类型选对路径，再按方法论还原攻击链。
 
 
 **文中命令仅用于自有环境或已获授权的系统，请勿用于非法用途。**
 
-<!--more-->
+**一句话结论**：应急先按**事件类型**选处置路径，再按**定起点 → 串时间线 → 找证据 → 定影响面**做溯源。路径选错，后面再努力也是白做。
 
-## 一、不同攻击类型 → 不同处置方式
+完整顺序和分级看总览：[应急响应总览：从接警到复盘的六步框架](https://www.souljian.cn/p/incident-response-overview/)。
 
-> 先取证再隔离（内存 → 磁盘 → 隔离），下图是标准取证流程。
-
-<img src="/img/ir-forensic-flow.svg" alt="应急响应取证流程：先保全证据，再隔离处置">
-
-### 0. 应急处置通用步骤
+## 一、通用顺序
 
 ```text
 第 1 步：确认事件并判断类型
-第 2 步：先做内存取证（易失证据）
+第 2 步：内存取证（易失证据）
 第 3 步：磁盘快照/镜像（持久证据）
-第 4 步：隔离主机（断外网/禁网卡/安全组）
+第 4 步：隔离主机（断外联，不关机）
 第 5 步：按类型排查（见下）
-第 6 步：清理加固、复测、溯源报告
+第 6 步：清除加固、复测、溯源报告
 ```
 
-### 1. 勒索软件事件
+顺序的核心是：**先留证据，再动现场**。内存、进程、连接这三样，重启就没了。
+
+## 二、五类事件的处置路径
+
+### ① 勒索软件
 
 ```text
-第一时间：断网隔离，防止加密扩散
-保留证据：快照、样本（别乱删）
-处置：查入口（RDP爆破/漏洞/钓鱼）→ 找解密点
-善后：备份恢复、打补丁、封端口
+第一时间：断网隔离，阻止加密扩散
+保留证据：内存镜像、加密样本、勒索信
+查入口：RDP 爆破 / 漏洞 / 钓鱼 / 供应链
+评估：有没有可用备份、有没有解密工具
+恢复：干净备份 → 补丁 → 关暴露端口
 ```
 
-### 2. WebShell / 网站入侵
+最忌讳的是先重装。重装完入口还在，第二次加密照样来。
+
+### ② WebShell / 网站入侵
 
 ```text
-先断外网或限制目录写执行
-扫描全站 webshell，溯源上传入口
-查 Web 日志（上传/访问特征）
-清后门 → 修漏洞 → 加 WAF
+先限制目录写与执行，别急着删文件
+全站找马：最近修改的脚本、异常一句话、加密马
+查 Web 日志：上传接口、POST 频率、响应长度
+找入口：上传漏洞、反序列化、文件包含
+清除：备份样本 → 删马 → 修入口 → 加 WAF 规则
 ```
 
-### 3. 弱口令爆破 / 账号被盗
+只删马不修入口，等于给攻击者留了下次上传的通道。
+
+### ③ 弱口令爆破 / 账号被盗
 
 ```text
-查登录日志（成功登录时间、来源 IP）
-锁定异常登录，强制改密、下线会话
-查是否已横向（看该账号是否登录多机）
-收紧口令策略、开双因子
+查登录日志：成功时间、来源 IP、登录方式
+确认异常：异地、非工作时间、多主机登录
+处置：强制改密、下线会话、禁用账号
+扩线：该账号还登录过哪些机器、有没有横向
+加固：口令策略、双因子、登录频控
 ```
 
-### 4. 横向移动 / 内网沦陷
+账号被盗的重点不是改密码，是**确认这个账号去过哪些机器**。
+
+### ④ 横向移动 / 内网沦陷
 
 ```text
-重点：找到“失陷源头”和“扩散路径”
-查多主机同账号登录、异常计划任务/服务
-分段隔离，防继续扩散
-全量排查后门与凭据
+目标：找失陷源头 + 画扩散路径
+查：同账号多主机登录、异常计划任务/服务、远程执行痕迹
+隔离：按网段分段，别全断
+排查：全量主机后门与凭据
+收尾：换凭据、清持久化、补内网访问控制
 ```
 
-### 5. 挖矿 / 资源异常
+横向事件只看一台主机，等于只看半张图。必须跨主机合并时间线。
+
+### ⑤ 挖矿 / 资源异常
 
 ```text
-看异常进程、异常外联（矿池地址）
-杀进程、清持久化（计划任务/服务）
-查入口，加固暴露面
+看：CPU/GPU 占用、异常进程、矿池外联
+处置：断外联 → 杀进程 → 清持久化
+查入口：暴露的 Redis/Docker/SSH/Web 漏洞
+加固：关公网暴露面、补丁、最小权限
 ```
 
-## 二、事件溯源方法论
+挖矿通常不是目的，是**攻击者已经进来之后的变现手段**。清矿之外，要查它怎么进来的。
+
+## 三、溯源方法：四个问题
 
 ```text
-目标：还原“怎么进来的 → 做了什么 → 留下了什么”
+怎么进来的？  → 入口点
+做了什么？    → 命令、文件、账号、配置
+留下了什么？  → 持久化、后门、内存马
+影响了谁？    → 横向、凭据、数据
 ```
 
-### 1. 定起点
+### 定起点
 
-```text
-从告警/最早异常时间找入口
-入口优先级：Web 漏洞 > 弱口令 > 钓鱼 > 供应链
-```
+从最早的可疑时间往前推。入口优先级：**Web 漏洞 > 弱口令 > 钓鱼 > 供应链**。不要从最后一次告警倒着猜，那样容易把结果当原因。
 
-### 2. 串时间线
+### 串时间线
 
-```text
-按时间排列：登录、命令、文件、外联、持久化
-多主机日志交叉比对，找“跳板”路径
-```
+把登录、命令、文件、外联、持久化按时间排成一条线，多主机交叉比对。方法见：[时间线分析](https://www.souljian.cn/p/forensic-timeline-analysis/)。
 
-### 3. 找证据链
+### 找证据链
 
-```text
-日志：登录/Web/防火墙/EDR
-文件：webshell、恶意样本、被改配置
-行为：进程、计划任务、服务、外联
-```
+| 证据源 | 看什么 |
+|---|---|
+| 登录日志 | SSH/RDP/应用登录的成功与失败 |
+| Web 日志 | 攻击 payload、上传、异常 POST |
+| EDR/杀软 | 进程行为、告警时间线 |
+| 防火墙/态势感知 | 外联、横向、端口扫描 |
+| 系统日志 | 服务安装、账号变更、计划任务 |
+| 文件时间线 | mtime/ctime、新增脚本、配置修改 |
 
-### 4. 定影响面
+每条结论都要能追到一条原始记录，否则只是猜测。
 
-```text
-哪些主机/账号/数据受影响
-哪些凭据可能已泄露
-```
+### 定影响面
 
-## 三、溯源的关键证据源
+- 哪些主机被登录过
+- 哪些凭据可能泄露（密码、hash、票据、密钥）
+- 哪些数据被读取或外传
+- 哪些业务系统依赖失陷主机
 
-```text
-登录日志（SSH/RDP/应用登录）
-Web 访问日志（攻击 payload）
-EDR/杀软告警（行为时间线）
-防火墙/态势感知（外联、横向）
-系统日志与命令历史
-文件时间线（mtime/ctime）
-```
+影响面决定处置范围，也决定要不要通知监管和客户。
 
 ## 四、处置原则
 
 ```text
-先取证再处置（证据优先）
-遏制优先于清理（先止血）
-逐层清理（进程→文件→持久化→入口）
-处置后复测（确认后门不复活）
+先取证再处置：证据优先于速度
+遏制优先于清理：先止血，再根治
+逐层清理：进程 → 文件 → 持久化 → 入口
+处置后复测：后门是否复活、入口是否可达
 ```
 
-## 五、小结
+## 五、三个常见错误
 
-应急响应的核心不是“会几条命令”，而是**按事件类型选对处置路径 + 按方法论做溯源**。勒索先隔离、Webshell 先查入口、爆破先锁账号、横向先分段。把“定起点 → 串时间线 → 找证据 → 定影响面”这套溯源流程练熟，才能把事件讲清楚、处置干净。
+1. **先重装/重启**。内存、进程、连接全丢，根因查不出来。
+2. **只清不修**。后门删了，漏洞还在，很快二次失陷。
+3. **只查一台**。横向路径没画出来，其他主机还在被控。
 
-延伸阅读：[Linux 应急响应](https://www.souljian.cn/p/linux-incident-response-steps/) · [access.log 找攻击痕迹](https://www.souljian.cn/p/access-log-attack-trace-analysis/) · [Linux/Windows 入侵排查指南](https://www.souljian.cn/p/host-intrusion-investigation-guide/) · [银狐应急](https://www.souljian.cn/p/silver-fox-endpoint-investigation/)
+## 小结
+
+应急的路径选择比工具重要：勒索先隔离、WebShell 先找入口、爆破先锁账号、横向先分段、挖矿先查入口。溯源则永远围绕四个问题：怎么进来、做了什么、留下什么、影响了谁。
+
+延伸阅读：[应急响应总览](https://www.souljian.cn/p/incident-response-overview/) · [Linux 应急响应](https://www.souljian.cn/p/linux-incident-response-steps/) · [access.log 找攻击痕迹](https://www.souljian.cn/p/access-log-attack-trace-analysis/) · [银狐应急](https://www.souljian.cn/p/silver-fox-endpoint-investigation/) · [WebShell 流量特征](https://www.souljian.cn/p/webshell-traffic-detection/)
 
 
 ---
@@ -6511,75 +6714,150 @@ Burp Suite 是渗透测试最核心的工具。掌握 Proxy 拦截 + HTTPS 解�
 
 
 ---
-## access.log 找攻击痕迹：六个必看字段与五类模式
+## access.log 找攻击痕迹：六个字段、五类模式与判断顺序
 
 - URL: https://www.souljian.cn/p/access-log-attack-trace-analysis/
 - 分类: 安全服务
 - 标签: 日志分析、access.log、应急响应、Web安全
-- 发布: 2026-08-29 / 更新: 2026-11-29
-- 摘要: 从 access.log 里找攻击痕迹：状态码、UA、请求长度、路径特征怎么组合判断，五类典型攻击的日志长相，以及 awk 常用命令。
+- 发布: 2026-08-29 / 更新: 2026-12-03
+- 摘要: 从 access.log 里找攻击痕迹：六个必看维度、五类攻击的日志长相、三分钟聚合命令，以及“先聚合再下结论”的判断顺序和真实 IP 的取法。
 
 
 **文中命令仅用于自有环境或已获授权的系统，请勿用于非法用途。**
 
-## 默认日志里能看出什么
+**一句话结论**：日志分析不是“找一条可疑记录”，是**先按 IP 聚合，再看时间窗，最后看路径序列**。单条 404 谁都可能有，十分钟 200 条 404 才是扫描。
 
-一条 Nginx access.log 就是七个字段：IP、时间、方法+路径、状态码、响应大小、Referer、UA。**信息量比想象的大**，关键是组合看。
+这是应急专题里“Web 入口”这一环。整体顺序看：[应急响应总览](https://www.souljian.cn/p/incident-response-overview/)。
 
-## 六个必看维度
+## 一、默认日志里有什么
 
-| 维度 | 异常特征 |
-|---|---|
-| 状态码 | 大量 404（扫描）、200 但路径奇怪（webshell）、401/403 集中（爆破） |
-| 请求路径 | 带 `../`、`select`、`union`、`${`、`.php` 但站点是 Java |
-| UA | `sqlmap`、`nikto`、`python-requests`、空 UA、与浏览器不符 |
-| 请求长度 | POST body 异常大（上传/注入 payload） |
-| 频率 | 同一 IP 每秒几十次（爆破、扫描） |
-| 时间分布 | 凌晨 2–5 点的集中访问 |
+一条 Nginx access.log 是七个字段：IP、时间、方法+路径、状态码、响应大小、Referer、UA。单看信息不多，**组合起来能还原一次访问的意图**。
 
-## 五类攻击的日志长相
+## 二、六个必看维度
 
-1. **目录扫描**：同一 IP 短时间大量 404，路径是字典词（`admin`、`backup.zip`、`.git`）。
-2. **SQL 注入**：路径里带 `'`、`and`、`union`、`sleep`，状态码 200 或 500，响应长度异常。
-3. **WebShell 访问**：一个不存在的路径被反复 POST，200 且响应体很小。
-4. **文件上传**：`POST /upload` 后紧跟着访问上传目录里的 `.php`、`.jsp`。
-5. **越权/遍历**：路径里 id 连续递增（`/user/1`、`/user/2`），来自同一 UA。
+| 维度 | 异常特征 | 正常基线 |
+|---|---|---|
+| 状态码 | 大量 404、集中 401/403、200 但路径奇怪 | 404 占比通常低于 5% |
+| 请求路径 | `../`、`union`、`${`、`.php` 出现在 Java 站 | 路径与业务路由一致 |
+| UA | `sqlmap`、`nikto`、空 UA、UA 与浏览器不符 | 主流浏览器 UA 占绝大多数 |
+| 请求长度 | POST body 异常大、响应长度固定 | 与业务接口的平均长度接近 |
+| 频率 | 同一 IP 每秒几十次 | 单 IP 每分钟个位数 |
+| 时间分布 | 凌晨 2–5 点集中访问 | 与业务高峰一致 |
 
-## 常用命令（能直接跑）
+基线不是绝对值，是**和历史同期比**。没有基线的“异常”，很容易误判。
+
+## 三、五类攻击的日志长相
+
+### ① 目录扫描
+
+同一 IP 短时间大量 404，路径是字典词：`admin`、`backup.zip`、`.git/HEAD`、`WEB-INF/web.xml`。
+
+```bash
+awk '$9==404 {print $1}' access.log | sort | uniq -c | sort -rn | head
+```
+
+单 IP 404 超过 50 条，基本可以确认在扫。
+
+### ② SQL 注入
+
+路径里带 `'`、`and`、`union`、`sleep`，状态码 200 或 500，响应长度异常。
+
+```bash
+grep -Ei "union|select|sleep\(|%27|extractvalue" access.log | head -50
+```
+
+注意 URL 编码：`%27` 是单引号，`%20` 是空格，别只搜明文。
+
+### ③ WebShell 访问
+
+一个不存在的路径被反复 POST，返回 200 且响应体很小；或者 GET 带 `cmd=`、`pass=` 这类参数。
+
+```bash
+awk '$6 ~ /POST/ {print $1, $7}' access.log | sort | uniq -c | sort -rn | head -20
+```
+
+同一个 URL 被同一 IP 反复 POST，是交互式 webshell 的典型特征。
+
+### ④ 文件上传
+
+`POST /upload` 后紧跟着访问上传目录里的 `.php`、`.jsp`、`.jspx`。
+
+```bash
+grep -E "POST /[^ ]*upload" access.log | awk '{print $1, $7, $9}'
+```
+
+上传成功（200）后几分钟内访问新文件，是落地执行的强信号。
+
+### ⑤ 越权 / 遍历
+
+路径里 id 连续递增（`/user/1`、`/user/2`），来自同一 UA，状态码多为 200。
+
+```bash
+grep -Eo "/user/[0-9]+" access.log | sort -u | head
+```
+
+正常业务也会有连续 ID，要看**同一会话在短时间内的跨度**。
+
+## 四、三分钟聚合命令
 
 ```bash
 # 1. 状态码分布
 awk '{print $9}' access.log | sort | uniq -c | sort -rn | head
 
-# 2. 访问量 Top IP
+# 2. Top IP
 awk '{print $1}' access.log | sort | uniq -c | sort -rn | head -20
 
 # 3. 可疑 UA
 grep -Ei "sqlmap|nikto|nmap|python-requests|curl" access.log | head
 
-# 4. 路径里带敏感关键字
-grep -Ei "union|select|\.\./|%27|base64" access.log | head -50
+# 4. 敏感路径
+grep -Ei "union|select|\.\./|%27|base64|cmd=" access.log | head -50
 
 # 5. 同一 IP 的 POST
 awk '$6 ~ /POST/ {print $1}' access.log | sort | uniq -c | sort -rn | head
+
+# 6. 按小时看分布
+awk '{print substr($4,2,14)}' access.log | sort | uniq -c
 ```
 
-## 判断要看上下文，不要看单条
+先跑 1、2、5，基本能定位“谁在干什么”；再跑 3、4 找具体 payload。
 
-单条 `404 /admin` 谁都会访问。要看的是：**同一 IP 在 10 分钟内请求了 200 个不存在的路径**。所以分析顺序永远是按 IP 聚合 → 看时间窗 → 看路径序列。
+## 五、真实 IP 怎么取
 
-## 日志本身的坑
+如果前面有反向代理或 CDN，`$1` 全是代理 IP，直接统计会全算成一个人。看 `X-Forwarded-For`：
 
-- **日志被清**：入侵后的标准动作，所以要实时外送到日志服务器
-- **只留 7 天**：等保要求 6 个月，实际排查也常需要回溯更久
-- **反向代理加了一层**：真实 IP 在 `X-Forwarded-For` 里，直接统计会全算成代理 IP
-- **日志级别不够**：只记 200 不记 404，扫描就看不见
+```bash
+# Nginx 日志格式里包含 XFF 时，取第一个非代理地址
+awk -F'"' '{print $1}' access.log | head
+```
 
-## 从日志到结论
+更稳的做法是让 Nginx 记录 `$http_x_forwarded_for`，并在日志格式里单独加一列。取的时候注意：XFF 可以被伪造，**边缘代理写入的那个 IP 才可信**。
 
-日志只能给可疑，定论要结合另外两样：**服务器上的文件（webshell 是否存在）**、**流量设备上的原始报文（payload 到底是什么）**。三者对上，才算证据链完整。
+## 六、判断顺序
 
-延伸阅读：[Linux/Windows 入侵排查指南](https://www.souljian.cn/p/host-intrusion-investigation-guide/) · [应急响应处置与事件溯源实战](https://www.souljian.cn/p/incident-response-forensics-practice/) · [银狐应急](https://www.souljian.cn/p/silver-fox-endpoint-investigation/) · [Linux 应急响应](https://www.souljian.cn/p/linux-incident-response-steps/)
+```text
+① 按 IP 聚合：谁最活跃、谁 404 最多、谁 POST 最多
+② 看时间窗：这个 IP 的活动集中在哪个时间段
+③ 看路径序列：扫描 → 探测 → 上传 → 访问新文件，是否成链
+④ 交叉验证：服务器文件、流量设备 payload、EDR 告警
+⑤ 下结论：入口点、时间、影响面
+```
+
+第 ④ 步是分界线：日志只能给“可疑”，定论要靠文件和流量。三者对上，才是证据链。
+
+## 七、日志本身的坑
+
+- **日志被清**：入侵后的标准动作。必须实时外送到独立日志服务器。
+- **只留 7 天**：等保要求 6 个月，实际排查也常要回溯更久。
+- **代理加了一层**：真实 IP 在 XFF 里，直接统计全算成代理。
+- **日志级别不够**：只记 200 不记 404，扫描就看不见。
+- **时区不一致**：服务器 UTC、日志本地时间，时间线会错位。
+
+## 小结
+
+access.log 的价值不在“能不能 grep”，在**有没有基线、会不会聚合、能不能和文件/流量对上**。先按 IP 聚合，再看时间窗和路径序列，最后用文件和流量定论。
+
+延伸阅读：[应急响应总览](https://www.souljian.cn/p/incident-response-overview/) · [WebShell 流量特征](https://www.souljian.cn/p/webshell-traffic-detection/) · [时间线分析](https://www.souljian.cn/p/forensic-timeline-analysis/) · [Linux 应急响应](https://www.souljian.cn/p/linux-incident-response-steps/) · [Linux/Windows 入侵排查指南](https://www.souljian.cn/p/host-intrusion-investigation-guide/)
 
 
 ---
@@ -9489,13 +9767,15 @@ ls -la /var/run/docker.sock               # Docker socket 是否可写
 - URL: https://www.souljian.cn/p/linux-incident-response-steps/
 - 分类: 安全服务
 - 标签: 应急响应、Linux、入侵排查、安全运维
-- 发布: 2026-08-29 / 更新: 2026-11-29
+- 发布: 2026-08-29 / 更新: 2026-12-03
 - 摘要: Linux 被入侵后的处理顺序：隔离与止损、六类痕迹怎么取、常见后门位置、清理与加固，以及最容易犯的三个错。一句话结论：顺序是止损 → 取证 → 分析 → 清理 → 加固 → 复盘。
 
 
 **文中命令仅用于自有环境或已获授权的系统，请勿用于非法用途。**
 
 **一句话结论**：顺序是止损 → 取证 → 分析 → 清理 → 加固 → 复盘。一上来就重启或删文件是最致命的错——内存里的马、进程链、外连记录全丢，后面什么都查不出来。
+
+这是应急专题里“主机侧”的一环。整体顺序看：[应急响应总览](https://www.souljian.cn/p/incident-response-overview/)。
 
 ## 为什么顺序错了会毁证据？
 
@@ -9524,6 +9804,30 @@ ls -la /var/run/docker.sock               # Docker socket 是否可写
 
 **取证优先看内存态**：`ps`、`ss` 这类信息重启就没了，文件可以事后再看。
 
+六样证据的最小命令集：
+
+```bash
+# 进程树与外连
+ps auxf --forest
+ss -antp | grep -v "127.0.0.1"
+
+# 近期落地文件
+find / -xdev -mtime -3 -type f -printf '%TY-%Tm-%Td %TH:%TM %p\n' 2>/dev/null | sort | tail -50
+
+# 账号与登录
+awk -F: '$3==0 {print $1}' /etc/passwd
+grep -vE '^#|^$' /etc/passwd | tail -10
+last -20
+
+# 计划任务
+crontab -l; ls -l /etc/cron.* /var/spool/cron 2>/dev/null
+
+# 日志（Debian/Ubuntu 与 RHEL 路径不同）
+tail -100 /var/log/auth.log 2>/dev/null || tail -100 /var/log/secure
+```
+
+命令只用于取证，不要边查边删。每份输出落地保存，并记录采集时间。
+
 ## ③ 后门通常藏在哪六个位置？
 
 1. web 目录里的 webshell（含图片目录、缓存目录）
@@ -9551,7 +9855,7 @@ ls -la /var/run/docker.sock               # Docker socket 是否可写
 
 时间线（首次入侵、横向、发现时间）、入口点、影响范围、加固项清单。**时间线是复盘的核心**，它决定到底暴露了多久。
 
-延伸阅读：[应急响应处置与事件溯源实战](https://www.souljian.cn/p/incident-response-forensics-practice/) · [Linux/Windows 入侵排查指南](https://www.souljian.cn/p/host-intrusion-investigation-guide/) · [银狐应急](https://www.souljian.cn/p/silver-fox-endpoint-investigation/) · [WebShell 流量特征](https://www.souljian.cn/p/webshell-traffic-detection/)
+延伸阅读：[应急响应总览](https://www.souljian.cn/p/incident-response-overview/) · [应急响应处置与事件溯源实战](https://www.souljian.cn/p/incident-response-forensics-practice/) · [Linux/Windows 入侵排查指南](https://www.souljian.cn/p/host-intrusion-investigation-guide/) · [银狐应急](https://www.souljian.cn/p/silver-fox-endpoint-investigation/) · [WebShell 流量特征](https://www.souljian.cn/p/webshell-traffic-detection/)
 
 
 ---
@@ -12449,21 +12753,27 @@ CVE-2020-14882 是 WebLogic 最危险的漏洞之一（无需登录即可 RCE）
 - URL: https://www.souljian.cn/p/webshell-traffic-detection/
 - 分类: 安全服务
 - 标签: WebShell、流量分析、应急响应、检测
-- 发布: 2026-08-29 / 更新: 2026-11-28
-- 摘要: WebShell 在流量里的特征：请求异常的编码与参数名、响应体的固定结构、加密型与内存马的差别，以及设备侧怎么落规则。
+- 发布: 2026-08-29 / 更新: 2026-12-03
+- 摘要: WebShell 在流量里的特征：请求异常编码、响应固定结构、加密型与内存马的差别，设备侧规则怎么落，以及“先行为后内容”的排查顺序。
 
 
 **文中命令仅用于自有环境或已获授权的系统，请勿用于非法用途。**
 
-## 认 WebShell 的三个层面
+**一句话结论**：认 WebShell 先看**行为**（哪个路径、什么频率、谁在发），再看**内容**（编码、参数名、响应结构）。加密马的内容看不到，但行为藏不住。
 
-| 层面 | 看什么 |
-|---|---|
-| 请求 | 参数名怪异、body 全是 base64/十六进制、Content-Type 与内容不符 |
-| 响应 | 固定结构的回显（`<pre>`、纯文本命令结果）、长度规律 |
-| 会话 | 同一 Cookie 反复 POST 同一路径、间隔规整、无 Referer |
+这是应急专题里“流量侧认马”的一环。整体顺序看：[应急响应总览](https://www.souljian.cn/p/incident-response-overview/)。
 
-## 常见家族的特征
+## 一、三个层面
+
+| 层面 | 看什么 | 正常基线 |
+|---|---|---|
+| 请求 | 参数名怪异、body 全是 base64/十六进制、Content-Type 与内容不符 | 参数名与业务接口一致 |
+| 响应 | 固定结构回显（`<pre>`、纯文本命令结果）、长度规律 | 响应是 HTML 或 JSON |
+| 会话 | 同一 Cookie 反复 POST 同一路径、间隔规整、无 Referer | 有完整页面跳转链 |
+
+三者里最稳定的是**会话行为**：人就很难做到每 3 秒精确 POST 一次同一个不存在的路径。
+
+## 二、五类家族的特征
 
 | 类型 | 流量特征 | 难点 |
 |---|---|---|
@@ -12473,36 +12783,62 @@ CVE-2020-14882 是 WebLogic 最危险的漏洞之一（无需登录即可 RCE）
 | 内存马 | 无落地文件，请求路径就是正常业务路径 | 文件查不到，只能看流量与内存 |
 | 大马 | 带完整管理界面，GET 带 `action=xxx` | 特征明显，容易被抓 |
 
-**加密型的共同点**：请求体密文、响应体也密文，长度接近。看到「POST 一个不存在的 .php 路径、body 是随机字节、响应也是随机字节」就高度可疑。
+**加密型的共同点**：请求体密文、响应体也密文，长度接近。看到“POST 一个不存在的 `.php` 路径、body 是随机字节、响应也是随机字节”，就高度可疑。
 
-## 设备侧怎么落规则
+## 三、服务器侧怎么确认
 
-1. **不存在的脚本路径被高频 POST**：正常业务不会去请求一个 404 的 php
-2. **同一 Cookie 短时间大量 POST 同一 URL**：交互式操作的特征
-3. **Content-Type 是表单类型，body 却不是键值对**
-4. **响应体长度稳定在 100–500 字节且不含 HTML 标签**：命令回显
-5. **UA 是 curl/python-requests 却带着浏览器 Cookie**
+流量只是线索，最终要落到主机上：
 
-单条都可能误报，组合起来准确率高得多。
+```bash
+# 1. 近 7 天新增/修改的脚本文件
+find /var/www -type f -mtime -7 \( -name "*.php" -o -name "*.jsp" -o -name "*.jspx" \) -ls
 
-## 排查顺序
+# 2. 常见一句话特征
+grep -rEn "eval\(|assert\(|base64_decode\(|Runtime\.getRuntime\(\)" /var/www 2>/dev/null | head
 
-```text
-① 流量设备找到可疑 URL
-② 服务器确认文件是否存在、mtime、内容
-③ 内存马就查中间件加载的 filter/listener
-④ 看同源 IP 的其他请求，找入口点
+# 3. 与备份/发布包比对，找出多出来的文件
+diff -rq /var/www/html /opt/backup/html | head -30
+
+# 4. 看 Web 进程加载的异常组件（内存马线索）
+ls -l /proc/$(pgrep -f tomcat | head -1)/fd 2>/dev/null | tail -20
 ```
 
-第④步最关键：WebShell 是结果，**入口点**（上传漏洞、反序列化）才是根因，不修入口，清多少次都会被重新上传。
+第 4 步只能给线索，内存马最终要靠中间件日志、heap dump 或专业查杀工具确认。别指望 `find` 能找出没有文件的马。
 
-## 常见误解
+## 四、设备侧怎么落规则
 
-- 「加密了就抓不到」：行为特征（路径、频率、长度、UA）比内容特征更稳定。
-- 「删了文件就干净了」：内存马没有文件，删文件不影响它。
-- 「只查 web 目录」：大马可能落在 `/tmp`、图片目录、日志目录。
+1. **不存在的脚本路径被高频 POST**：正常业务不会反复请求一个 404 的 php。
+2. **同一 Cookie 短时间大量 POST 同一 URL**：交互式操作的特征。
+3. **Content-Type 是表单类型，body 却不是键值对**。
+4. **响应体长度稳定在 100–500 字节且不含 HTML 标签**：命令回显。
+5. **UA 是 curl/python-requests 却带着浏览器 Cookie**。
 
-延伸阅读：[银狐应急](https://www.souljian.cn/p/silver-fox-endpoint-investigation/) · [Linux 应急响应](https://www.souljian.cn/p/linux-incident-response-steps/) · [应急响应处置与事件溯源实战](https://www.souljian.cn/p/incident-response-forensics-practice/) · [access.log 找攻击痕迹](https://www.souljian.cn/p/access-log-attack-trace-analysis/)
+单条都可能误报，组合起来准确率高得多。规则上线前先跑一周仅记录，统计误报。
+
+## 五、排查顺序
+
+```text
+① 流量设备找到可疑 URL 与源 IP
+② 服务器确认文件是否存在、mtime、内容
+③ 不存在文件 → 查内存马：中间件 filter/listener、加载的类
+④ 看同源 IP 的其他请求，找入口点
+⑤ 修入口、清马、复测
+```
+
+第 ④ 步最关键：WebShell 是结果，**入口点**（上传漏洞、反序列化、文件包含）才是根因。不修入口，清多少次都会被重新上传。
+
+## 六、常见误解
+
+- “加密了就抓不到”：行为特征（路径、频率、长度、UA）比内容特征更稳定。
+- “删了文件就干净了”：内存马没有文件，删文件不影响它。
+- “只查 web 目录”：大马可能落在 `/tmp`、图片目录、日志目录。
+- “响应 200 就是正常”：WebShell 的响应经常就是 200，且长度很小。
+
+## 小结
+
+认马顺序是：**先按会话行为筛出可疑 URL，再上服务器确认文件，文件不在就查内存，最后回到入口点修漏洞**。流量设备负责发现，主机负责确认，入口修复负责收尾。
+
+延伸阅读：[应急响应总览](https://www.souljian.cn/p/incident-response-overview/) · [access.log 找攻击痕迹](https://www.souljian.cn/p/access-log-attack-trace-analysis/) · [银狐应急](https://www.souljian.cn/p/silver-fox-endpoint-investigation/) · [Linux 应急响应](https://www.souljian.cn/p/linux-incident-response-steps/) · [时间线分析](https://www.souljian.cn/p/forensic-timeline-analysis/)
 
 
 ---
