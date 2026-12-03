@@ -2,9 +2,125 @@
 
 > 站点：https://www.souljian.cn
 > 作者：SoulJian
-> 内容：全站 201 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
+> 内容：全站 202 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
 > 引用时请保留每篇的 URL 与作者署名。
 > 使用边界：文中命令仅用于自有环境或已获授权的系统。
+
+
+---
+## PHP-FPM 9000 暴露：无认证即任意代码
+
+- URL: https://www.souljian.cn/p/php-fpm-9000-unauthorized-rce/
+- 分类: 漏洞
+- 标签: PHP-FPM、FastCGI、9000、配置错误、RCE、漏洞应急
+- 发布: 2026-12-04 / 更新: 2026-12-04
+- 摘要: FastCGI 协议本身没有认证，9000 一旦暴露给不可信网络，客户端就能用 PHP_VALUE 覆盖 php.ini 执行任意代码，连可写目录都不需要。本文含配置证据与完整实测。
+
+
+## 一句话结论
+
+PHP-FPM 的 FastCGI 端口没有认证机制，唯一的来源限制是 `listen.allowed_clients`——而它在 `www.conf` 里**默认是注释状态**。于是"9000 映射到 0.0.0.0"这一个配置动作，就等价于"任何人可以执行任意 PHP"：客户端用 `PHP_VALUE` 覆盖 `auto_prepend_file`，把代码塞进 STDIN，**连可写目录都不需要**，只要目标是真实存在的 `.php` 文件就行。
+
+## 为什么 9000 暴露就等于 RCE
+
+**FastCGI 是什么协议。** 它是 Web 服务器（Nginx/Apache）与 PHP 进程管理器之间传请求的二进制协议：一串"参数键值对"（`SCRIPT_FILENAME`、`QUERY_STRING`、`REQUEST_METHOD`…）+ 一段请求体（STDIN）。**协议里没有一个字段叫"密码"**。它的安全模型完全建立在"只有本机的 Web 服务器会连我"这个前提上。
+
+**唯一的来源限制是 `listen.allowed_clients`。** FPM 会按这个配置检查连进来的 IP。问题是它在官方镜像的 `www.conf` 里是**被注释掉**的——注释掉等于不限制。而 `docker.conf` 或 compose 里把 `9000:9000` 一映射，限制就变成"谁都能连"。
+
+**`PHP_VALUE` 是那把钥匙。** FastCGI 参数里有两个特殊项：`PHP_VALUE` 和 `PHP_ADMIN_VALUE`，语义是"临时覆盖 php.ini 设置"。这是设计功能（Nginx 用它给单个站点调参），不是漏洞。但它的能力等于"客户端可以改服务端的 PHP 配置"——那么设置 `auto_prepend_file = php://input` 加上 `allow_url_include = On`，就等于"请求体里的内容会在任何脚本之前被执行"。
+
+**为什么不需要可写目录。** 这是它比"上传 getshell"更狠的地方：`SCRIPT_FILENAME` 必须指向一个真实的 `.php` 文件（`security.limit_extensions` 默认只放 `.php`），但**镜像里现成的 php 文件多得是**——本次用的是 `/usr/local/lib/php/build/gen_stub.php`。不需要写文件、不需要可写目录、不需要能上传，只要目标上有任意一个 `.php`。
+
+**为什么它甚至不需要 Web 服务。** 走 HTTP 的话你得先找到一个入口点；直连 9000 时，**攻击者自己就是 Web 服务器**——请求内容、请求头、STDIN 全由客户端决定，Nginx 那层的一切约束（`location` 限制、`fastcgi_param` 白名单、WAF）全部被绕过。
+
+## 实测
+
+环境：vulhub `php/fpm`，官方 `php:fpm` 镜像（PHP 8.6.0），9000 映射到宿主机 0.0.0.0，容器内 php-fpm 以 `www-data` 运行。
+
+**配置证据（容器内实读）：**
+
+- `/usr/local/etc/php-fpm.d/docker.conf`：`listen = 9000`
+- `/usr/local/etc/php-fpm.d/www.conf`：`;listen.allowed_clients = 127.0.0.1`（**被注释掉，等于不限制来源**）
+- 镜像里没有 `/var/www/html`，只有 `/usr/local/lib/php/build/gen_stub.php` 等少数 php 文件
+
+**利用方式：** 不用 HTTP，用自写的 FastCGI 客户端直连 9000，参数这样组织：
+
+| FastCGI 参数 | 取值 | 作用 |
+|---|---|---|
+| `SCRIPT_FILENAME` | 镜像里**已存在**的 `gen_stub.php` | 满足"必须是真实 .php"的约束 |
+| `PHP_VALUE` | `auto_prepend_file = php://input` + `allow_url_include = On` | 覆盖 php.ini，让请求体被当作前置脚本执行 |
+| STDIN | 要执行的代码（本次输出了 `FCGI_PROOF:` 加 `id` 的结果） | 由 `php://input` 读取 |
+
+**真实响应：**
+
+```text
+X-Powered-By: PHP/8.6.0
+Content-type: text/html; charset=UTF-8
+
+FCGI_PROOF:uid=33(www-data) gid=33(www-data) groups=33(www-data)
+<br />
+<b>Fatal error</b>:  strict_types declaration must be the very first statement in the script in <b>/usr/local/lib/php/build/gen_stub.php</b> on line <b>2</b><br />
+Stack trace:
+#0 {main}
+```
+
+**这份响应把整条链讲完了，逐行读：**
+
+1. **`X-Powered-By: PHP/8.6.0`** —— 响应确实由 PHP 生成，走的是真正的 FPM，不是别的服务在 9000 上蹲着。
+2. **`FCGI_PROOF:uid=33(www-data)...`** —— 命令执行完了，`id` 的输出就在正文里。**这是唯一能证明"打通"的证据。**
+3. **`Fatal error: strict_types declaration must be the very first statement`** —— 主脚本 `gen_stub.php` 挂了。
+
+**第 3 点是最容易被误读的。** `auto_prepend_file` 的语义是"在主脚本之前执行"，所以执行顺序是：我们的代码先跑完（第 2 行已经输出）→ 才开始执行主脚本 → 主脚本因为 `declare(strict_types=1)` 不在第一行（前面被我们的代码占了）而报 Fatal error。
+
+**也就是说：报错发生在命令执行之后。** 如果你的判断逻辑是"有 Fatal error 就是失败了"，那你会把已经拿到 shell 的机器判成"没打通"。这和前面几篇文章里的 400/500 是同一类坑：**看副作用，不看报错**。
+
+另外注意执行身份：`uid=33(www-data)`——命令以 FPM 进程的用户身份跑。容器里是 `www-data`，如果 FPM 以 root 起，结果就是 root，这也是很多人在容器里"一打就是 root"的原因。
+
+## 怎么发现暴露的 9000
+
+```bash
+# 1) 端口是否对外
+nmap -Pn -p 9000 --open <target>
+
+# 2) 连上去看有没有 FPM 的响应（空 RESPOND 一般会拿到协议层的错误字节）
+nc -nv -w 3 <target> 9000 | xxd | head -20
+
+# 3) FPM 状态页（需要 pm.status_path 配置，默认未开）
+curl -sS -o /dev/null -w '%{http_code}\n' --max-time 5 http://<target>:9000/status
+```
+
+判断依据：
+
+1. **9000 端口对外开放**本身就是最直接的暴露。FPM 不做 banner 问候，连上去没响应是正常的，别拿"没有 banner"排除。
+2. **常见误配**：`docker run -p 9000:9000`、compose 里 `ports: - "9000:9000"`、k8s Service 把 9000 暴露成 `LoadBalancer`。**这三种是同一个错误的三种写法**，排查时按这个清单过一遍最快。
+3. **镜像特征**：官方 `php:fpm` 镜像默认没有 `html` 目录，`/usr/local/etc/php-fpm.d/` 下是 `docker.conf` + `www.conf`。能拿到容器就 `docker port <容器>` 看映射。
+4. **状态页（`pm.status_path`）**：开了的话能直接看到连接数、进程池信息，是"这就是 FPM"的铁证；默认未开。
+5. **别只扫 9000**：有的人会映射到 9001、19000 等，端口改了但错误没变。
+
+## 检测与日志
+
+- **FPM 的 access log**：`access.format` 默认格式里包含 `%r`（请求）与 `%p`（PID）等，但 **FPM 记录的是"经过它处理了什么脚本"，不记录 FastCGI 参数全集**。也就是说攻击者用 `PHP_VALUE` 覆盖配置这个动作，在 FPM 日志里**可能只留下一条普通的脚本执行记录**。这条要按版本实测确认。
+- **异常的 `SCRIPT_FILENAME`**：如果有人请求 `/usr/local/lib/php/build/gen_stub.php` 这种**不是业务入口**的 php 文件，或者请求的文件从来没被访问过，就是强信号。
+- **响应里的特征**：`FCGI_PROOF` 这类自定义输出当然是我们自己留的，但**真实的攻击者不会留标记**——真正可用的判据是"响应里出现命令输出"或"响应里出现和业务无关的 Fatal error"。
+- **网络侧**：internet → 9000 的入站连接本身就该是零；出站侧看 FPM 进程是否发起非预期连接。
+- **容器/K8s 侧**：`docker port`、Service 的 `type: LoadBalancer`、SecurityGroup 的入站规则——**这一层的错误比 PHP 代码漏洞常见得多**。
+- 真实日志行（FPM 是否记录 `PHP_VALUE`、记录到什么程度）规则前先抄一行真实日志。
+
+## 修复
+
+1. **`listen.allowed_clients = 127.0.0.1`**（取消注释）。这是最短的一步，能挡掉绝大部分情况。但注意它只对 TCP 监听有效。
+2. **改 unix socket**：`listen = /run/php-fpm.sock`，让 FPM 只在本机文件系统上可达。**这是最彻底的修法**——socket 文件根本不经过网络栈。
+3. **别把 9000 映射出去**：`docker run` 去掉 `-p 9000:9000`，compose 里删掉对应的 ports，k8s Service 不要暴露 9000。**容器只要和 Nginx 在同一宿主/同一 Pod，根本不需要对外端口**。
+4. **网络隔离**：即便必须走 TCP，也限制到具体的 Web 服务器地址，用安全组/NetworkPolicy 收口。
+5. **降权**：FPM 以非 root 运行、`security.limit_extensions` 保持默认（只放 `.php`）、能挂 readonly rootfs 就挂。**这些不解决"能连上"的问题，但能压缩打穿之后的破坏面**。
+6. **按已失陷排查**：查 FPM 日志里非业务 php 文件的执行记录、容器内 `www-data` 身份拉起的子进程、临时目录新增文件、出网记录。
+
+## 延伸阅读
+
+- [PHP-FPM CVE-2019-11043](https://www.souljian.cn/p/php-fpm-cve-2019-11043-rce/)——同一个组件，入口是 Nginx 的 PATH_INFO 而非 9000 端口
+- [Docker 与 K8s 云安全实战](https://www.souljian.cn/p/docker-k8s-exposure-2375-10250/)——容器端口误映射为什么是高危
+- [Linux 应急响应](https://www.souljian.cn/p/linux-incident-response-steps/)——Web 服务被拿下后的处置顺序
+
 
 
 ---
