@@ -13898,7 +13898,11 @@ curl -s -d 'userId=1002&newPassword=test123' https://target.example.com/api/rese
 
 ```bash
 # 1. 解出头部，看算法
-echo 'eyJ...' | cut -d. -f1 | base64 -d
+#    JWT 的段长度常常不是 4 的倍数，直接 base64 -d 会报 "invalid input"（其实已经解出来了，只是报错吓人）
+#    先在行尾补齐 = 再解，才是干净的做法
+printf '%s' 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9' \
+  | awk '{l=length($0)%4; if(l) $0=$0 substr("===",1,4-l); print}' | base64 -d
+{"alg":"HS256","typ":"JWT"}
 
 # 2. 试 alg:none：删掉签名，把 alg 改成 none，看服务端认不认
 # 3. 试弱密钥：用常见密钥字典跑 HS256
