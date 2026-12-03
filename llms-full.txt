@@ -2,9 +2,133 @@
 
 > 站点：https://www.souljian.cn
 > 作者：SoulJian
-> 内容：全站 194 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
+> 内容：全站 195 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
 > 引用时请保留每篇的 URL 与作者署名。
 > 使用边界：文中命令仅用于自有环境或已获授权的系统。
+
+
+---
+## PHP-FPM CVE-2019-11043：PATH_INFO 下溢到 RCE
+
+- URL: https://www.souljian.cn/p/php-fpm-cve-2019-11043-rce/
+- 分类: 漏洞
+- 标签: PHP-FPM、CVE-2019-11043、Nginx、LNMP、RCE、漏洞应急
+- 发布: 2026-12-04 / 更新: 2026-12-04
+- 摘要: 标准 LNMP 模板里的 fastcgi_split_path_info 配上 PHP-FPM 的 PATH_INFO 长度计算缺陷，可在未认证下把 query string 变成 php.ini 指令并 RCE，影响面极大。本文含完整实测与检测修复。
+
+
+## 一句话结论
+
+PHP-FPM 的 `PATH_INFO` 长度计算存在下溢，配合 Nginx 里默认模板就带有的 `fastcgi_split_path_info` + `fastcgi_param PATH_INFO`，可以让一个以 `.php` 开头、尾部带路径的 URL 把紧跟其后的 query string 解释成 php.ini 的 `PHP_VALUE` 条目——于是 `auto_prepend_file` 这类指令被注入，未认证即可 RCE。我用官方 `phuip-fpizdam` 在 PHP 7.2.10 上跑通，`id` 的结果直接出现在响应体里。**这不是"某个插件写错了"，是标准 LNMP 模板 + 受影响 PHP 版本的组合问题**，所以影响面比一般漏洞大得多。
+
+## 影响面与版本
+
+| 分支 | 受影响 | 修复版本 |
+|---|---|---|
+| 7.1.x | 低于 7.1.33 | 7.1.33 |
+| 7.2.x | 低于 7.2.24 | 7.2.24 |
+| 7.3.x | 低于 7.3.11 | 7.3.11 |
+
+前提是 Nginx 侧配置了 `fastcgi_split_path_info ^(.+?\.php)(/.*)$;` 并且 `fastcgi_param PATH_INFO $fastcgi_path_info;`。这两行在标准 LNMP 模板、各类一键安装脚本、框架自带的 nginx 示例配置里几乎默认存在——当年中招面大，原因就在这里。没配 `PATH_INFO` 的站点不在这条链上。
+
+## 为什么是配置+代码共同导致
+
+**Nginx 这一半：把 URL 拆成两段。** `fastcgi_split_path_info` 用正则把请求 URI 切成 `$fastcgi_script_name`（`.php` 之前）和 `$fastcgi_path_info`（`.php` 之后的部分）。紧接着 `fastcgi_param PATH_INFO $fastcgi_path_info;` 把后半段塞进 FastCGI 参数 `PATH_INFO` 传给 FPM。这是 LNMP 支持"伪静态路由"（如 `/index.php/user/1`）的标准做法：脚本是 `index.php`，`PATH_INFO` 是 `/user/1`。
+
+**FPM 这一半：靠 `PATH_INFO` 找脚本边界。** FPM 收到 `SCRIPT_FILENAME` 和 `PATH_INFO` 后，需要从前者里把后者摘出来，得到真正要执行的脚本路径。这个"摘"的动作依赖 `PATH_INFO` 的长度：先算长度，再据此定位。代码在这里碰到了**长度计算的边界条件**——当 `PATH_INFO` 的形态让长度计算出现下溢（算出一个不该有的值），FPM 对"路径到哪结束"的判断就错了，它会把**紧邻 `PATH_INFO` 之后的内存**也当成路径的一部分继续读。
+
+**危险点在于"之后的内存"是什么。** FastCGI 的请求是一串键值对，`PATH_INFO` 后面紧跟着的就是同一个请求里的其它参数。一旦 FPM 的越界读取把这些字节当成了自己的输入，攻击者就能用可控的 query string 精确摆出想要的字节——**FPM 会把它们当成 `PHP_VALUE` 一类的 php.ini 指令**。到了这一步，`auto_prepend_file` 就能让每个请求都先执行一段攻击者指定的 PHP。
+
+**为什么说两面缺一不可。** 没 Nginx 那两行，`PATH_INFO` 传不进来，FPM 走不到这段计算；没 FPM 的下溢，传进来的只会正常截断。所以修复也分两处：升级 PHP 是根治，改 Nginx 是消前提，**只改一边不算修完**。
+
+## 实测
+
+环境：vulhub `php/CVE-2019-11043`，nginx:1 + php:7.2.10-fpm，8080，宿主机 192.168.31.248。
+
+工具用官方 `github.com/neex/phuip-fpizdam`，以 golang 容器执行 `go install ...` 后跑：
+
+```bash
+phuip-fpizdam http://192.168.31.248:8080/index.php
+```
+
+工具输出（原样）：
+
+```text
+Base status code is 200
+Status code 502 for qsl=1795, adding as a candidate
+The target is probably vulnerable. Possible QSLs: [1785 1790 1795]
+Attack params found: --qsl 1790 --pisos 243 --skip-detect
+Trying to set "session.auto_start=0"...
+Detect() returned attack params: --qsl 1790 --pisos 243 --skip-detect <-- REMEMBER THIS
+Performing attack using php.ini settings...
+Success! Was able to execute a command by appending "?a=/bin/sh+-c+'which+which'&" to URLs
+Trying to cleanup /tmp/a...
+Done!
+```
+
+利用后执行命令，`GET /index.php?a=/bin/sh+-c+'id'&` 的响应体以这段开头：
+
+```text
+uid=33(www-data) gid=33(www-data) groups=33(www-data)
+```
+
+后面跟着页面原有内容 `hello world`。再换 `whoami`：
+
+```text
+www-data
+```
+
+读这段输出，几个关键点：
+
+- **`Base status code is 200`**：先确认基线正常，排除"目标根本不通"。
+- **`Status code 502`** 是这条链最重要的信号：502 说明 FPM 在处理该请求时崩了，而崩溃点正是 `PATH_INFO` 长度异常的请求。工具就靠这个 502 反推 `qsl`（query string 长度）的候选区间。
+- **`qsl 1790` / `pisos 243`** 是两个"调参"值：前者控制塞进去的字节数让下溢刚好发生，后者控制填充让 `PHP_VALUE` 落在正确位置。这两个数**因目标环境而异**，换一台机器就要重跑，不能当常量抄。
+- **`Success!`** 之后命令就能通过 `?a=` 执行，说明 `auto_prepend_file` 注入成功；`/tmp/a` 是工具在目标上留下的落地文件，它自己会清理。
+- 响应体里 `uid=33(www-data)` 与页面原有 `hello world` 混在一起——**命令输出没有被单独返回，而是"预置"在正常页面前面**，这是 `auto_prepend_file` 的必然表现，也是判断"是否真打通"的重要依据：只看 200 不够，要看正文里有没有命令输出。
+
+## 怎么判断目标可能中招
+
+```bash
+# 1) PHP 版本线索
+curl -sSI --max-time 5 http://<target>:8080/index.php
+
+# 2) 基线状态码
+curl -sS -o /dev/null -w '%{http_code}\n' --max-time 5 'http://<target>:8080/index.php'
+
+# 3) 带长 query string 的探测（授权后做，观察状态码是否出现 502）
+```
+
+判断依据：
+
+1. **`X-Powered-By` 里的 PHP 版本落在 7.1.x/7.2.x/7.3.x 的受影响区间**。版本头是否暴露取决于 `expose_php` 配置，看不到不代表不在范围内。
+2. **Nginx 是否配了 `fastcgi_split_path_info` + `PATH_INFO`**。远程看不出来，只能靠行为推断：访问 `/index.php/` 这类带路径的 URL，看返回的是 404 还是正常页面；能拿到主机/容器就把 `nginx.conf` 翻出来看。
+3. **`?a=` 参数是工具的落地标志**，不是漏洞本身的特征——别拿它当扫描判据，会误报。
+4. **502 是最强的行为信号**：长 query string 触发的 502 不是"服务不稳定"，而是 FPM 在这条路径上崩了。用不同 `qsl` 扫一遍，看状态码分布，就能复现工具那一步的判定逻辑。
+5. **别只扫 8080**：同一台机器上的 80/443 可能是另一套 Nginx 配置，`PATH_INFO` 有没有配是两回事。
+
+## 检测与日志
+
+- **`qsl` 长度特征**：access log 里出现单条请求的 query string 长度接近 1.7–1.8KB、且 URL 是以 `.php` 结尾后接大段路径的，几乎不可能是正常业务。这是最耐用的规则——比匹配具体 payload 内容可靠得多。
+- **状态码分布**：短时间内同一来源对同一 `.php` 路径打出大量 502，是最典型的"自动化探测"形态。工具会先扫 `qsl` 区间才动手，这段扫描会留下成片的 502。
+- **`?a=` 与 `/tmp/a`**：利用成功的请求带 `a=` 参数；目标上会出现 `/tmp/a`。两者都是强指示，但 `a=` 太通用，`/tmp/a` 更可信。
+- **响应体形态**：正常页面开头突然多出一段命令输出（本次是 `uid=...`），是“已经打通”的直接证据，可在反代上抽检响应体开头。
+- access log 里 query string 是否被完整记录（是否截断）、`$request_uri` 与 `$query_string` 的差异，取决于 access_log 的格式与截断策略，规则前先看一眼真实行。
+
+## 修复
+
+1. **升级 PHP 到 7.1.33 / 7.2.24 / 7.3.11 或更高**。这是唯一根治手段，下溢点在 `fpm_main.c`，改配置只能消前提、不能保证万无一失。
+2. **改 Nginx 配置**：确认 `fastcgi_split_path_info` 的正则要求路径以 `/` 开头且非空，或直接去掉 `fastcgi_param PATH_INFO $fastcgi_path_info;`（不用伪静态路由的站点基本可以直接删）。这是最有效的临时缓解。
+3. **关掉不需要的 `PATH_INFO` 用法**：应用不依赖 `/index.php/xxx` 路由的话，改用 `try_files` 直接匹配脚本，减少可控路径。
+4. **限制暴露面**：PHP-FPM 只监听 unix socket 或 127.0.0.1，绝不对公网开 9000；Nginx 与 FPM 之间不要跨不可信网络。
+5. **WAF/网关兜底**：拦 query string 超长的请求、对同一路径的 502 突增做告警。规则要用真实流量回归误报。
+6. **按已失陷排查**：查 `/tmp` 下可疑文件（`/tmp/a` 只是工具的默认名，改个名就绕过了）、`auto_prepend_file` 是否被写进任何 `.user.ini`/`php.ini`、Web 目录新增文件、`www-data` 身份拉起的子进程。**注意 `auto_prepend_file` 的注入是"内存态"还是"落盘态"，需要按环境确认**——如果落了盘，重启不会自愈。
+
+## 延伸阅读
+
+- [Nginx 配置安全](https://www.souljian.cn/p/nginx-alias-traversal-crlf/)——同一个中间件上的另一类配置缺陷
+- [代码执行与命令执行的区别](https://www.souljian.cn/p/rce-code-execution-vs-command-execution/)——为什么"能跑命令"不等于拿到 shell
+- [WAF 原理与绕过思路](https://www.souljian.cn/p/waf-bypass-principles/)——超长 query string 这类特征为什么难拦住
+
 
 
 ---
