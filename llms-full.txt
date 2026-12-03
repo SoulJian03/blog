@@ -13339,59 +13339,128 @@ Spring 生态漏洞多且影响大，必须**建立 CVE 追踪 + 自动升级机
 
 
 ---
-## Spring4Shell-CVE-2022-22965复现
+## Spring4Shell：改了日志配置就等于写了 webshell
 
 - URL: https://www.souljian.cn/p/spring4shell-cve-2022-22965/
 - 分类: Spring
 - 标签: Spring4Shell、CVE-2022-22965、RCE、Tomcat、Spring安全
-- 发布: 2026-08-29 / 更新: 2026-08-30
-- 摘要: Spring4Shell（CVE-2022-22965）完整复现：Tomcat + JDK 9-17、${...}表达式注入、RCE 利用、防御加固。
+- 发布: 2026-08-29 / 更新: 2026-12-04
+- 摘要: Spring4Shell（CVE-2022-22965）在 vulhub 上跑通：文件先 0 字节、要再发几次请求才写入，回显带一长串 NUL。三个前提缺一不可，附检测与清理步骤。
 
 
-**文中命令仅用于自有环境或已获授权的系统，请勿用于非法用途。**
+## 一句话结论
 
-## 一、Spring4Shell 利用链
+CVE-2022-22965 的利用点不是"反序列化"，而是**数据绑定**：请求参数名里的 `class.module.classLoader.resources.context.parent.pipeline.first.*` 这条属性链能一路走到 Tomcat 的 `accessLogValve`，把访问日志的目录改到 `webapps/ROOT/`、后缀改成 `.jsp`——于是每一次请求都在往一个可执行的 JSP 文件里追加内容。**改的是服务器配置，不是内存对象**，所以利用完必须把 `pattern` 清空，否则文件会一直长。
 
-```text
-① 发现 Spring Boot → ② 确认版本/JDK/Tomcat → ③ class.module.classLoader 绑定链 → ④ 改写日志配置写入 JSP → ⑤ 访问触发 → ⑥ RCE
+## 三个成立前提
+
+缺一个都打不通，判断资产时按这个顺序过：
+
+| 前提 | 说明 |
+|---|---|
+| Spring 版本 | Spring MVC / WebFlux 5.3.0–5.3.17、5.2.0–5.2.19 |
+| JDK | 9 及以上（`class.module` 这条链在高版本 JDK 才成立） |
+| 部署方式 | **war 包部署在 Tomcat 上**，用内嵌 Tomcat 打 fat jar 的默认不受影响 |
+
+第三条最容易被忽略：看到 Spring 版本在区间内就判“可打”，其实打的是 jar 启动的应用——那种部署没有独立的 `accessLogValve` 可改，链断在第一步。
+
+## 为什么改日志配置等于写 webshell
+
+**`accessLogValve` 是什么。** Tomcat 的访问日志由 `Valve` 组件产生，配置里的一串属性决定"日志写哪、叫什么名、长什么样"：`directory`（目录）、`prefix` / `suffix`（文件名前后缀）、`pattern`（每行日志的格式）、`fileDateFormat`（按日期切分的规则）。这些属性本来是给运维在 `server.xml` 里写死的。
+
+**属性链怎么能走到它。** Spring 的 `WebDataBinder` 在绑定请求参数时会按名字逐级取属性，`class` 拿到 Class 对象、`module` 拿到模块、`classLoader` 拿到类加载器、`resources.context` 拿到 Web 应用上下文、`pipeline.first` 拿到第一个 Valve——**一路都是合法的 getter**，没有任何一步越权。于是 `...pipeline.first.pattern` 就落到了"设置日志格式"这个 setter 上。
+
+**改了 pattern 等于什么。** `pattern` 的语法支持从请求头取值：`%{xxx}i` 表示"取名为 xxx 的请求头的值"。所以攻击者把 `pattern` 写成一串占位符（`%{c1}i`、`%{c2}i`、`%{suffix}i` 之类），**再用同名的请求头 c1 / c2 / suffix 提供实际内容**——`c1` 的值是 `Runtime`，`c2` 是 `<%`，`suffix` 是 `%>//`。
+
+**为什么这样能过检测。** payload 里只有"取头的指令"，没有 `<%`、没有 `Runtime`、没有 `exec`——这些敏感字面量全在请求头里，参数名里干干净净。**任何按参数值做关键字匹配的 WAF 都会放行**，因为它看到的只是一堆 `%{...}i`。
+
+**为什么最终是 JSP。** 把 `directory` 指到 `webapps/ROOT/`、`suffix` 改成 `.jsp`，Tomcat 就把日志写到 `tomcatwar.jsp`；pattern 里的占位符被替换成 JSP 片段，日志行的内容本身就是一段可执行的 JSP。**这个洞的本质是"日志文件被放进了可执行目录、且内容可控"**——跟"上传 getshell"是同一类问题，只是入口从上传换成了配置。
+
+## 实测
+
+环境：vulhub `spring/CVE-2022-22965`，Spring WebMVC 5.3.17 + Tomcat 9，8080，容器内 root。
+
+**第一段：基线。**
+
+```bash
+curl -sS 'http://127.0.0.1:8080/?name=Bob&age=25'
 ```
 
-## 二、漏洞信息
+HTTP `200`，页面含：
 
 ```text
-CVE-2022-22965
-影响：Spring Framework 5.3.0~5.3.17 / 5.2.0~5.2.19
-条件：Tomcat + JDK 9-17
-入口：POST 表单参数中的 class.module.classLoader.* 绑定链
-特征：不依赖 JNDI，不需要外部 LDAP/RMI 服务
+Hello, my name is Bob, I am 25 years old.
 ```
 
-## 三、利用步骤
+**第二段：注入配置。** 发一个带 `class.module.classLoader.resources.context.parent.pipeline.first.*` 系列参数的 GET 请求，同时带上三个头：`suffix: %>//`、`c1: Runtime`、`c2: <%`。HTTP `200`。
+
+执行后立刻看：`/usr/local/tomcat/webapps/ROOT/tomcatwar.jsp` **文件已创建，但大小是 0**。
+
+**第三段：再发 3 次普通请求（`GET /?name=Bob&age=25`）。** 同一个文件变成 **249 字节**，内容是一段完整的 JSP：以 `request.getParameter("pwd")` 做门禁判断（`"j".equals(...)` 才执行），取 `request.getParameter("cmd")` 当命令，用 `Runtime.getRuntime().exec(...)` 起进程、读 `InputStream` 后 `out.println` 输出，结尾用 `//` 把日志行的残留部分注释掉。
+
+（按"不给可复制 webshell"的要求，这里只写结构与判据，不贴原文。）
+
+**第四段：访问。**
+
+```bash
+curl -sS 'http://127.0.0.1:8080/tomcatwar.jsp?pwd=j&cmd=id'
+```
+
+HTTP `200`，响应开头是：
 
 ```text
-确认版本：Spring Framework 5.3.0~5.3.17 / 5.2.0~5.2.19，且运行在 Tomcat + JDK 9+
-→ 构造 class.module.classLoader.resources.context.parent.pipeline.first.* 绑定链
-→ 通过 POST 表单参数提交，改写 Tomcat 的日志 pattern / suffix
-→ 请求触发 pattern 写入日志目录（同一份内容里带上 JSP 马）
-→ 访问日志目录下生成的 .jsp，命令执行
-
-注意：这条链不依赖 JNDI，也不需要外部 LDAP 服务。
-把 ${jndi:ldap://...} 套进 Spring4Shell 是网上最常被抄错的一处。
+uid=0(root) gid=0(root) groups=0(root)
 ```
 
-## 四、防御加固
+**后面跟着一长串 `\x00`（NUL 字节）**。换 `cmd=whoami` → `root`，同样带 NUL 填充。
 
-```text
-升级到 Spring Framework 5.3.18+
-或打官方补丁
-WAF 拦截 ${ 表达式
+**第五段：收尾。** 把 `pattern` 参数置空后再发 3 次请求，文件停在 **990 字节不再增长**——990 是前面 `id`、`whoami` 两次请求也按 pattern 写进了日志导致的。
+
+**两个只有真跑才知道的细节：**
+
+1. **文件先是 0 字节。** 第二段执行完，`tomcatwar.jsp` 已经存在但为空。原因是 Tomcat 的日志写入有缓冲：文件已经被创建，但第一条日志还没落盘，要等后续请求把它"顶"出来。**这意味着"看到 0 字节文件"不是失败，而是"还差一次请求"**——很多人在这一步就放弃，误判成"打不通"。
+2. **响应里的 NUL 填充。** JSP 里用 `new String(b)` 把 2048 字节的缓冲区整个转成字符串，而 `read` 一次读不满 2048 字节时，数组剩余部分是 0。于是**命令输出后面必然跟着一串 `\x00`**，这不是编码问题、不是传输问题，而是那段 JSP 的写法决定的。反过来说，**响应里带 NUL 是"这个 webshell 真的被执行了"的强指纹**。
+
+另外第五段的含义：**文件会一直长**。pattern 还挂在 `accessLogValve` 上，每个请求都往里追加一行——这既是“要不要清 pattern”的原因，也是排查时“文件持续变大”的来源。
+
+## 怎么判断目标可能中招
+
+```bash
+# 1) 基线：应用是否响应请求参数
+curl -sS --max-time 5 'http://<target>:8080/?name=probe&age=1'
+
+# 2) 版本与容器线索
+curl -sSI --max-time 5 http://<target>:8080/
+
+# 3) 目标上是否已经存在可疑 jsp（授权后做）
+curl -sS -o /dev/null -w '%{http_code}\n' --max-time 5 http://<target>:8080/tomcatwar.jsp
 ```
 
-## 五、小结
+判断依据：
 
-Spring4Shell 是 Spring Framework 的远程代码执行漏洞。**升级补丁**是唯一有效的防御手段。
+1. **Spring 版本在区间内 + JDK 9+ + war 部署**，三条齐了才可疑。JDK 版本通常拿不到，只能靠"是不是 war 部署"这个更粗的判据先缩小范围。
+2. **`Server` 头里的 Tomcat 版本**、错误页里的容器信息，能和 `accessLogValve` 的默认行为对上。
+3. **`webapps/ROOT/` 下有没有 `.jsp` 后缀的日志文件**（`tomcatwar.jsp` 只是公开 PoC 的默认名，改个名就绕过了）。这是最直接的失陷判据。
+4. **别只扫 8080**：同一应用可能挂在 80/443 或反代前缀下，`webapps` 的路径也会变。
+5. **基线请求要带参数**：这个洞的入口是数据绑定，不带参数的请求不会触发绑定逻辑，探不出任何东西。
 
-延伸阅读：[Spring家族漏洞速览](https://www.souljian.cn/p/spring-family-vulnerability-overview/) · [Spring Cloud Gateway](https://www.souljian.cn/p/spring-cloud-gateway-spel-rce/) · [Spring Boot Actuator](https://www.souljian.cn/p/spring-boot-actuator-unauthorized/)
+## 检测与日志
+
+- **参数名里的属性链**：access log 里出现 `class.module.classLoader` 这个片段，是这条链最强的特征。正常业务不会有这种参数名，**误报极低**。
+- **完整的属性链**：`pipeline.first.pattern`、`pipeline.first.suffix`、`pipeline.first.directory` 出现即高危。
+- **请求头里的 JSP 片段**：`c1: Runtime`、`c2: <%`、`suffix: %>//` 这种"头名随机、头值是代码片段"的组合，是典型的日志注入手法——按"头值里出现 `<%`"做规则比按头名可靠。
+- **响应体里的 NUL**：正常业务响应不会带 `\x00`。响应体里出现 NUL 且前面是命令输出，是"webshell 已执行"的直接证据，可以在反代上做字节级抽检。
+- **`webapps` 下的新文件**：`.jsp` 日志文件、0 字节的空文件、持续增长的文件，三个现象任一出现都要拉出来看。
+- 真实日志行（Tomcat 是否把这类参数名完整记录、`pattern` 改动是否有审计）取决于日志配置，规则前先抄一行真实日志。
+
+## 修复
+
+1. **升级 Spring 到 5.3.18+ / 5.2.20+**。这是根治手段。
+2. **升级 JDK 到 17+**（或至少确认 JDK 已在安全线以上）。这个洞依赖 `class.module` 属性链，JDK 侧收口能直接断链。
+3. **改部署方式**：用内嵌 Tomcat 的 fat jar 替代 war 部署，从根上消掉"可被改写的 accessLogValve"。
+4. **`@ControllerAdvice` 兜底**：官方给的另一条缓解是在全局绑定里拒绝带 `class.` 前缀的参数（`setDisallowedFields`）。**这条能挡住已知形态，但改个前缀就绕过，只能当补充**。
+5. **WAF/网关**：拦参数名含 `class.module`、`pipeline.first` 的请求，拦头值含 `<%` 的请求。规则要用真实流量回归误报。
+6. **按已失陷排查**：查 `webapps/` 下所有非发布物文件（尤其 `ROOT/` 里的 `.jsp`）、`accessLogValve` 的 `pattern`/`suffix`/`directory` 是否被改、Tomcat 进程拉起的子进程。**注意清 pattern 不等于清文件**——payload 写完的 JSP 会留在磁盘上，得单独删。
 
 
 ---

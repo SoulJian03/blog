@@ -54,27 +54,5 @@
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;7&lt;/span&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;# 使用 Trivy 扫描文件系统&lt;/span&gt;
 &lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;8&lt;/span&gt;&lt;span class="cl"&gt;trivy fs /path/to/project&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
 &lt;h2 id="六小结"&gt;六、小结
-&lt;/h2&gt;&lt;p&gt;Spring 生态漏洞多且影响大，必须&lt;strong&gt;建立 CVE 追踪 + 自动升级机制&lt;/strong&gt;。推荐使用 Dependabot / Renovate 自动提 PR，结合 Trivy/Grype 在 CI 阶段拦截漏洞镜像。&lt;/p&gt;</description></item><item><title>Spring4Shell-CVE-2022-22965复现</title><link>https://www.souljian.cn/p/spring4shell-cve-2022-22965/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/spring4shell-cve-2022-22965/</guid><description>&lt;p&gt;&lt;strong&gt;文中命令仅用于自有环境或已获授权的系统，请勿用于非法用途。&lt;/strong&gt;&lt;/p&gt;
-&lt;h2 id="一spring4shell-利用链"&gt;一、Spring4Shell 利用链
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;① 发现 Spring Boot → ② 确认版本/JDK/Tomcat → ③ class.module.classLoader 绑定链 → ④ 改写日志配置写入 JSP → ⑤ 访问触发 → ⑥ RCE&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;h2 id="二漏洞信息"&gt;二、漏洞信息
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;CVE-2022-22965
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;影响：Spring Framework 5.3.0~5.3.17 / 5.2.0~5.2.19
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;条件：Tomcat + JDK 9-17
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;入口：POST 表单参数中的 class.module.classLoader.* 绑定链
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;特征：不依赖 JNDI，不需要外部 LDAP/RMI 服务&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;h2 id="三利用步骤"&gt;三、利用步骤
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;1&lt;/span&gt;&lt;span class="cl"&gt;确认版本：Spring Framework 5.3.0~5.3.17 / 5.2.0~5.2.19，且运行在 Tomcat + JDK 9+
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;2&lt;/span&gt;&lt;span class="cl"&gt;→ 构造 class.module.classLoader.resources.context.parent.pipeline.first.* 绑定链
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;3&lt;/span&gt;&lt;span class="cl"&gt;→ 通过 POST 表单参数提交，改写 Tomcat 的日志 pattern / suffix
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;4&lt;/span&gt;&lt;span class="cl"&gt;→ 请求触发 pattern 写入日志目录（同一份内容里带上 JSP 马）
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;5&lt;/span&gt;&lt;span class="cl"&gt;→ 访问日志目录下生成的 .jsp，命令执行
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;6&lt;/span&gt;&lt;span class="cl"&gt;
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;7&lt;/span&gt;&lt;span class="cl"&gt;注意：这条链不依赖 JNDI，也不需要外部 LDAP 服务。
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="ln"&gt;8&lt;/span&gt;&lt;span class="cl"&gt;把 ${jndi:ldap://...} 套进 Spring4Shell 是网上最常被抄错的一处。&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;h2 id="四防御加固"&gt;四、防御加固
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;升级到 Spring Framework 5.3.18+
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;或打官方补丁
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;WAF 拦截 ${ 表达式&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;h2 id="五小结"&gt;五、小结
-&lt;/h2&gt;&lt;p&gt;Spring4Shell 是 Spring Framework 的远程代码执行漏洞。&lt;strong&gt;升级补丁&lt;/strong&gt;是唯一有效的防御手段。&lt;/p&gt;</description></item></channel></rss>
+&lt;/h2&gt;&lt;p&gt;Spring 生态漏洞多且影响大，必须&lt;strong&gt;建立 CVE 追踪 + 自动升级机制&lt;/strong&gt;。推荐使用 Dependabot / Renovate 自动提 PR，结合 Trivy/Grype 在 CI 阶段拦截漏洞镜像。&lt;/p&gt;</description></item><item><title>Spring4Shell：改了日志配置就等于写了 webshell</title><link>https://www.souljian.cn/p/spring4shell-cve-2022-22965/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/spring4shell-cve-2022-22965/</guid><description>&lt;h2 id="一句话结论"&gt;一句话结论
+&lt;/h2&gt;&lt;p&gt;CVE-2022-22965 的利用点不是&amp;quot;反序列化&amp;quot;，而是&lt;strong&gt;数据绑定&lt;/strong&gt;：请求参数名里的 &lt;code&gt;class.module.classLoader.resources.context.parent.pipeline.first.*&lt;/code&gt; 这条属性链能一路走到 Tomcat 的 &lt;code&gt;accessLogValve&lt;/code&gt;，把访问日志的目录改到 &lt;code&gt;webapps/ROOT/&lt;/code&gt;、后缀改成 &lt;code&gt;.jsp&lt;/code&gt;——于是每一次请求都在往一个可执行的 JSP 文件里追加内容。&lt;strong&gt;改的是服务器配置，不是内存对象&lt;/strong&gt;，所以利用完必须把 &lt;code&gt;pattern&lt;/code&gt; 清空，否则文件会一直长。&lt;/p&gt;</description></item></channel></rss>
