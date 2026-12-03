@@ -5595,15 +5595,16 @@ shellcode 是一段机器码，直接执行系统调用。杀毒软件通过特�
 4. DLL 侧加载
 
 工具：
-• mimikatz：processinject
+• mimikatz：sekurlsa（凭据提取，不做进程注入）
 • CobaltStrike：execute-assembly
 • PowerSploit：Invoke-PSInject
 ```
 
 ```powershell
-# mimikatz 注入
+# mimikatz 本身没有 processinject 指令，它做的是凭据提取
+# 拿到凭据后，注入交给专用工具（CobaltStrike / PowerSploit 等）
 privilege::debug
-processinject <explorer_pid> x64 payload.bin
+sekurlsa::logonpasswords
 ```
 
 ## 五、AMSI 绕过
@@ -5621,16 +5622,26 @@ AMSI（Antimalware Scan Interface）是 Windows 提供的反恶意软件接口�
 • AMSI Bypass PowerShell 脚本（patch amsi.dll）
 ```
 
-```powershell
-# PowerShell AMSI bypass（经典）
-$w = [Ref].Assembly.GetType('System.Runtime.InteropServices.WindowsRuntime')
-$amsi = [AppDomain]::CurrentDomain.GetAssemblies() |
-  Where-Object { $_.GlobalAssemblyCache -eq $false -and $_.Location.Contains('System.Management.Automation') } |
-  Select-Object -First 1
-$buffer = $amsi.GetTypes() |
-  Where-Object { $_.Name -match 'AMSI' } |
-  Select-Object -First 1
-$buffer.GetField('buffer').SetValue($null, [byte[]]@())
+```text
+原理（不给可直接使用的绕过代码）：
+
+AMSI 的判定发生在脚本/程序把内容交给扫描器那一刻。攻击面集中在三处：
+1. amsi.dll 的导出函数 AmsiScanBuffer / AmsiOpenSession —— 返回值和缓冲区在进程内存里，
+   能被改写；主流绕过都是让扫描直接返回"干净"，而不是真的关掉 AMSI。
+2. Provider 注册表 —— AMSI 通过 Provider 加载扫描器，改注册项可以让扫描器不加载。
+3. 加载时机 —— 在 AMSI 初始化之前执行（如经非托管宿主加载 CLR），扫描根本不会发生。
+
+为什么网上的"经典片段"经常跑不通：
+• 它们依赖 PowerShell 内部类型字段名（如 buffer 字段），这些属于私有实现，
+  随 .NET / PowerShell 版本变化就失效；字段不存在时 SetValue 直接抛异常，
+  看起来"绕过了"，实际是脚本报错。
+• 依赖 AppDomain 里程序集加载顺序，不同宿主（powershell.exe / pwsh / 第三方宿主）结果不同。
+
+对应的检测思路（这部分才是防守方要抓的）：
+• 监控对 amsi.dll 的写入与 VirtualProtect 改内存属性
+• 监控 AmsiScanBuffer 的调用异常/返回固定值
+• 监控 AMSI Provider 注册表项变更
+• PowerShell 脚本块日志（Script Block Logging）记录的是脚本原文，绕过内存补丁也跑不掉
 ```
 
 ## 六、合法工具滥用（LOLBins）
@@ -5641,7 +5652,7 @@ $buffer.GetField('buffer').SetValue($null, [byte[]]@())
 常用 LOLBins：
 • PowerShell：IEX(New-Object Net.WebClient).DownloadString(...)
 • MSBuild：编译并执行 .csproj（加载恶意 C#）
-• WMI：wmic / winrm（执行命令）
+• WMI：wmic / winrm（执行命令；Win11 24H2 起 wmic 已移除，改用 Get-CimInstance）
 • certutil：certutil -decode（解码文件）
 • rundll32：加载 DLL 入口点
 • mshta：执行 HTA 文件（含 JavaScript/VBScript）
@@ -16163,6 +16174,7 @@ net localgroup administrators
 :: 解释：管理员组成员，找被加进管理组的后门账号
 wmic useraccount list full
 :: 解释：查看账号是否启用、是否有异常权限
+:: 注意：Win11 24H2 起 wmic 已移除，新系统用下方 PowerShell 等价写法
 netstat -ano | findstr ESTABLISHED
 :: 解释：找当前外联连接与对应 PID
 netstat -ano | findstr LISTENING
@@ -16172,9 +16184,16 @@ tasklist /svc
 schtasks /query /fo LIST /v
 :: 解释：查看计划任务（持久化高发点）
 wmic startup list full
-:: 解释：查看开机启动项
+:: 解释：查看开机启动项（同上，新系统用下方 CIM 写法）
 reg query "HKLM\Software\Microsoft\Windows\CurrentVersion\Run"
 :: 解释：注册表 Run 启动项，常见后门位置
+```
+
+```powershell
+# Win11 24H2 已移除 wmic，等价 CIM 写法（PowerShell）
+Get-CimInstance Win32_UserAccount | Select-Object Name,Disabled,Lockout,Status
+Get-CimInstance Win32_StartupCommand | Select-Object Name,Command,Location,User
+Get-Service | Where-Object Status -eq 'Running' | Select-Object Name,DisplayName
 ```
 
 ### 5. 事件日志重点 ID

@@ -13,7 +13,7 @@
 <span class=art__sep>·</span>
 <time datetime=2026-08-29>2026-08-29</time>
 <span class=art__sep>·</span>
-<span>3 分钟</span></div><h1 class=art__title>免杀基础与对抗（shellcode 混淆/进程注入/AMSI 绕过）</h1><p class=art__desc>免杀基础全解析：shellcode 异或/替换混淆、进程注入、AMSI bypass、合法工具滥用、C2 协议混淆，含层级图与检测防御。</p><div class=art__tags><a class=art__tag href=/tags/%E5%85%8D%E6%9D%80/>免杀</a>
+<span>4 分钟</span></div><h1 class=art__title>免杀基础与对抗（shellcode 混淆/进程注入/AMSI 绕过）</h1><p class=art__desc>免杀基础全解析：shellcode 异或/替换混淆、进程注入、AMSI bypass、合法工具滥用、C2 协议混淆，含层级图与检测防御。</p><div class=art__tags><a class=art__tag href=/tags/%E5%85%8D%E6%9D%80/>免杀</a>
 <a class=art__tag href=/tags/shellcode/>shellcode</a>
 <a class=art__tag href=/tags/%E8%BF%9B%E7%A8%8B%E6%B3%A8%E5%85%A5/>进程注入</a>
 <a class=art__tag href=/tags/amsi/>AMSI</a>
@@ -60,31 +60,42 @@
 </span></span><span class=line><span class=ln> 7</span><span class=cl>4. DLL 侧加载
 </span></span><span class=line><span class=ln> 8</span><span class=cl>
 </span></span><span class=line><span class=ln> 9</span><span class=cl>工具：
-</span></span><span class=line><span class=ln>10</span><span class=cl>• mimikatz：processinject
+</span></span><span class=line><span class=ln>10</span><span class=cl>• mimikatz：sekurlsa（凭据提取，不做进程注入）
 </span></span><span class=line><span class=ln>11</span><span class=cl>• CobaltStrike：execute-assembly
-</span></span><span class=line><span class=ln>12</span><span class=cl>• PowerSploit：Invoke-PSInject</span></span></code></pre></div></figure><figure class=codeblock data-lang=PowerShell><div class=highlight><pre tabindex=0 class=chroma><code class=language-powershell data-lang=powershell><span class=line><span class=cl><span class=c># mimikatz 注入</span>
+</span></span><span class=line><span class=ln>12</span><span class=cl>• PowerSploit：Invoke-PSInject</span></span></code></pre></div></figure><figure class=codeblock data-lang=PowerShell><div class=highlight><pre tabindex=0 class=chroma><code class=language-powershell data-lang=powershell><span class=line><span class=cl><span class=c># mimikatz 本身没有 processinject 指令，它做的是凭据提取</span>
+</span></span><span class=line><span class=cl><span class=c># 拿到凭据后，注入交给专用工具（CobaltStrike / PowerSploit 等）</span>
 </span></span><span class=line><span class=cl><span class=n>privilege</span><span class=p>::</span><span class=n>debug</span>
-</span></span><span class=line><span class=cl><span class=n>processinject</span> <span class=p>&lt;</span><span class=n>explorer_pid</span><span class=p>&gt;</span> <span class=n>x64</span> <span class=n>payload</span><span class=p>.</span><span class=n>bin</span></span></span></code></pre></div></figure><h2 id=五amsi-绕过>五、AMSI 绕过</h2><p>AMSI（Antimalware Scan Interface）是 Windows 提供的反恶意软件接口，PowerShell/Script 执行前会通过 AMSI 扫描。</p><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=ln>1</span><span class=cl>绕过方法：
+</span></span><span class=line><span class=cl><span class=n>sekurlsa</span><span class=p>::</span><span class=n>logonpasswords</span></span></span></code></pre></div></figure><h2 id=五amsi-绕过>五、AMSI 绕过</h2><p>AMSI（Antimalware Scan Interface）是 Windows 提供的反恶意软件接口，PowerShell/Script 执行前会通过 AMSI 扫描。</p><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=ln>1</span><span class=cl>绕过方法：
 </span></span><span class=line><span class=ln>2</span><span class=cl>1. Patch AMSI.dll 的 buffer 指针（最常见）
 </span></span><span class=line><span class=ln>3</span><span class=cl>2. Patch AMSI 返回函数
 </span></span><span class=line><span class=ln>4</span><span class=cl>3. 禁用 AMSI（需要高权限）
 </span></span><span class=line><span class=ln>5</span><span class=cl>
 </span></span><span class=line><span class=ln>6</span><span class=cl>工具：
 </span></span><span class=line><span class=ln>7</span><span class=cl>• PowerShdll（绕过 AMSI 加载 PowerShell 脚本）
-</span></span><span class=line><span class=ln>8</span><span class=cl>• AMSI Bypass PowerShell 脚本（patch amsi.dll）</span></span></code></pre></div></figure><figure class=codeblock data-lang=PowerShell><div class=highlight><pre tabindex=0 class=chroma><code class=language-powershell data-lang=powershell><span class=line><span class=ln>1</span><span class=cl><span class=c># PowerShell AMSI bypass（经典）</span>
-</span></span><span class=line><span class=ln>2</span><span class=cl><span class=nv>$w</span> <span class=p>=</span> <span class=p>[</span><span class=no>Ref</span><span class=p>].</span><span class=py>Assembly</span><span class=p>.</span><span class=py>GetType</span><span class=p>(</span><span class=s1>&#39;System.Runtime.InteropServices.WindowsRuntime&#39;</span><span class=p>)</span>
-</span></span><span class=line><span class=ln>3</span><span class=cl><span class=nv>$amsi</span> <span class=p>=</span> <span class=p>[</span><span class=no>AppDomain</span><span class=p>]::</span><span class=n>CurrentDomain</span><span class=p>.</span><span class=py>GetAssemblies</span><span class=p>()</span> <span class=p>|</span>
-</span></span><span class=line><span class=ln>4</span><span class=cl>  <span class=nb>Where-Object</span> <span class=p>{</span> <span class=nv>$_</span><span class=p>.</span><span class=py>GlobalAssemblyCache</span> <span class=o>-eq</span> <span class=vm>$false</span> <span class=o>-and</span> <span class=nv>$_</span><span class=p>.</span><span class=py>Location</span><span class=p>.</span><span class=py>Contains</span><span class=p>(</span><span class=s1>&#39;System.Management.Automation&#39;</span><span class=p>)</span> <span class=p>}</span> <span class=p>|</span>
-</span></span><span class=line><span class=ln>5</span><span class=cl>  <span class=nb>Select-Object</span> <span class=n>-First</span> <span class=mf>1</span>
-</span></span><span class=line><span class=ln>6</span><span class=cl><span class=nv>$buffer</span> <span class=p>=</span> <span class=nv>$amsi</span><span class=p>.</span><span class=py>GetTypes</span><span class=p>()</span> <span class=p>|</span>
-</span></span><span class=line><span class=ln>7</span><span class=cl>  <span class=nb>Where-Object</span> <span class=p>{</span> <span class=nv>$_</span><span class=p>.</span><span class=py>Name</span> <span class=o>-match</span> <span class=s1>&#39;AMSI&#39;</span> <span class=p>}</span> <span class=p>|</span>
-</span></span><span class=line><span class=ln>8</span><span class=cl>  <span class=nb>Select-Object</span> <span class=n>-First</span> <span class=mf>1</span>
-</span></span><span class=line><span class=ln>9</span><span class=cl><span class=nv>$buffer</span><span class=p>.</span><span class=py>GetField</span><span class=p>(</span><span class=s1>&#39;buffer&#39;</span><span class=p>).</span><span class=py>SetValue</span><span class=p>(</span><span class=vm>$null</span><span class=p>,</span> <span class=p>[</span><span class=no>byte[]</span><span class=p>]</span><span class=vm>@</span><span class=p>())</span></span></span></code></pre></div></figure><h2 id=六合法工具滥用lolbins>六、合法工具滥用（LOLBins）</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=ln>1</span><span class=cl>利用 Windows 自带的合法工具执行恶意操作，绕过杀毒检测。
+</span></span><span class=line><span class=ln>8</span><span class=cl>• AMSI Bypass PowerShell 脚本（patch amsi.dll）</span></span></code></pre></div></figure><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=ln> 1</span><span class=cl>原理（不给可直接使用的绕过代码）：
+</span></span><span class=line><span class=ln> 2</span><span class=cl>
+</span></span><span class=line><span class=ln> 3</span><span class=cl>AMSI 的判定发生在脚本/程序把内容交给扫描器那一刻。攻击面集中在三处：
+</span></span><span class=line><span class=ln> 4</span><span class=cl>1. amsi.dll 的导出函数 AmsiScanBuffer / AmsiOpenSession —— 返回值和缓冲区在进程内存里，
+</span></span><span class=line><span class=ln> 5</span><span class=cl>   能被改写；主流绕过都是让扫描直接返回&#34;干净&#34;，而不是真的关掉 AMSI。
+</span></span><span class=line><span class=ln> 6</span><span class=cl>2. Provider 注册表 —— AMSI 通过 Provider 加载扫描器，改注册项可以让扫描器不加载。
+</span></span><span class=line><span class=ln> 7</span><span class=cl>3. 加载时机 —— 在 AMSI 初始化之前执行（如经非托管宿主加载 CLR），扫描根本不会发生。
+</span></span><span class=line><span class=ln> 8</span><span class=cl>
+</span></span><span class=line><span class=ln> 9</span><span class=cl>为什么网上的&#34;经典片段&#34;经常跑不通：
+</span></span><span class=line><span class=ln>10</span><span class=cl>• 它们依赖 PowerShell 内部类型字段名（如 buffer 字段），这些属于私有实现，
+</span></span><span class=line><span class=ln>11</span><span class=cl>  随 .NET / PowerShell 版本变化就失效；字段不存在时 SetValue 直接抛异常，
+</span></span><span class=line><span class=ln>12</span><span class=cl>  看起来&#34;绕过了&#34;，实际是脚本报错。
+</span></span><span class=line><span class=ln>13</span><span class=cl>• 依赖 AppDomain 里程序集加载顺序，不同宿主（powershell.exe / pwsh / 第三方宿主）结果不同。
+</span></span><span class=line><span class=ln>14</span><span class=cl>
+</span></span><span class=line><span class=ln>15</span><span class=cl>对应的检测思路（这部分才是防守方要抓的）：
+</span></span><span class=line><span class=ln>16</span><span class=cl>• 监控对 amsi.dll 的写入与 VirtualProtect 改内存属性
+</span></span><span class=line><span class=ln>17</span><span class=cl>• 监控 AmsiScanBuffer 的调用异常/返回固定值
+</span></span><span class=line><span class=ln>18</span><span class=cl>• 监控 AMSI Provider 注册表项变更
+</span></span><span class=line><span class=ln>19</span><span class=cl>• PowerShell 脚本块日志（Script Block Logging）记录的是脚本原文，绕过内存补丁也跑不掉</span></span></code></pre></div></figure><h2 id=六合法工具滥用lolbins>六、合法工具滥用（LOLBins）</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=ln>1</span><span class=cl>利用 Windows 自带的合法工具执行恶意操作，绕过杀毒检测。
 </span></span><span class=line><span class=ln>2</span><span class=cl>
 </span></span><span class=line><span class=ln>3</span><span class=cl>常用 LOLBins：
 </span></span><span class=line><span class=ln>4</span><span class=cl>• PowerShell：IEX(New-Object Net.WebClient).DownloadString(...)
 </span></span><span class=line><span class=ln>5</span><span class=cl>• MSBuild：编译并执行 .csproj（加载恶意 C#）
-</span></span><span class=line><span class=ln>6</span><span class=cl>• WMI：wmic / winrm（执行命令）
+</span></span><span class=line><span class=ln>6</span><span class=cl>• WMI：wmic / winrm（执行命令；Win11 24H2 起 wmic 已移除，改用 Get-CimInstance）
 </span></span><span class=line><span class=ln>7</span><span class=cl>• certutil：certutil -decode（解码文件）
 </span></span><span class=line><span class=ln>8</span><span class=cl>• rundll32：加载 DLL 入口点
 </span></span><span class=line><span class=ln>9</span><span class=cl>• mshta：执行 HTA 文件（含 JavaScript/VBScript）</span></span></code></pre></div></figure><h2 id=七c2-协议混淆>七、C2 协议混淆</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>C2（Command and Control）通信的流量特征可被检测。
