@@ -2,9 +2,135 @@
 
 > 站点：https://www.souljian.cn
 > 作者：SoulJian
-> 内容：全站 190 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
+> 内容：全站 191 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
 > 引用时请保留每篇的 URL 与作者署名。
 > 使用边界：文中命令仅用于自有环境或已获授权的系统。
+
+
+---
+## Druid CVE-2021-25646：采样接口未认证 RCE
+
+- URL: https://www.souljian.cn/p/druid-cve-2021-25646-sampler-rce/
+- 分类: 漏洞
+- 标签: Druid、CVE-2021-25646、JavaScript、Sampler、RCE、漏洞应急
+- 发布: 2026-12-04 / 更新: 2026-12-04
+- 摘要: Druid 0.20.0 的 /druid/indexer/v1/sampler 接收 javascript parseSpec 并在服务端执行，默认无认证下一条请求即可执行命令且直接在响应 JSON 里回显。本文含真实实测过程与检测、修复要点。
+
+
+## 一句话结论
+
+Apache Druid 的采样预览接口 `/druid/indexer/v1/sampler` 允许把 `parseSpec.format` 指定为 `javascript` 并在服务端执行这段 JS；Druid 0.20.0 在默认无认证部署下，一条 POST 请求就能让 JVM 执行系统命令，而命令输出会直接落在响应 JSON 的 `data[0].input` 字段里——不用回连、不用外带通道，执行与回显一次完成。这不是"理论上可 RCE"，我在本地把它跑通了。
+
+## 影响面与版本边界
+
+| 版本区间 | 状态 |
+|---|---|
+| 0.16.0 – 0.20.0 | 受影响（官方公告区间） |
+| 0.20.1 及之后 | 已修复 |
+| 0.16.0–0.20.0 | 升级到 0.20.1 或更高 |
+
+实测环境：vulhub `apache-druid/CVE-2021-25646` 镜像，Apache Druid 0.20.0，端口 8888。
+
+利用成立要三个条件同时满足：8888 对不可信网络可达、`/druid/indexer/v1/sampler` 没被网关拦掉、服务端 JS 引擎可用（该版本自带）。真正的放大器是第一条——Druid 默认部署不带认证，8888 又常被当成"内部运维端口"直接放通。
+
+## 为什么一个"采样预览"能执行命令
+
+**接口的用途。** sampler 是建 ingestion spec 时的调试工具：给它一段样例数据 + 一套解析规则，它当场解析并返回前几行，让你确认字段切得对不对。它天然接受"用户提供的解析器配置"，这是设计目的，不是缺陷。
+
+**javascript parseSpec 是设计内的代码入口。** `ioConfig.inputFormat.parseSpec` 里的 `format` 决定用哪个解析器，取值包括 json、regex、delimited 和 `javascript`。选 `javascript` 时，请求里还要给一个 `function` 字段，内容是一段 JS：把原始字符串转成对象。服务端会把这段 JS 交给内置 JS 引擎执行，而该版本的引擎允许在这段 JS 里触达 Java 类——于是 `java.lang.Runtime.getRuntime()` 这类调用就落在"解析"这个动作里。
+
+**为什么不需要认证。** sampler 属于 indexer 的运维调试接口，Druid 在没配置 `druid.auth.*` 时全部端点匿名开放，sampler 也不例外。它没有"默认只监听内网"的保护，很多部署直接把 8888 暴露在可达网段上。
+
+**为什么输出能直接看到。** 采样结果里同时保留了 `input`（原始行）和 `parsed`（解析后对象）两份数据。当"原始行"本身就是命令输出时，回显就出现在 `input` 对应的维度字段里——不依赖任何外带手段，这也是它比大多数 RCE 更适合被脚本化利用的原因。
+
+## 实测
+
+环境就绪，探活：
+
+```bash
+curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8888/status
+```
+
+返回：
+
+```text
+200
+```
+
+提交采样任务。这里只给"怎么发"，请求体字段结构见下面的表格，不提供可直接复制的完整 JSON：
+
+```bash
+curl -sS -X POST http://127.0.0.1:8888/druid/indexer/v1/sampler \
+  -H 'Content-Type: application/json' \
+  --data @sampler.json
+```
+
+`sampler.json` 的问题在于每个字段都在起关键作用：
+
+| 层级 | 字段 | 在本次实测里的作用 |
+|---|---|---|
+| 顶层 | `type` | 采样类型，取 `index` |
+| `spec.ioConfig.inputFormat.parseSpec` | `format` | 设为 `javascript`，切到 JS 解析器 |
+| 同上 | `function` | 一段 JS：在引擎里调用 `java.lang.Runtime.getRuntime().exec(["sh","-c","id"])`，并用 `Scanner` 读回 stdout |
+| `spec.dataSchema` | `dimensions` | 定义输出列名，本次是 `test` |
+| `spec.dataSchema` | `timestampSpec` | 定义时间列，对应返回里的 `__time` |
+
+服务端返回（真实响应，原样引用）：
+
+```json
+{"numRowsRead":10,"numRowsIndexed":10,"data":[{"input":{"timestamp":123123,"test":"uid=0(root) gid=0(root) groups=0(root)\n"},"parsed":{"__time":123123,"test":"uid=0(root) gid=0(root) groups=0(root)\n"}}]}
+```
+
+读这个响应：
+
+- `numRowsRead` 与 `numRowsIndexed` 都是 10，说明采样把这段输入当成了 10 行——解析器被真实调用了，不是被短路。
+- `data[0].input.test` 里是 `id` 的输出，且结尾的 `\n` 原样保留（JSON 字符串里转义成 `\n`）。命令输出直接进响应体，全程没有外连。
+- 结果是 `uid=0`，说明在这个镜像里 Druid 进程以 root 跑。生产环境很少这样，这条结论只对本次实测的容器成立，别直接外推到线上。
+
+## 怎么发现暴露的 Druid
+
+```bash
+# 1) 8888 探活
+curl -sS -o /dev/null -w '%{http_code}\n' --max-time 5 http://<target>:8888/status
+
+# 2) 控制台特征
+curl -sS --max-time 5 http://<target>:8888/ | head -40
+
+# 3) 采样端点是否存在（存在性判断见下条）
+curl -sS -o /dev/null -w '%{http_code}\n' --max-time 5 -X POST \
+  -H 'Content-Type: application/json' --data '{}' http://<target>:8888/druid/indexer/v1/sampler
+```
+
+判断依据：
+
+1. 8888 上 `/status` 返回 200，基本可以锁定 Druid；这条接口是 Router 的健康/版本端点，非 Druid 服务很少在同一个路径上给 200。
+2. 首页能渲染出 Console（Query、Ingestion 这些入口），静态资源里带版本串，版本串可以直接拿去和 0.20.1 比。
+3. 采样端点用空体打一下：返回 400/405 说明端点存在（这个探测不执行任何命令），返回 404 说明路径被改或版本不同。状态码组合会随版本和网关策略变化，先在目标版本上打一次基线再下结论。
+4. 别只扫 8888。Druid 是多进程架构，coordinator/overlord、broker、historical、middleManager 各自有端口，任何一个对外可达都算暴露面。
+
+## 检测与日志
+
+- **访问日志**：`POST /druid/indexer/v1/sampler` 本身就是强信号。生产里这个接口基本只由运维在 Console 里点"预览"触发，来源固定、频率低；出现陌生 IP 或脚本化的重复 POST，直接拉出来看。
+- **请求体指纹**：采样请求里出现 `"format":"javascript"`，就是这条洞的判别特征。正常 ingestion 用 json/tsv/parquet 之类的解析器，用 JS 解析几乎只有攻击和极少数遗留配置。
+- **响应体指纹**：`data[*].input` 里出现不该出现的东西（命令输出、路径、用户名、报错堆栈），是最直接的"打通"证据，可以在反代上对采样响应做内容抽检。
+- **Druid 自身日志记录到什么程度**（是否记 body、记到哪一级）这一点官方文档没有明确承诺，别按"应该有审计"做结论，处置时以主机侧行为为准。
+- **主机侧**：JVM 拉起 `sh -c` 子进程；如果 Druid 不是 root 运行，则表现为对应普通用户。EDR 侧关注"长期存活的 Java 服务突然 fork 出 shell"这个组合。
+
+## 修复与加固
+
+1. **升级到 0.20.1 或更高**，这是唯一根治手段。升级前确认 JS 解析器的可用性变化没有打断你的既有 ingestion spec。
+2. **限制 sampler 与 javascript 解析器**：如果业务不用 JS 解析，在网关直接拦掉 `format=javascript` 的采样请求；sampler 本身只允许运维网段访问。
+3. **加认证**：配置 Druid 的 authenticator + authorizer（Basic 或 JDBC），并确认授权规则覆盖 indexer 端点。默认无认证是这条链成立的核心前提。开启认证后要拿 sampler 端点单独回归一次，别假设全站都收口了。
+4. **网络隔离**：8888 与其他 Druid 端口不对公网开放，只允许应用与运维网段；检查是否绑在 0.0.0.0 上无差别暴露。
+5. **网关兜底**：拦含 javascript 解析器的采样请求、对 sampler 做来源白名单。这是拖时间，不是修复；规则误伤面要回归。
+6. **按可能失陷处置**：曾公网暴露且未升级的实例，查 JVM 子进程、临时文件、可疑 ingestion 任务/spec 残留，再决定是否重建容器。取证项见实验 F。
+
+## 延伸阅读
+
+- [代码执行与命令执行的区别](https://www.souljian.cn/p/rce-code-execution-vs-command-execution/)——同样是"能跑命令"，判断依据和影响面差得很远
+- [Spring Cloud Gateway SpEL RCE](https://www.souljian.cn/p/spring-cloud-gateway-spel-rce/)——另一个"表达式被当成代码执行"的典型，实测对照看
+- [Spring Boot Actuator 未授权](https://www.souljian.cn/p/spring-boot-actuator-unauthorized/)——管理端点暴露后能读到什么
+
 
 
 ---
