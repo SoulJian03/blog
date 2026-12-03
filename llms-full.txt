@@ -2,9 +2,158 @@
 
 > 站点：https://www.souljian.cn
 > 作者：SoulJian
-> 内容：全站 199 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
+> 内容：全站 200 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
 > 引用时请保留每篇的 URL 与作者署名。
 > 使用边界：文中命令仅用于自有环境或已获授权的系统。
+
+
+---
+## Redis CVE-2022-0543：Lua 沙箱被包打破
+
+- URL: https://www.souljian.cn/p/redis-cve-2022-0543-lua-sandbox/
+- 分类: 漏洞
+- 标签: Redis、CVE-2022-0543、Lua、沙箱逃逸、Redis Lua、漏洞应急
+- 发布: 2026-12-04 / 更新: 2026-12-04
+- 摘要: CVE-2022-0543 不是 Redis 的编码缺陷，而是 Debian 系打包时把 liblua 动态链接到系统库，导致 Lua 沙箱漏掉 package 库，脚本可 loadlib 取到 io 执行命令。本文含完整实测与判据。
+
+
+## 一句话结论
+
+CVE-2022-0543 的根因不在 Redis 的 Lua 代码里，而在**打包方式**：Debian/Ubuntu 的 redis 包把 liblua 动态链接到系统 `liblua5.1`，于是 Redis 启动时那份"清理过的"Lua 环境并不彻底——脚本里仍能摸到 `package` 库，用 `package.loadlib` 加载任意 `.so`、取出 `io` 或 `os`，绕过 `EVAL` 沙箱直接执行系统命令。**所以"Redis 5.0.7"这个版本号本身不能判生死，发行版才决定结论。**
+
+## 影响面
+
+| 项目 | 内容 |
+|---|---|
+| 受影响 | Debian / Ubuntu 及其衍生镜像打包的 redis（redis-server 的 deb 包） |
+| 不受影响 | 官方源码编译的版本；RHEL / CentOS 打包版 |
+| 前提条件 | 能连上 6379，且无认证或已知密码 |
+| 实环境 | vulhub `redis/CVE-2022-0543`，redis 5.0.7（Debian 打包），6379，容器内 root |
+
+这里最容易写错的一句话是"Redis 5.0.7 存在 Lua 沙箱逃逸"。准确说法是：**同一个 5.0.7，Debian 打包的能逃、源码编译的不能**。版本号是筛查的起点，发行版与编译方式才是结论。另外注意 Redis 默认 `protected-mode yes` 只允许本机访问，本次环境是**配置允许了远程**，这是能远程打通的前提——不是默认行为。
+
+## 为什么打包方式会打破沙箱
+
+**Redis 的 Lua 沙箱本来是怎么做的。** `EVAL` 执行脚本时，Redis 会给脚本一个"受限环境"：去掉 `io`、`os`、`require`、`dofile` 这些危险库，只保留 `string`、`table`、`math` 之类纯计算的东西。干净的 Lua 环境里，脚本没法碰文件系统、没法起进程。
+
+**Debian 打包改了这件事。** Debian 系的 redis 包在编译时没有用自带的 lua 源码，而是**动态链接系统的 `liblua5.1`**。这带来两个后果：一是 Redis 那份"清理逻辑"针对的是它自己预期的 lua 构建，链接到系统库后行为不完全一致；二是系统库里 `package` 这个库是完整可用的。
+
+**`package` 就是钥匙。** `package.loadlib(路径, 符号名)` 的作用是"加载一个动态库并取出其中导出的函数"。既然 `package` 还在，脚本就能：
+
+1. 指向系统里的 `liblua5.1.so.0`；
+2. 用 `luaopen_io` 这个导出符号，把 `io` 库"再加载一次"；
+3. 拿到 `io` 之后 `io.popen(...)` 起进程、读回显。
+
+**关键点：这不是漏洞利用技巧，是正常 API。** `package.loadlib` 本来就是干这个的，Redis 的沙箱本意是把它连根拔掉。打包方式让"根"没拔干净，剩下的全是合法调用。**这也是为什么这个洞在代码层面看起来"没有 bug"**——修的也不是 Redis 源码,而是打包配置（改用内置 lua 或修好清理逻辑）。
+
+## 实测
+
+环境：vulhub `redis/CVE-2022-0543`，redis 5.0.7（Debian 打包版），6379，容器内 root。
+
+**第一段：基线连通。**
+
+```bash
+redis-cli ping
+```
+
+```text
+PONG
+```
+
+**第二段：基线 EVAL 正常。**
+
+```bash
+eval "return 1+1" 0
+```
+
+```text
+2
+```
+
+这条很重要：**它证明 EVAL 是可用的、Lua 是能跑的**，后面的逃逸不是"另外开了一个洞"，而是在同一个 EVAL 里多走了一步。
+
+**第三段：无认证远程访问。** 从另一台机器（容器外网卡 192.168.31.248）执行：
+
+```bash
+redis-cli -h 192.168.31.248 -p 6379 info server
+```
+
+返回：
+
+```text
+redis_version:5.0.7
+os:Linux 3.10.0-1127.el7.x86_64 x86_64
+run_id:44f845382c66199aa97fa260e2916cfaded2b9ce
+```
+
+**不需要任何密码。** 注意 `os` 字段显示的是 `el7`（宿主机内核），**它反映的是内核版本，不是发行版**——别拿这个字段判断"是不是 Debian 打包版"，它在这个场景下会误导你。
+
+**第四段：逃逸。** 在 EVAL 里用 `package.loadlib` 加载 `/usr/lib/x86_64-linux-gnu/liblua5.1.so.0` 的 `luaopen_io` 符号，拿到 `io` 库后用 `io.popen` 执行命令并读回显：
+
+```text
+uid=0(root) gid=0(root) groups=0(root)
+```
+
+换 `whoami`：
+
+```text
+root
+```
+
+**第五段：容器内确认库存在。** `ls /usr/lib/x86_64-linux-gnu/ | grep liblua` 的输出里同时有 `liblua5.1.so.0`、`liblua5.2-cjson.so.0` 等多个版本（5.1 与 5.2 并存）。
+
+**这条是整篇文章最应该记住的判据。** 逃逸之所以成立，前提是**目标机器上真的存在那个 `liblua5.1.so.0`**，且 `package.loadlib` 能加载它。也就是说：
+
+- `redis_version` 相同、`os` 相同，**结论可能完全相反**；
+- 决定性的差异在"这个 redis 是怎么装出来的"——deb 包（动态链接系统 lua）与源码编译（静态带 lua）在功能上看不出区别，只有这一步才暴露。
+
+如果换成源码编译的 5.0.7，前三段结果一模一样（PONG、2、同样的 info），第四段会失败——**这才是"版本号一样、结论不同"的具体含义**。
+
+## 怎么判断目标是否受影响
+
+```bash
+# 1) 是否可远程、是否无认证（先用最轻的只读命令）
+redis-cli -h <target> -p 6379 info server
+
+# 2) 能否执行 Lua（只算 1+1，不做任何危险操作）
+redis-cli -h <target> -p 6379 eval "return 1+1" 0
+
+# 3) 主机侧：目标上是否存在系统 liblua（需有权限）
+ls /usr/lib/x86_64-linux-gnu/ | grep liblua
+```
+
+判断顺序：
+
+1. **6379 是否对不可信网络可达、是否免认证**。这一步决定"能不能打"，比版本更重要。`info server` 能直接返回就说明两件事都成立。
+2. **`EVAL` 是否可用**。有些生产环境禁了 `EVAL`/`EVALSHA`（改名或 `rename-command`），那就没有这条链。注意探测只跑 `return 1+1`，不要跑任何涉及 `package` 的东西。
+3. **是否 Debian 系打包**。远程无法直接判断，只能靠"镜像/包管理线索 + liblua 存在性"这两条间接证据；`os` 字段不足以判断。
+4. **`liblua5.1.so.0` 是否存在**。源码编译的 redis 一般不带系统 liblua，这条是"是否 Deb 包"最直接的旁证。
+5. **别把"版本 < 某值"当唯一判据**。这个洞的版本号不是决定因素，写死在规则里的版本比对一定会漏。
+
+## 检测与日志
+
+- **`eval` 命令本身**：Redis 的 `MONITOR` / 慢查询日志 / 客户端侧的审计能看到 `EVAL`。但**正常业务也可能用 Lua 脚本**（限流、原子操作），所以"有 EVAL"不等于攻击——要看脚本内容。
+- **`package` 字样**：脚本正文里出现 `package.loadlib`、`luaopen_io`、`io.popen`、`os.execute`，是这条链最直接的指纹。**正常业务脚本几乎不会出现这几个词**。
+- **`.so` 路径**：脚本里出现 `liblua`、`.so.0`、`/usr/lib/` 一类字符串，基本可以判定为逃逸尝试。
+- **命令特征**：`INFO`、`CONFIG GET`、`EVAL`、`SLAVEOF`、`MODULE LOAD` 这类管理性命令从非管理来源发出时，值得单独看。Redis 没有内置强审计，**能拿到的日志通常来自网络侧与主机侧**。
+- **主机侧**：redis 进程（本次是 root）拉起子进程 `sh`/`id`/`whoami`。**Redis 几乎不会 fork 出 shell**，这个组合极脏。
+- 真实日志行（慢查询日志是否记录完整脚本、`MONITOR` 是否可用）取决于配置，规则前先抄一行真实日志。
+
+## 修复
+
+1. **升级 redis 包**（Debian/Ubuntu 的修复版已改为不依赖系统 liblua）。**只升到某个版本号不一定够，要升到发行版给出的修复包**。
+2. **加认证**：`requirepass` / ACL。这个洞的前提是"能连上"，认证能把面收回来。
+3. **网络隔离**：6379 不对公网开放，`protected-mode` 保持开启，`bind` 到内网地址或只监听 unix socket。**多数 Redis 事故的第一因都是"6379 裸奔"**。
+4. **禁用危险命令**：`rename-command` 处理 `EVAL`、`EVALSHA`、`CONFIG`、`MODULE`、`SLAVEOF` 等（需评估业务是否依赖 Lua）。这是缓解，不是修复。
+5. **降权运行**：redis 以非 root 运行、容器内 readonly rootfs、禁止出网。本次实测命令以 root 执行，杀伤力直接拉满——**这一点比漏洞本身更该改**。
+6. **按已失陷排查**：查 redis 进程子进程历史、`CONFIG GET dir` 与 `dbfilename` 是否被改过（写文件的经典手法）、`/var/spool/cron`、`~/.ssh/authorized_keys`、出网记录。**能连上无认证 Redis 的攻击者手上有十几种打法，别只盯 Lua**。
+
+## 延伸阅读
+
+- [Docker 与 K8s 云安全实战](https://www.souljian.cn/p/docker-k8s-exposure-2375-10250/)——容器里跑的服务被拿下之后能走到哪
+- [代码执行与命令执行的区别](https://www.souljian.cn/p/rce-code-execution-vs-command-execution/)——沙箱逃逸算哪一类
+- [Linux 应急响应](https://www.souljian.cn/p/linux-incident-response-steps/)——服务被拿下后的处置顺序
+
 
 
 ---
