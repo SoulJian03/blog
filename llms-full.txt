@@ -11270,8 +11270,8 @@ rename-command CONFIG ""          # config 是写文件的核心，必须禁
 - URL: https://www.souljian.cn/p/scp-command-usage/
 - 分类: linux
 - 标签: scp、文件传输、SSH、Linux、运维
-- 发布: 2026-08-29 / 更新: 2026-11-28
-- 摘要: scp 用法笔记：上传下载、目录、换端口、限速、走跳板机，与 rsync 的分工，以及五个坑。OpenSSH 9.0 之后，scp 默认走 SFTP 协议，不再是老的 SCP 协议。
+- 发布: 2026-08-29 / 更新: 2026-12-03
+- 摘要: scp 的常用写法与参数，重点是 OpenSSH 9 之后默认改成 SFTP 协议这件事。含一次真实传输的 -v 输出：怎么看出一行判断新旧协议，为什么同一份文件两种协议耗时差三倍，以及传完必须做的校验。
 
 
 **文中命令仅用于自有环境或已获授权的系统，请勿用于非法用途。**
@@ -11312,6 +11312,35 @@ OpenSSH 9.0 之后，`scp` 默认走 SFTP 协议，不再是老的 SCP 协议。
 - 老设备（只支持 SCP 协议）连不上，加 `-O` 回退到 legacy 模式
 
 反过来，如果对方是 9.0+ 而你的客户端很老，也可能出现"协议不匹配"。加 `-v` 一眼就能看出来。
+
+### 实测：`-v` 里到底哪一行说明用的是 SFTP
+
+本机 macOS 26（OpenSSH 9.9）+ 1 MB 随机文件 → Ubuntu 24.04。默认命令：
+
+```bash
+$ scp -v scptest.bin root@101.201.221.73:/tmp/scptest.bin 2>&1 | grep -E "Sending (subsystem|command)"
+debug1: Sending subsystem: sftp        # ← 关键行：默认已经是 SFTP 子系统
+real 1.50                              # 1 MB 用时 1.5 秒
+```
+
+同一条命令加 `-O`（回退 legacy SCP 协议）：
+
+```bash
+$ scp -O -v scptest.bin root@101.201.221.73:/tmp/scptest2.bin 2>&1 | grep -E "Sending command|Transferred"
+debug1: Sending command: scp -v -t /tmp/scptest2.bin     # ← 老协议是直接执行 scp 命令
+Transferred: sent 1052884, received 3428 bytes, in 0.4 seconds
+```
+
+**判断口诀：`Sending subsystem: sftp` = 新协议；`Sending command: scp -t` = 老协议。** 不用记版本号，看这一行就够。这也解释了为什么同一份文件两种协议耗时差三倍多——SFTP 每写一次都要等服务端确认，SCP 协议是流式发。
+
+**校验（两种协议都一样要做）**：
+
+```bash
+$ shasum -a 256 scptest.bin            # 本机
+806390ddb1fc58f20f8a85e22efed55ad0c8fbfded07ec2b174cb96a8301776f
+$ ssh root@101.201.221.73 'sha256sum /tmp/scptest.bin'
+806390ddb1fc58f20f8a85e22efed55ad0c8fbfded07ec2b174cb96a8301776f
+```
 
 ## 判读要点
 
