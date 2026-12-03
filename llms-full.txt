@@ -2,9 +2,173 @@
 
 > 站点：https://www.souljian.cn
 > 作者：SoulJian
-> 内容：全站 196 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
+> 内容：全站 197 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
 > 引用时请保留每篇的 URL 与作者署名。
 > 使用边界：文中命令仅用于自有环境或已获授权的系统。
+
+
+---
+## Fastjson 1.2.24：autoType 到 JNDI 的 RCE 链
+
+- URL: https://www.souljian.cn/p/fastjson-1-2-24-jndi-rce/
+- 分类: 漏洞
+- 标签: Fastjson、JNDI、autoType、反序列化、RCE、漏洞应急
+- 发布: 2026-12-04 / 更新: 2026-12-04
+- 摘要: Fastjson 1.2.24 默认开 autoType，@type 可指定 JdbcRowSetImpl 触发 JNDI lookup；但能否变成 RCE 还要看 JDK 是否允许远程 classbase，两个条件缺一不可。本文含完整实测、两个易踩的坑与检测修复。
+
+
+## 一句话结论
+
+Fastjson 1.2.24 默认开启 `autoType`，`@type` 可以指名任意类；只要挑中一个"设属性就会发起 JNDI `lookup`"的类（`com.sun.rowset.JdbcRowSetImpl` 的 `setAutoCommit` / `setDataSourceName` 就是），就能让服务端去连攻击者的 LDAP 并加载远程 class——**但前提是 JDK 允许远程 classbase，8u191 之后默认不允许**。两个条件缺一个都打不通。实测里我踩了两个坑：payload 必须包在一层字段里，而且**响应 500 不等于失败**。
+
+## 影响面与版本
+
+| 条件 | 内容 |
+|---|---|
+| Fastjson | < 1.2.25（默认 `autoType` 开启） |
+| JDK | 8u191 之前（`com.sun.jndi.ldap.object.trustURLCodebase` 默认 true） |
+| 实环境 | vulhub `fastjson/1.2.24-rce`，OpenJDK 1.8.0_102，应用 `/usr/src/fastjsondemo.jar`，8090 |
+| 利用类 | class 版本 52（Java 8），静态初始化块里执行 `touch /tmp/fastjson_proof` |
+
+**JDK 版本是第二道门**，这一点经常被忽略：很多人只对 Fastjson 版本，看到 1.2.24 就判"可 RCE"，其实目标是 8u191+ 时远程 classbase 已经被堵死，得换成本地 gadget 或其它出路。这两个条件的判断顺序应该是：先看 Fastjson 版本，再看 JDK 版本，最后才谈利用链。
+
+## 为什么两个条件同时满足才能打通
+
+拆成两个独立问题：
+
+**第一个问题：能不能让服务端"实例化我指定的类"。** `autoType` 是 Fastjson 的安全开关，开着时就允许 JSON 里的 `@type` 指定任意类名，反序列化器会去 `Class.forName` 并调用 setter。这是"选择权在攻击者手里"的那一半——**决定你能挑哪个类，不决定这个类能干什么**。
+
+**第二个问题：这个类能不能把执行带出去。** `JdbcRowSetImpl` 的设计是：设 `dataSourceName` 时记下 JNDI 地址，设 `autoCommit` 时去 `lookup` 那个地址。JNDI 的 `lookup` 拿到 LDAP 返回的 `Reference` 后，会按 `javaCodeBase` 去下载 class 并实例化——**这一步要 JDK 放行**。8u191 起 `trustURLCodebase` 默认 false，远程 classbase 直接不加载，链断在这里。
+
+两件事的关系是**串联而非并联**：`autoType` 决定"有没有 JNDI 调用"，JDK 决定"JNDI 调用能不能变成代码执行"。所以：
+
+- Fastjson 旧 + JDK 旧 → 通；
+- Fastjson 旧 + JDK 新（8u191+） → 有 `lookup` 出网，但没有远程类加载，链不通（除非本地已有可用类）；
+- Fastjson 新（1.2.25+，`autoType` 默认关） → 连第一步都进不去，无论 JDK 多旧。
+
+这也是为什么"我们 JDK 是新的所以不怕"和"我们 Fastjson 升级了所以不怕"这两种说法都只对一半。
+
+## 实测
+
+环境：vulhub `fastjson/1.2.24-rce`，OpenJDK 1.8.0_102，8090。JNDI 服务用 marshalsec 的 `jndi.LDAPRefServer` 监听 1389，指向 `http://192.168.31.248:8888/#Exploit`；8888 上 python http.server 提供 `Exploit.class`。Exploit 类只有一个 static 初始化块，执行 `touch /tmp/fastjson_proof`——**只证明"能执行"，不碰任何业务数据**。
+
+**第一段：基线。** `POST /`，body 是普通字段 `{"name":"baseline","age":1}`，HTTP 200：
+
+```json
+{
+	"age":20,
+	"name":"baseline"
+}
+```
+
+注意 `age` 回来的是 20 而不是请求里的 1——demo 对象有自己的默认值/构造逻辑。这不是重点，但它说明**基线响应能正常返回一个对象**，后面所有异常都来自 payload 本身。
+
+**第二段：直接把 `@type` 写在顶层。**
+
+```text
+HTTP 500
+```
+
+`message` 是：
+
+```text
+type not match
+```
+
+**第三段：包一层字段（真实可用形态）。** 把带 `@type` 的对象放到某个字段的值里：
+
+| 层级 | 内容 |
+|---|---|
+| 顶层 | 一个普通对象，只有一个字段 `b` |
+| `b` 的值 | 带 `@type: com.sun.rowset.JdbcRowSetImpl` 的对象 |
+| 同上 | `dataSourceName` 指向 `ldap://192.168.31.248:1389/Exploit` |
+| 同上 | `autoCommit` 设为 `true`（这一步触发 lookup） |
+
+```text
+HTTP 500
+```
+
+响应体：
+
+```json
+{
+	"timestamp":1796316982088,
+	"status":500,
+	"error":"Internal Server Error",
+	"message":"set property error, autoCommit",
+	"path":"/"
+}
+```
+
+**第四段：JNDI 侧日志。**
+
+```text
+Send LDAP reference result for Exploit redirecting to http://192.168.31.248:8888/Exploit.class
+```
+
+**第五段：容器内确认。**
+
+```bash
+docker exec 1224-rce-web-1 ls -l /tmp/fastjson_proof
+```
+
+```text
+-rw-r--r-- 1 root root 0 Dec  3 16:56 /tmp/fastjson_proof
+```
+
+删掉该文件（`ls` 确认不存在）后重放同一请求，文件再次出现——可复现。
+
+**两个坑必须讲清楚：**
+
+1. **`@type` 不能写在顶层。** 第二段 `type not match` 的原因不是"`autoType` 关了"，而是应用的接收类型是固定对象，顶层 `@type` 跟它不匹配，反序列化在类型绑定阶段就被拒。**包一层字段**之后，内层对象才有机会走 `@type` 解析。这说明"payload 结构要贴合目标接口的入参类型"，不是随便找个位置塞进去都行。
+2. **500 是成功标志，不是失败。** 第三段的 500 配 `set property error, autoCommit`，看起来像"被拦了"，实际是**利用已经发生**：`setAutoCommit` 内部先完成 JNDI `lookup`，随后因为返回对象不能当 boolean 用而抛异常，异常被全局处理器包成 500。判断是否打通不能看状态码，要看 JNDI 侧有没有出网、容器里有没有落地文件。**把 500 当失败，会让你在真实攻防里漏掉已经失陷的机器。**
+
+## 怎么发现 + 检测
+
+```bash
+# 1) 服务指纹与基线（正常字段）
+curl -sS --max-time 5 -X POST http://<target>:8090/ -H 'Content-Type: application/json' \
+  --data '{"name":"probe","age":1}'
+
+# 2) Fastjson 特征探测（只发一个无害的 @type，观察报错文案）
+curl -sS --max-time 5 -X POST http://<target>:8090/ -H 'Content-Type: application/json' \
+  --data '{"@type":"java.lang.Object"}'
+
+# 3) JDK 版本（能拿到主机就直接看）
+docker exec <container> java -version
+```
+
+判断依据：
+
+1. **`type not match` 这个文案**本身就是 Fastjson 的指纹——它来自 Fastjson 的类型绑定失败路径，不是通用框架的报错。响应里出现这个字符串，基本可以确定后端在用 Fastjson。
+2. **`autoType` 是否开启**：新版会在报错里提 `autoType is not support` 一类字样，旧版则直接抛别的异常。文案差异需要按版本实测确认，别凭记忆定规则。
+3. **JDK 版本**：`java -version` 最直接；拿不到主机就看 `X-Powered-By` 或错误页里有没有 JVM 信息，通常没有，得靠主机侧确认。
+4. **JNDI 出网**：服务端向 1389（LDAP）、1099（RMI）发起连接，或向非业务域名的 80/443 发请求下载 `.class`，是这条链最硬的行为证据。
+5. **DNS 回连**：域名型 dataSourceName 会让目标发起 DNS 解析。**DNS 日志是这条链最灵敏的探针**——不需要目标真的加载成功，`lookup` 一起就已经有解析记录。
+
+日志侧要看的：
+
+- 应用日志里 `@type`、`set property error`、`autoType` 这些字符串；
+- 反代/网关 access log 里请求体是否被记录（多数不记录 body，所以只能靠响应码与大小推断）；
+- 出口侧 LDAP/RMI 连接与 DNS 解析记录。
+
+真实日志行需要抄录后再定规则——`set property error` 的完整文案、字段顺序都随版本变化，规则前先抄一行真实日志。
+
+## 修复
+
+1. **升级 Fastjson 到 1.2.25 或更高**。1.2.25 起 `autoType` 默认关闭。后续 1.2.47 仍可绕过黑名单，所以**别停在 1.2.25**，直接上 1.2.83 或迁移到 fastjson2。
+2. **显式关掉 autoType**：`ParserConfig.getGlobalInstance().setAutoTypeSupport(false)`，并开启 `safeMode`（1.2.68+）。这比只升版本更稳。
+3. **升级 JDK 到 8u191+**：`trustURLCodebase` 默认 false，能把"JNDI 远程加载"这条路堵死。注意这只堵远程 classbase，本地 gadget 链仍然存在。
+4. **限制出网**：应用容器禁止主动外连（尤其是 LDAP/RMI 端口与非业务域名），DNS 只走受控解析器。**Sink 侧收口比 Source 侧打补丁更可靠**。
+5. **WAF/网关兜底**：拦请求体里的 `@type`、`JdbcRowSetImpl`、`ldap://` 一类字样。能拖时间，但编码绕过不少，别当修复。
+6. **按已失陷排查**：查应用日志里的 `set property error`、容器/主机 `/tmp` 下新增文件、JVM 子进程、出网记录；命中任一按失陷处置，不要只升个版本就结案。
+
+## 延伸阅读
+
+- [Spring Boot Actuator 未授权](https://www.souljian.cn/p/spring-boot-actuator-unauthorized/)——Java 生态里另一类"配置默认值就是洞"
+- [代码执行与命令执行的区别](https://www.souljian.cn/p/rce-code-execution-vs-command-execution/)——反序列化链为什么比命令注入更难防
+- [WAF 原理与绕过思路](https://www.souljian.cn/p/waf-bypass-principles/)——`@type` 这类特征为什么容易被变形绕过
+
 
 
 ---
