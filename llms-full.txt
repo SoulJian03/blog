@@ -2,9 +2,152 @@
 
 > 站点：https://www.souljian.cn
 > 作者：SoulJian
-> 内容：全站 198 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
+> 内容：全站 199 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
 > 引用时请保留每篇的 URL 与作者署名。
 > 使用边界：文中命令仅用于自有环境或已获授权的系统。
+
+
+---
+## Spring Data REST：PATCH 的 path 变 SpEL
+
+- URL: https://www.souljian.cn/p/spring-data-rest-cve-2017-8046/
+- 分类: 漏洞
+- 标签: Spring、Spring Data REST、CVE-2017-8046、SpEL、json-patch、漏洞应急
+- 发布: 2026-12-04 / 更新: 2026-12-04
+- 摘要: CVE-2017-8046 把 json-patch 的 path 字段当 SpEL 求值：表达式先执行、后续属性赋值才失败，于是命令跑完了响应却是 400。本文含完整实测与 UNIXProcess 这个铁证。
+
+
+## 一句话结论
+
+Spring Data REST 在处理 `application/json-patch+json` 请求时，把 JSON Patch 里 `path` 的值当 SpEL 表达式求值——而 SpEL 能取类、能调方法，于是 `path` 就成了代码执行入口。**最要命的是执行顺序：表达式先跑完，之后才尝试把结果当 Bean 属性去 set，set 失败就抛异常**，所以"命令已经执行"和"响应 400"可以同时成立。本次实测就是 400 加一个已经落地的文件。
+
+## 影响面与版本
+
+| 分支 | 受影响 | 修复版本 |
+|---|---|---|
+| 2.5.x | 低于 2.5.12 | 2.5.12 |
+| 2.6.x | 低于 2.6.7 | 2.6.7 |
+| 更早版本 | 同样受影响 | 建议一并核对 |
+| 实环境 | vulhub `spring/CVE-2017-8046`，Spring Data REST 2.6.6，8080，容器内 root |
+
+前提是应用用了 Spring Data REST 的自动暴露端点（`/customers`、`/orders` 这类直接从 Repository 生成），并且允许 PATCH。只做普通 CRUD Controller 的应用不在这条链上——**这个洞打的是框架自动生成的那批端点**。
+
+## 为什么一个 PATCH 的 path 会变成代码
+
+**json-patch 里的 path 本来只是"指个位置"。** RFC 6902 定义的 JSON Patch 用 `op`（add/replace/remove）+ `path`（JSON Pointer）+ `value` 描述一次修改，`path` 的语义是"改哪个字段"，比如 `/lastname`。它应该是一段纯字符串，没有任何执行能力。
+
+**问题在于框架用 SpEL 来解析这个 path。** Spring Data REST 的实现（`PatchOperation` 分支）把 `path` 交给 SpEL 表达式解析器，用它去定位目标对象里的属性。SpEL 的语法允许 `T(全限定类名)` 取到任意类、允许 `.方法()` 调用——**当一个"路径字符串"被当表达式求值时，它就等于代码**。
+
+**执行顺序决定了"打完还是没打完"。** 完整流程是：
+
+1. 解析 `path` → 求值 SpEL → 这一步 `exec` 已经真的起进程了；
+2. 拿求值结果去做属性赋值（`setLastname(...)` 之类）；
+3. `exec` 返回的是 `java.lang.UNIXProcess`，它没有 `lastname` 这个属性，赋值失败，抛 `SpelEvaluationException`；
+4. 异常被包装成 HTTP 400 返回。
+
+**所以 400 是"第 3 步失败"，不是"第 1 步被拦"。** 这是这个漏洞最反直觉的地方：它没有任何输入校验在起作用，你看到的错误只是"攻击者顺手把结果接了个不存在的属性"。如果 payload 构造得刚好能赋值成功，响应甚至可能是 200。
+
+**为什么 payload 长得那么绕。** 实测里那段用的是 `"touch@/tmp/success".split("@")` 之外的另一种绕法——`new String(new byte[]{...})` 把命令逐字节拼出来。原因是**请求体里不能出现空格和引号**（JSON 与 shell 的双重过滤考虑），用 byte 数组拼字符串天然避开这两个字符。理解这一点比背 payload 有用：**只要能在 SpEL 里构造出字符串，就能执行任意命令**。
+
+## 实测
+
+环境：vulhub `spring/CVE-2017-8046`，Spring Data REST 2.6.6，8080，容器内 root。
+
+**第一段：基线。** `GET /customers/1` 返回 200 和一个 JSON 资源，内容以这段开头：
+
+```text
+"address" : { "street" : "4711 Some Place", "zipCode" : "54321", "city" : "Charlottesville", "state" : "VA" ...
+```
+
+**第二段：正常的 PATCH。** `PATCH /customers/1`，`Content-Type: application/json-patch+json`，body 是一次合法的 replace（把 `path` 指向 `/lastname`）：
+
+```text
+HTTP 200
+```
+
+这条很关键：**端点本身工作正常，PATCH 是业务功能，不是攻击面配置错误**。
+
+**第三段：恶意 PATCH。** 同一个端点，把 `path` 换成 SpEL 表达式。结构分三段：
+
+| 段 | 作用 |
+|---|---|
+| `T(java.lang.Runtime).getRuntime()` | 取到 `Runtime` 实例 |
+| `.exec(new String(new byte[]{...}))` | 用 byte 数组拼出命令字符串（本次拼的是 `touch /tmp/success`），避开空格与引号 |
+| 末尾接 `/lastname` | 让 SpEL 继续按属性路径解析，把结果当对象去 set 属性 |
+
+```text
+HTTP 400
+```
+
+但容器内 `/tmp/success` **被创建了**：
+
+```text
+-rw-r--r-- 1 root root 0 Dec  3 17:22 /tmp/success
+```
+
+删掉后重放，文件再次出现，可复现。
+
+**第四段：那个 400 的响应体（原样）。**
+
+```text
+"message": "Could not read an object of type class example.springdata.rest.headers.Customer from the request!; nested exception is org.springframework.expression.spel.SpelEvaluationException: EL1010E: Property or field 'lastname' cannot be set on object of type 'java.lang.UNIXProcess' - maybe not public?"
+"cause": {"cause": null, "message": "EL1010E: Property or field 'lastname' cannot be set on object of type 'java.lang.UNIXProcess' - maybe not public?"}
+```
+
+**这份响应体是这个漏洞最好的证据。** 它把三件事一次说完了：
+
+- `SpelEvaluationException` + `EL1010E`：确认 `path` 走了 SpEL 求值；
+- `object of type 'java.lang.UNIXProcess'`：确认表达式**返回了一个正在运行的进程对象**——不是字符串、不是数字，是 `Runtime.exec` 的产物；
+- `cannot be set on object`：确认失败发生在"赋值"这一步，也就是执行之后。
+
+**实战含义：看到 400 别直接判"没打通"。** 正确的判断顺序是"先看响应体有没有 SpEL/UNIXProcess 这类字样 → 再看目标上有没有落地物"。反过来，如果响应里出现了 `UNIXProcess`，即使状态码是 400、即使文件已经被清理，也应该按已失陷处理——**那说明命令确实执行了**。
+
+## 怎么判断目标是不是 Spring Data REST
+
+```bash
+# 1) 根路径是否暴露资源发现
+curl -sS --max-time 5 http://<target>:8080/ | head -40
+
+# 2) 常见资源名（customers/people/orders 是官方示例的默认名）
+curl -sS -o /dev/null -w '%{http_code}\n' --max-time 5 http://<target>:8080/customers/1
+curl -sS --max-time 5 http://<target>:8080/customers/1 | head -40
+
+# 3) profile 端点（Spring Data REST 的特征端点）
+curl -sS --max-time 5 http://<target>:8080/profile
+```
+
+判断依据：
+
+1. **HAL 风格 JSON**：资源里带 `_links`、`_embedded`，`self` 链接指向自身。这是 Spring Data REST 的默认序列化风格，比看版本号可靠。
+2. **`/profile` 端点**：Spring Data REST 会暴露 `/profile` 与 `/profile/<resource>`，列出资源的元信息。能访问到就是强指纹。
+3. **资源集合的命名**：`/customers`、`/people`、`/orders` 这类复数名是 Repository 自动派生的结果；根路径 `/` 会列出所有资源名。
+4. **PATCH 是否可用**：`OPTIONS /customers/1` 看 `Allow` 头里有没有 `PATCH`。没有 PATCH 就没有这条链。
+5. **版本号**：`/actuator/info`、错误页、jar 名。版本落在 2.5.12 / 2.6.7 之前即可疑，但**先确认是不是 Spring Data REST 更要紧**——普通 Spring MVC 应用打不出这个效果。
+
+## 检测与日志
+
+- **请求体里的 SpEL 特征**：`path` 的值里出现 `T(java.lang.`、`getRuntime`、`exec`、`new byte[]` 一类片段。**正常的 JSON Patch 的 `path` 只会是 `/字段名` 这种形状**，出现括号和 `T(` 就一定有问题。
+- **响应体里的异常特征**：`EL1010E`、`SpelEvaluationException`、`UNIXProcess`、`ProcessBuilder`。响应里出现 `UNIXProcess` 是最高级别的信号——**它意味着进程真的起来了**。
+- **状态码形态**：`application/json-patch+json` 的 PATCH 返回 400 且响应体是 Spring 的异常 JSON，是"探测或打通"的共同外观，要结合前两条看。
+- **`path` 长度**：恶意 payload 的 `path` 通常比正常字段名长得多（几十到几百字节），按长度做辅助规则能压误报。
+- **主机侧**：容器内 `/tmp`、`/dev/shm` 新增文件，JVM 拉起子进程（本次是 `touch`，root 执行）。落地物属主是 root，说明进程权限就是 root。
+- 真实日志行（是否记录请求体、异常是否入日志）取决于日志级别，规则前先抄一行真实日志。
+
+## 修复
+
+1. **升级 Spring Data REST 到 2.5.12 / 2.6.7 或更高**。这是根治手段。
+2. **确认修复真的生效**：升级后重放第三段，应仍然 400，但响应体里不再有 `UNIXProcess`、目标上不再有落地文件。
+3. **不需要 PATCH 就关掉**：如果业务只用 GET/POST，直接在 Repository 上禁用 PATCH 导出，减少一个可写入口。
+4. **不要在 PATCH 上做"关键字过滤"**：SpEL 的等价写法太多（byte 数组、反射、字符串拼接），黑名单必然被绕。**要么升级，要么别暴露**。
+5. **降权与隔离**：应用以非 root 运行、`/tmp` 挂 `noexec`、禁止应用容器主动外连。这类洞的杀伤力完全取决于进程权限。
+6. **按已失陷排查**：查响应日志里有没有 `UNIXProcess`/`EL1010E`、容器内临时目录新增文件、JVM 子进程历史、出网记录。**命中 `UNIXProcess` 就直接按失陷处置**，别因为状态码是 400 就放过。
+
+## 延伸阅读
+
+- [Spring Cloud Function CVE-2022-22963](https://www.souljian.cn/p/spring-cloud-function-cve-2022-22963/)——同样是 SpEL，入口在请求头
+- [Spring4Shell](https://www.souljian.cn/p/spring4shell-cve-2022-22965/)——数据绑定这条线上更出名的一个洞
+- [API 安全测试入门](https://www.souljian.cn/p/api-security-testing-swagger-idor/)——REST API 的测试面怎么看
+
 
 
 ---
