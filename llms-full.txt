@@ -2,9 +2,218 @@
 
 > 站点：https://www.souljian.cn
 > 作者：SoulJian
-> 内容：全站 189 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
+> 内容：全站 190 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
 > 引用时请保留每篇的 URL 与作者署名。
 > 使用边界：文中命令仅用于自有环境或已获授权的系统。
+
+
+---
+## Windows 11 24H2 之后，应急命令的失效清单
+
+- URL: https://www.souljian.cn/p/windows-11-24h2-incident-response-commands/
+- 分类: 安全服务
+- 标签: Windows、应急响应、wmic、PowerShell、取证
+- 发布: 2026-12-03 / 更新: 2026-12-03
+- 摘要: 在一台 Windows 11 26200 真机上逐条跑过：wmic 已经彻底移除，net user 会报错但不影响结果，Security 日志必须提权才能读。给出旧命令、现状、替代写法的完整对照，以及三个只有真跑才知道的判读点。
+
+
+**只对自有或已获授权的终端操作。**
+
+## 一句话结论
+
+**`wmic` 在 Windows 11 24H2 之后已经被移除，不是被禁用，是文件没了。** 所有靠 wmic 写的排查脚本、应急手册、老 SOP，在新系统上第一行就会失败。替代品是 `Get-CimInstance`，但两者输出结构不同，照抄字段名会拿不到值。
+
+## 实测环境
+
+```text
+Microsoft Windows 11 专业版
+版本 10.0.26200.9974
+PowerShell 5.1.26100.9818
+管理员会话：True
+WSL：Ubuntu-22.04（已装，未启动）
+```
+
+## 一、先确认 wmic 到底还在不在
+
+```bat
+C:\Users\J>wmic os get Caption
+'wmic' 不是内部或外部命令，也不是可运行的程序或批处理文件。
+```
+
+**不是权限问题，不是路径问题，是 `wmic.exe` 从系统里删掉了。** 想验证的话：
+
+```powershell
+PS> Test-Path "$env:SystemRoot\System32\wbem\wmic.exe"
+False
+```
+
+## 二、失效清单与替代写法（全部真机跑过）
+
+| 我要查 | 旧命令（已失效或行为变了） | 现在的写法 |
+|---|---|---|
+| 系统版本 | `wmic os get Caption` ❌ | `(Get-CimInstance Win32_OperatingSystem).Caption` |
+| 账号列表 | `wmic useraccount list full` ❌ | `Get-CimInstance Win32_UserAccount \| Select Name,Disabled,Lockout` |
+| 启动项 | `wmic startup list full` ❌ | `Get-CimInstance Win32_StartupCommand` |
+| 进程 | `wmic process get name,processid` ❌ | `Get-CimInstance Win32_Process \| Select ProcessId,Name` |
+| 服务 | `wmic service where state='running' get name` ❌ | `Get-CimInstance Win32_Service -Filter "State='Running'"` |
+
+真实输出（同一台机器）：
+
+```powershell
+PS> (Get-CimInstance Win32_OperatingSystem).Caption
+Microsoft Windows 11 专业版
+
+PS> Get-CimInstance Win32_Process | Select-Object -First 2 ProcessId,Name
+ProcessId Name
+--------- ----
+        0 System Idle Process
+        4 System
+
+PS> (Get-CimInstance Win32_Service | Where-Object State -eq 'Running').Count
+133
+```
+
+**注意 `Get-CimInstance Win32_Process` 里 PID 0 的进程名是 `System Idle Process`，PID 4 是 `System`**——这两个是排查时最容易被误判成可疑进程的，先记住它们。
+
+## 三、没失效、但行为会骗人的三条
+
+### 1. `net user` 结尾报错是正常的
+
+```bat
+C:\Users\J>net user
+User accounts for \\
+
+-------------------------------------------------------------------------------
+Administrator            DefaultAccount           Guest
+J                        WDAGUtilityAccount
+
+The command completed with one or more errors.
+```
+
+**账号列表照常输出了，最后那句报错是 `WDAGUtilityAccount` 这类系统账号的属性读不到导致的。** 别看到 error 就以为被对手动过手脚——判断标准是"列表里有没有你不认识的账号"，不是"命令有没有报错"。
+
+### 2. Security 日志必须提权才能读
+
+普通权限会话里：
+
+```powershell
+PS> Get-WinEvent -LogName Security -MaxEvents 1
+Get-WinEvent : Attempted to perform an unauthorized operation.
+```
+
+先确认自己在不在管理员会话：
+
+```powershell
+PS> ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+True
+```
+
+回 `True` 才有资格查 Security 日志。**这条很关键：很多"日志是空的，说明没被入侵"的结论，其实是权限不够读不到。**
+
+### 3. 4688 有没有数据，取决于审核策略
+
+```powershell
+PS> (Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4624,4688; StartTime=(Get-Date).AddDays(-2)} -MaxEvents 3 |
+     Select-Object TimeCreated,Id | Format-Table -AutoSize | Out-String).Trim()
+TimeCreated          Id
+-----------          --
+2026/12/3 22:33:43 4624
+2026/12/3 22:33:43 4624
+2026/12/3 22:33:43 4624
+```
+
+只有 4624（登录）有数据。**4688（进程创建）默认不开审计，没数据不代表没发生，是压根没记录。** 应急时先确认这条：
+
+```powershell
+PS> (Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4688} -MaxEvents 1).Count
+```
+
+取不到就说明进程创建审计没开，后面别指望从日志还原执行链，得靠 Prefetch、Amcache 这些旁证。
+
+## 四、还能用的老命令（实测都正常）
+
+```bat
+net localgroup administrators
+netstat -ano | findstr ESTABLISHED
+tasklist /svc
+schtasks /query /fo LIST /v
+reg query "HKLM\Software\Microsoft\Windows\CurrentVersion\Run"
+wevtutil qe Security /q:"*[System[(EventID=4625)]]" /c:2 /f:text
+systeminfo
+```
+
+其中 `reg query` 的实测输出值得看一眼：
+
+```bat
+C:\Users\J>reg query "HKLM\Software\Microsoft\Windows\CurrentVersion\Run"
+    SecurityHealth    REG_EXPAND_SZ    %windir%\system32\SecurityHealthSystray.exe
+    sysdiag           REG_SZ           "D:\sofa\huorong\Sysdiag\bin\hipstray.exe"
+```
+
+**Run 键里有第三方安全软件的路径（这台是火绒），排查时要把它当已知项，而不是可疑项。** 反过来，如果一台机器的 AV 组件被人卸载了、Run 键里那条没了，那才是信号。
+
+另外 `Get-CimInstance Win32_StartupCommand` 会给出**按用户**的启动项，路径是 `HKU\S-1-5-21-...` 这种，不是 HKLM：
+
+```powershell
+Name              Location
+----              --------
+OneDriveSetup     HKU\S-1-5-19\SOFTWARE\Microsoft\Windows\CurrentVersion\Run
+org.yuanli.utools HKU\S-1-5-21-3664772794-...\SOFTWARE\Microsoft\Windows\CurrentVersion\Run
+```
+
+**只查 HKLM 的 Run 键会漏掉用户级自启动**，这是很多"没找到持久化"的误判来源。
+
+## 五、顺带说一个常见误判
+
+在一台没加域的机器上执行域命令：
+
+```bat
+C:\Users\J>net group "domain admins" /domain
+The request will be processed at a domain controller for domain WORKGROUP.
+System error 1355 has occurred.
+```
+
+`1355` 的意思是"找不到或连不上域控制器"，**不是权限不足**。判据看 `whoami`：域名部分等于机器名（`j\j`）就是本地账号，这台机器根本没加域。
+
+## 六、一张可以照着抄的排查单
+
+```powershell
+# 1. 身份与会话
+whoami /all
+([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+
+# 2. 账号
+net user
+net localgroup administrators
+Get-CimInstance Win32_UserAccount | Select-Object Name,Disabled,Lockout
+
+# 3. 进程与服务
+Get-CimInstance Win32_Process | Select-Object ProcessId,Name,CommandLine
+(Get-CimInstance Win32_Service | Where-Object State -eq 'Running').Count
+
+# 4. 网络
+netstat -ano | findstr ESTABLISHED
+
+# 5. 持久化
+Get-CimInstance Win32_StartupCommand
+reg query "HKLM\Software\Microsoft\Windows\CurrentVersion\Run"
+schtasks /query /fo LIST /v
+
+# 6. 日志（确认已提权）
+wevtutil qe Security /q:"*[System[(EventID=4625)]]" /c:20 /f:text
+```
+
+## 小结
+
+这次改动真正影响的不是"少了个工具"，而是**大量存量手册和脚本会静默失效**——它们不会报"版本不兼容"，只会回一句"不是内部或外部命令"，然后被当成"这台机器没有这个问题"。
+
+三句话记住：
+
+1. **wmic 没了，用 `Get-CimInstance`**，字段名要重新写，不能照抄。
+2. **`net user` 报错正常、Security 日志要提权、4688 要开审核**——这三条都会让排查结果看起来"干净"，其实是没看到。
+3. **只查 HKLM 启动项会漏用户级持久化**，用 `Win32_StartupCommand` 补上。
+
+延伸阅读：[Linux 应急响应：先止损，再取证](https://www.souljian.cn/p/linux-incident-response-steps/) · [时间线分析](https://www.souljian.cn/p/forensic-timeline-analysis/) · [EDR 专项：从告警到攻击链还原](https://www.souljian.cn/p/edr-alert-attack-chain/) · [威胁情报落地](https://www.souljian.cn/p/threat-intelligence-ioc-usage/)
 
 
 ---
