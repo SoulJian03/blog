@@ -4253,6 +4253,27 @@ reg query "HKLM\Software\Policies\Microsoft\Windows NT\Printers\PointAndPrint" /
 
 关键认知：**AD 的设计是"查询开放、修改受限"**。普通域用户默认能读目录里绝大部分对象，包括谁在哪个组、谁的 ACL 指向谁。这些信息足够画出攻击路径。
 
+## 先确认这台机器在不在域里（实测）
+
+很多人拿着域命令往工作组机器上敲，报错就以为权限不够。在一台**未加域**的 Windows 11 上实测：
+
+```bat
+C:\Users\J>net group "domain admins" /domain
+The request will be processed at a domain controller for domain WORKGROUP.
+System error 1355 has occurred.
+
+C:\Users\J>whoami /all
+USER INFORMATION
+----------------
+User Name    SID
+============ ==============================================
+j\j          S-1-5-21-3664772794-1891283601-3439552964-1001
+```
+
+**`System error 1355` 的准确含义是"找不到或连不上域控制器"，不是权限不足。** 判据看 `whoami`：域名部分等于机器名（`j\j`）就是本地账号，说明这台没加域；加域的机器会显示 `CORP\user` 这种。
+
+在没加域的机器上，`net user /domain`、`Get-DomainUser`、BloodHound 采集全部无效——不是工具问题，是没有目录可查。**域渗透的第一步应该是确认在不在域里，而不是直接跑工具。**
+
 ## 我要知道什么 → 用什么查
 
 | 我要知道 | 工具 / 命令 |
