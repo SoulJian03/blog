@@ -9638,7 +9638,7 @@ ls -la /var/run/docker.sock               # Docker socket 是否可写
 - 分类: 安全服务
 - 标签: 应急响应、Linux、入侵排查、安全运维
 - 发布: 2026-08-29 / 更新: 2026-12-03
-- 摘要: Linux 被入侵后的处理顺序：隔离与止损、六类痕迹怎么取、常见后门位置、清理与加固，以及最容易犯的三个错。一句话结论：顺序是止损 → 取证 → 分析 → 清理 → 加固 → 复盘。
+- 摘要: 从接警到复盘的六步框架，配一台真实公网服务器的 auth.log 分析：2.4 万次密码爆破、单日峰值 9016 次、零次外来成功，以及怎么用三个数字判断「要不要立刻断网」。
 
 
 **文中命令仅用于自有环境或已获授权的系统，请勿用于非法用途。**
@@ -9714,6 +9714,65 @@ tail -100 /var/log/auth.log 2>/dev/null || tail -100 /var/log/secure
 - 删 webshell 前先备份样本（算哈希、留文件）
 - 改所有可能泄露的口令，包括数据库、SSH、云 AK
 - 检查同网段其他机器（横向可能已经发生）
+
+## 实测：一台公网服务器的真实 auth.log
+
+这台机器在阿里云，只开了密钥登录。把它的 `/var/log/auth.log*` 全量统计了一遍：
+
+```bash
+$ zgrep -hc "Failed password" /var/log/auth.log* | paste -sd+ | bc
+24415                      # 累计失败登录 2.4 万次
+
+$ zgrep -h "Failed password" /var/log/auth.log* | cut -c1-10 | sort | uniq -c | tail -7
+    411 2026-11-20
+    911 2026-11-21
+   1008 2026-11-22
+   1227 2026-11-23
+   9016 2026-11-24         # 单日峰值
+   5380 2026-11-25
+   6462 2026-11-26
+```
+
+**来源和用户名，比数量更有信息量**：
+
+```bash
+$ zgrep -h "Failed password" /var/log/auth.log* | grep -oE "from [0-9.]+" | awk '{print $2}' | sort | uniq -c | sort -rn | head -5
+   2132 202.165.25.8
+    750 49.234.198.80
+    645 14.103.218.54
+    573 118.195.207.197
+    551 101.34.211.114
+
+$ zgrep -h "Failed password" /var/log/auth.log* | grep -oE "for (invalid user )?[a-zA-Z0-9_-]+" | awk '{print $NF}' | sort | uniq -c | sort -rn | head -5
+   4468 ubuntu            # 云厂商默认用户名，第一个被猜
+   2145 root
+    918 user
+    806 wrj               # 这是从别处泄露的用户名，不是随机字典
+    703 lx
+```
+
+`wrj`、`lx` 这种名字出现在爆破字典里，说明攻击者用的是**从别处泄露的账号名单**，不是纯随机。看到这类用户名，要顺手查一下它在自己系统上是否存在。
+
+**成功登录有几条？**
+
+```bash
+$ zgrep -h "Accepted" /var/log/auth.log* | grep -oE "from [0-9.]+" | sort | uniq -c
+    992 from 58.19.88.167    # 我自己
+    124 from 58.19.88.29     # 我自己（换过 IP）
+```
+
+**2.4 万次失败、0 次外来成功**，原因不在运气：
+
+```bash
+$ sshd -T | grep -E "^(passwordauthentication|permitrootlogin|maxauthtries)"
+passwordauthentication no
+permitrootlogin without-password
+maxauthtries 6
+```
+
+关了密码登录之后，爆破脚本连"试错"的机会都没有——它们发的密码认证请求在协议层就被拒了，日志里记成 `Failed password` 只是表象，实际上根本没到验证密码那一步。
+
+**这三条数出来之后，处置顺序就清楚了**：先确认 `passwordauthentication` 是不是 no（是就不用慌），再看有没有 `Accepted` 的非自己 IP（有才是真出事），最后看用户名分布判断是不是定向攻击（出现内网用户名或员工名 = 定向）。**先算这三个数，再决定要不要拔网线。**
 
 ## 新手最容易犯哪三个错？
 
