@@ -2976,6 +2976,51 @@ Get-ChildItem C:\ -Recurse -ErrorAction SilentlyContinue |
   Select-Object LastWriteTime, FullName | Sort-Object LastWriteTime
 ```
 
+### 实测（三个环境各跑一遍）
+
+**Linux（Ubuntu 24.04，GNU find）——能跑**
+
+```bash
+$ touch -d '2026-12-02 10:00' /tmp/newer.txt
+$ find /tmp -maxdepth 1 -newermt '2026-12-01 00:00' -type f -printf '%TY-%Tm-%Td %TH:%TM %p\n'
+2026-12-02 10:00 /tmp/newer.txt
+```
+
+**macOS（BSD find）——同一条命令直接报错**
+
+```bash
+$ find /tmp -maxdepth 1 -name "*.txt" -printf '%p\n'
+find: -printf: unknown primary or operator
+```
+
+macOS 上要拿到同样的时间格式，得换写法：
+
+```bash
+$ find /tmp -maxdepth 1 -newermt '2026-12-01' -type f -print0 \
+  | xargs -0 stat -f '%Sm %N' -t '%Y-%m-%d %H:%M'
+```
+
+**Windows（Windows 11 26200，管理员会话）——能跑，但要求提权**
+
+```powershell
+PS> (Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4624,4688; StartTime=(Get-Date).AddDays(-2)} -MaxEvents 3 |
+     Select-Object TimeCreated,Id | Format-Table -AutoSize | Out-String).Trim()
+TimeCreated          Id
+-----------          --
+2026/12/3 22:33:43 4624
+2026/12/3 22:33:43 4624
+2026/12/3 22:33:43 4624
+```
+
+**两个必须知道的点**：
+
+1. **Security 日志只有管理员能读**。普通用户会话里 `Get-WinEvent` 会直接抛 `Attempted to perform an unauthorized operation`，不是日志没有，是权限不够。判断方法：
+   ```powershell
+   ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+   ```
+   回 `True` 才有资格查。
+2. **4688 有没有数据取决于审核策略**，不是所有机器都开。先单独查 4688：有数据说明开了进程创建审核，没数据就得先开策略再谈时间线——否则你以为"没发生过"，其实是"没记录"。
+
 工具只是省力，**关键是字段统一**：时间格式、时区、主机名、来源类型。格式不统一，排出来的线读不了。
 
 ## 怎么读一条线
