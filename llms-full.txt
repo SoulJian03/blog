@@ -7804,6 +7804,24 @@ curl -s http://target:2375/containers/json
 
 能看到版本和容器列表就说明是通的。**再往下一步（起容器挂 / 目录）属于实际入侵，测试环境里也别做，用报告说明风险即可。**
 
+### 实测（Docker Engine 29.10.1，`--privileged -e DOCKER_TLS_CERTDIR=""` 起在 2375）
+
+```bash
+$ curl -s http://127.0.0.1:2375/version
+{"Platform":{"Name":"Docker Engine - Community"},"Version":"29.10.1",
+ "ApiVersion":"1.57","MinAPIVersion":"1.40","Os":"linux","Arch":"arm64",...}
+
+$ curl -s http://127.0.0.1:2375/containers/json
+[]                                  # 空列表也是成功——接口通了，没有任何认证
+
+$ curl -s http://127.0.0.1:2375/images/json
+[]
+```
+
+**判断要点是"能拿到 JSON"，不是"能拿到容器"**。`/version` 回 200 且带 `ApiVersion`，就说明这个 daemon 对匿名开放；接下来 `POST /containers/create` 挂 `/` 进去就是 root，不需要任何漏洞。
+
+一个容易踩的坑：官方 `docker:dind` 镜像默认起在 **2376 并强制 TLS**，直接 `-p 2375:2375` 会连不上，必须 `-e DOCKER_TLS_CERTDIR=""` 才是明文 2375。所以扫描时 2376 也要试，它可能是"有 TLS 但没客户端证书校验"。
+
 正确做法：`dockerd` 只监听 unix socket，或上 TLS + 客户端证书，2375 永远不对外。
 
 ## kubelet 10250 怎么判
@@ -9057,6 +9075,22 @@ Jenkins 天然持有：代码仓库凭据、镜像仓库口令、部署用的 SS
 
 - **`X-Jenkins` 头被去掉**：反向代理抹了头，看 `/api/json` 里的版本字段或报错页。
 - **/script 回 403**：需要登录，走老版本动态路由那条。
+
+### 实测（Jenkins LTS 2.580.3，官方镜像默认配置）
+
+```bash
+$ curl -sI http://127.0.0.1:8081/ | grep -i x-jenkins
+X-Jenkins: 2.580.3                    # 版本头默认就带，不用登录
+
+$ for u in /login /script /manage /api/json; do
+    printf '%-10s ' "$u"; curl -s -o /dev/null -w '%{http_code}\n' "http://127.0.0.1:8081$u"; done
+/login     200
+/script    403
+/manage    403
+/api/json  403
+```
+
+**新版本上 `/script` 默认 403，`Authentication required`**——所以"Jenkins 未授权 = 直接 RCE"是过时结论，2.x 之后要先绕认证或拿到凭据。真正能当未授权信号用的是 `X-Jenkins` 版本头：拿到版本就能对 CVE 表，比盲打 `/script` 有效。
 - **动态路由也 404**：版本已经修了（2.138+），这条路结束。
 - **有登录页但匿名可读**：只泄露信息，不含 RCE，报告按中危写，别夸大。
 
