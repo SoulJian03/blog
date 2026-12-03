@@ -13,7 +13,8 @@
 <span class=art__sep>·</span>
 <time datetime=2026-08-29>2026-08-29</time>
 <span class=art__sep>·</span>
-<span>2 分钟</span></div><h1 class=art__title>Linux 服务器加固清单：能直接照着做</h1><p class=art__desc>Linux 加固分七块：账号、SSH、服务与端口、文件权限、内核参数、审计日志、补丁，每块给可直接执行的检查项。改完 sshd -t 校验语法再重启，别把自己关在门外。</p><div class=art__tags><a class=art__tag href=/tags/linux/>Linux</a>
+<span>3 分钟</span></div><p class=art__verified><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+命令实测于 CentOS 7 · OpenSSH 7.4</p><h1 class=art__title>Linux 服务器加固清单：能直接照着做</h1><p class=art__desc>Linux 加固分七块：账号、SSH、服务与端口、文件权限、内核参数、审计日志、补丁，每块给可直接执行的检查项。改完 sshd -t 校验语法再重启，别把自己关在门外。</p><div class=art__tags><a class=art__tag href=/tags/linux/>Linux</a>
 <a class=art__tag href=/tags/%E7%B3%BB%E7%BB%9F%E5%8A%A0%E5%9B%BA/>系统加固</a>
 <a class=art__tag href=/tags/%E7%AD%89%E4%BF%9D/>等保</a>
 <a class=art__tag href=/tags/%E5%AE%89%E5%85%A8%E8%BF%90%E7%BB%B4/>安全运维</a></div><details class=tocm><summary class=tocm__sum><span>本篇目录</span>
@@ -37,7 +38,27 @@
 </span></span><span class=line><span class=cl>PubkeyAuthentication yes
 </span></span><span class=line><span class=cl>MaxAuthTries 3
 </span></span><span class=line><span class=cl>ClientAliveInterval 300
-</span></span><span class=line><span class=cl>AllowUsers &lt;白名单&gt;</span></span></code></pre></div></figure><p>改完 <code>sshd -t</code> 校验语法再重启，别把自己关在门外。改端口只能减少扫描噪音，不算安全措施。</p><h2 id=三服务与端口>三、服务与端口</h2><ul><li><code>ss -antp</code> 看监听，逐个确认"这个端口为什么开"</li><li>关掉不用的：telnet、ftp、rsh、finger、tftp</li><li>只监听必要的地址：<code>bind 127.0.0.1</code> 比全 0 安全</li><li>防火墙默认拒绝入站：<code>iptables -P INPUT DROP</code> 或 firewalld 的 default zone</li></ul><h2 id=四文件权限>四、文件权限</h2><ul><li>找全局可写文件：<code>find / -xdev -type f -perm -0002</code>（排除 <code>/tmp</code> 等正常目录）</li><li>找无主文件：<code>find / -xdev \( -nouser -o -nogroup \)</code></li><li>找 SUID：<code>find / -xdev -perm -4000 -type f</code>，逐个确认必要性</li><li><code>/tmp</code> 挂 <code>nosuid,noexec,nodev</code></li></ul><h2 id=五内核参数etcsysctlconf>五、内核参数（/etc/sysctl.conf）</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>net.ipv4.ip_forward = 0
+</span></span><span class=line><span class=cl>AllowUsers &lt;白名单&gt;</span></span></code></pre></div></figure><p>改完 <code>sshd -t</code> 校验语法再重启，别把自己关在门外。改端口只能减少扫描噪音，不算安全措施。</p><h3 id=先看实际生效值不要只读配置文件>先看实际生效值，不要只读配置文件</h3><p>这台机器（CentOS 7）<code>sshd_config</code> 里只写了一行 <code>PasswordAuthentication yes</code>，其他全没写：</p><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=cl>$ grep -E <span class=s2>&#34;^(PermitRootLogin|PasswordAuthentication|Port|MaxAuthTries)&#34;</span> /etc/ssh/sshd_config
+</span></span><span class=line><span class=cl>PasswordAuthentication yes
+</span></span><span class=line><span class=cl>$ sshd -T <span class=p>|</span> grep -E <span class=s2>&#34;^(permitrootlogin|passwordauthentication|maxauthtries|port) &#34;</span>
+</span></span><span class=line><span class=cl>port <span class=m>22</span>
+</span></span><span class=line><span class=cl>maxauthtries <span class=m>6</span>
+</span></span><span class=line><span class=cl>permitrootlogin yes
+</span></span><span class=line><span class=cl>passwordauthentication yes</span></span></code></pre></div></figure><p><strong>配置里没写的项，实际是开着的。</strong> <code>PermitRootLogin</code> 没出现在文件里，但 <code>sshd -T</code> 说它是 <code>yes</code>——只 grep 文件会得出"没配 = 安全"的错误结论。加固检查必须用 <code>sshd -T</code>（它把 include 和编译默认值都算进去）。</p><h3 id=账号检查的真实输出>账号检查的真实输出</h3><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=ln> 1</span><span class=cl>$ awk -F: <span class=s1>&#39;($2 == &#34;&#34;) {print $1}&#39;</span> /etc/shadow
+</span></span><span class=line><span class=ln> 2</span><span class=cl>（无输出——没有空口令账号）
+</span></span><span class=line><span class=ln> 3</span><span class=cl>$ awk -F: <span class=s1>&#39;($3 == 0) {print $1}&#39;</span> /etc/passwd
+</span></span><span class=line><span class=ln> 4</span><span class=cl>root
+</span></span><span class=line><span class=ln> 5</span><span class=cl>$ awk -F: <span class=s1>&#39;($7 !~ /(nologin|false)$/) {print $1&#34;:&#34;$7}&#39;</span> /etc/passwd
+</span></span><span class=line><span class=ln> 6</span><span class=cl>root:/bin/bash
+</span></span><span class=line><span class=ln> 7</span><span class=cl>sync:/bin/sync
+</span></span><span class=line><span class=ln> 8</span><span class=cl>shutdown:/sbin/shutdown
+</span></span><span class=line><span class=ln> 9</span><span class=cl>halt:/sbin/halt
+</span></span><span class=line><span class=ln>10</span><span class=cl>souljian03:/bin/bash</span></span></code></pre></div></figure><p>第三条是<strong>最容易误报的一条</strong>：<code>sync</code>、<code>shutdown</code>、<code>halt</code> 这三个内置账号的 shell 不是 nologin，但它们不能真正交互登录。写报告时要么按白名单排除，要么注明"内置账号"。真正要盯的是 <code>souljian03</code> 这种业务账号该不该有 shell。</p><h3 id=失败登录条数会骗人>失败登录：条数会骗人</h3><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=cl>$ lastb <span class=p>|</span> head -3
+</span></span><span class=line><span class=cl>root     ssh:notty    66a2609595a1     Fri Dec  <span class=m>4</span> 00:14 - 00:14  <span class=o>(</span>00:00<span class=o>)</span>
+</span></span><span class=line><span class=cl>root     ssh:notty    66a2609595a1     Fri Dec  <span class=m>4</span> 00:08 - 00:08  <span class=o>(</span>00:00<span class=o>)</span>
+</span></span><span class=line><span class=cl>root     ssh:notty    66a2609595a1     Thu Dec  <span class=m>3</span> 23:25 - 23:25  <span class=o>(</span>00:00<span class=o>)</span>
+</span></span><span class=line><span class=cl>$ lastb <span class=p>|</span> wc -l
+</span></span><span class=line><span class=cl><span class=m>6</span></span></span></code></pre></div></figure><p>这 6 条里有我自己敲错密码的，也有脚本重连的。<strong>判断爆破要看来源 IP 的聚合分布和失败/成功比例，不能看总条数</strong>——一个 IP 失败 200 次是扫描，20 个 IP 各失败 3 次更像密码喷洒。</p><h2 id=三服务与端口>三、服务与端口</h2><ul><li><code>ss -antp</code> 看监听，逐个确认"这个端口为什么开"</li><li>关掉不用的：telnet、ftp、rsh、finger、tftp</li><li>只监听必要的地址：<code>bind 127.0.0.1</code> 比全 0 安全</li><li>防火墙默认拒绝入站：<code>iptables -P INPUT DROP</code> 或 firewalld 的 default zone</li></ul><h2 id=四文件权限>四、文件权限</h2><ul><li>找全局可写文件：<code>find / -xdev -type f -perm -0002</code>（排除 <code>/tmp</code> 等正常目录）</li><li>找无主文件：<code>find / -xdev \( -nouser -o -nogroup \)</code></li><li>找 SUID：<code>find / -xdev -perm -4000 -type f</code>，逐个确认必要性</li><li><code>/tmp</code> 挂 <code>nosuid,noexec,nodev</code></li></ul><h2 id=五内核参数etcsysctlconf>五、内核参数（/etc/sysctl.conf）</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>net.ipv4.ip_forward = 0
 </span></span><span class=line><span class=cl>net.ipv4.conf.all.accept_redirects = 0
 </span></span><span class=line><span class=cl>net.ipv4.conf.all.send_redirects = 0
 </span></span><span class=line><span class=cl>net.ipv4.icmp_echo_ignore_broadcasts = 1
@@ -57,7 +78,7 @@
 </a><a class=navcard href=/p/linux-shell-special-symbols/><span class=navcard__d>linux</span>
 <span class=navcard__t>Linux 特殊符号：管道、重定向与通配符速查</span>
 </a><a class=navcard href=/p/linux-package-install-apt-yum/><span class=navcard__d>linux</span>
-<span class=navcard__t>Linux 装软件：apt、yum、编译与二进制</span></a></nav></section></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>8</span></p><nav class=toc__list><a class=toc__link href=#%e4%b8%80%e8%b4%a6%e5%8f%b7 data-toc-target=一账号 aria-current=true><span class=toc__no>01</span>
+<span class=navcard__t>Linux 装软件：apt、yum、编译与二进制</span></a></nav></section></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>11</span></p><nav class=toc__list><a class=toc__link href=#%e4%b8%80%e8%b4%a6%e5%8f%b7 data-toc-target=一账号 aria-current=true><span class=toc__no>01</span>
 <span class=toc__txt>一、账号</span>
 </a><a class=toc__link href=#%e4%ba%8cssh data-toc-target=二ssh><span class=toc__no>02</span>
 <span class=toc__txt>二、SSH</span>
@@ -72,7 +93,13 @@
 </a><a class=toc__link href=#%e4%b8%83%e8%a1%a5%e4%b8%81 data-toc-target=七补丁><span class=toc__no>07</span>
 <span class=toc__txt>七、补丁</span>
 </a><a class=toc__link href=#%e4%b8%80%e6%9d%a1%e5%8e%9f%e5%88%99 data-toc-target=一条原则><span class=toc__no>08</span>
-<span class=toc__txt>一条原则</span></a></nav></aside></div><footer class=foot><div class=foot__flow aria-hidden=true><span class=foot__flow-line></span></div><div class=foot__in><div class=foot__row><div class=foot__brand><img class=foot__av src=/img/avatar_hu_14e84bd5e4565321.jpg width=36 height=36 alt><div class=foot__brandtxt><p class=foot__n>SoulJian</p><p class=foot__quote>人生所有的痛苦，皆来自于我执</p></div></div><nav class=foot__nav aria-label=页脚导航><a class=foot__link href=/notes/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7A2 2 0 005 5v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/></svg>
+<span class=toc__txt>一条原则</span>
+</a><a class="toc__link toc__link--h3" href=#%e5%85%88%e7%9c%8b%e5%ae%9e%e9%99%85%e7%94%9f%e6%95%88%e5%80%bc%e4%b8%8d%e8%a6%81%e5%8f%aa%e8%af%bb%e9%85%8d%e7%bd%ae%e6%96%87%e4%bb%b6 data-toc-target=先看实际生效值不要只读配置文件><span class=toc__no>09</span>
+<span class=toc__txt>先看实际生效值，不要只读配置文件</span>
+</a><a class="toc__link toc__link--h3" href=#%e5%a4%b1%e8%b4%a5%e7%99%bb%e5%bd%95%e6%9d%a1%e6%95%b0%e4%bc%9a%e9%aa%97%e4%ba%ba data-toc-target=失败登录条数会骗人><span class=toc__no>10</span>
+<span class=toc__txt>失败登录：条数会骗人</span>
+</a><a class="toc__link toc__link--h3" href=#%e8%b4%a6%e5%8f%b7%e6%a3%80%e6%9f%a5%e7%9a%84%e7%9c%9f%e5%ae%9e%e8%be%93%e5%87%ba data-toc-target=账号检查的真实输出><span class=toc__no>11</span>
+<span class=toc__txt>账号检查的真实输出</span></a></nav></aside></div><footer class=foot><div class=foot__flow aria-hidden=true><span class=foot__flow-line></span></div><div class=foot__in><div class=foot__row><div class=foot__brand><img class=foot__av src=/img/avatar_hu_14e84bd5e4565321.jpg width=36 height=36 alt><div class=foot__brandtxt><p class=foot__n>SoulJian</p><p class=foot__quote>人生所有的痛苦，皆来自于我执</p></div></div><nav class=foot__nav aria-label=页脚导航><a class=foot__link href=/notes/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7A2 2 0 005 5v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/></svg>
 <span>笔记</span>
 </a><a class=foot__link href=/work/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
 <span>作品</span>
