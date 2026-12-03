@@ -16441,6 +16441,47 @@ Get-CimInstance Win32_StartupCommand | Select-Object Name,Command,Location,User
 Get-Service | Where-Object Status -eq 'Running' | Select-Object Name,DisplayName
 ```
 
+#### 实测（Windows 11 专业版 26200.9974 / PowerShell 5.1.26100）
+
+**`wmic` 在这台机器上已经不存在**，直接执行会得到：
+
+```text
+C:\Users\J>wmic os get Caption
+'wmic' 不是内部或外部命令，也不是可运行的程序或批处理文件。
+```
+
+所以下面这批命令是**在这台真机上逐条跑过**的，可以直接照抄：
+
+```bat
+C:\Users\J>net localgroup administrators
+Alias name     administrators
+Members
+-------------------------------------------------------------------------------
+Administrator
+J
+
+C:\Users\J>net user
+User accounts for \\
+-------------------------------------------------------------------------------
+Administrator            DefaultAccount           Guest
+J                        WDAGUtilityAccount
+The command completed with one or more errors.     ← 有账号读不到属性，不等于命令失败
+
+C:\Users\J>netstat -ano | findstr ESTABLISHED
+  TCP    127.0.0.1:4124         127.0.0.1:17078        ESTABLISHED     21376
+  TCP    127.0.0.1:7890         127.0.0.1:13835        ESTABLISHED     21376
+
+C:\Users\J>reg query "HKLM\Software\Microsoft\Windows\CurrentVersion\Run"
+    SecurityHealth    REG_EXPAND_SZ    %windir%\system32\SecurityHealthSystray.exe
+    sysdiag           REG_SZ           "D:\sofa\huorong\Sysdiag\bin\hipstray.exe"
+```
+
+**三个判读要点**：
+
+1. `net user` 结尾的 `The command completed with one or more errors` 是系统账号（如 WDAGUtilityAccount）属性读不到导致的，**不代表查询失败**——账号列表照常输出了。看到这句别以为被对方动了手脚。
+2. `reg query` 的 Run 键里出现第三方安全软件路径（这台是火绒），说明终端装了 AV；排查时要把 AV 的进程和驱动一起看，否则容易把它当可疑程序。
+3. `netstat -ano` 里同一个 PID 占多个连接是正常的（这台 21376 就是代理客户端），判断要看**目的地址和端口**，不是看连接数。
+
 ### 5. 事件日志重点 ID
 
 ```text
