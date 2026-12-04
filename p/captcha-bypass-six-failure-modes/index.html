@@ -13,12 +13,13 @@
 <span class=art__sep>·</span>
 <time datetime=2026-12-02>2026-12-02</time>
 <span class=art__sep>·</span>
-<span>5 分钟</span></div><h1 class=art__title>验证码绕过：六种失效方式与逐条验证</h1><p class=art__desc>验证码要同时做到服务端校验、一次性、绑会话、有频控才算防线。六种常见失效方式——不校验、可复用、不绑会话、前端生成、可识别、万能码，各自的验证命令与修法。</p><div class=art__tags><a class=art__tag href=/tags/%E9%AA%8C%E8%AF%81%E7%A0%81/>验证码</a>
+<span>6 分钟</span></div><p class=art__verified><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+命令实测于 自建验证码接口 · 明文回显/空值/复用 三缺陷实测</p><h1 class=art__title>验证码绕过：六种失效方式与逐条验证</h1><p class=art__desc>验证码要同时做到服务端校验、一次性、绑会话、有频控才算防线。六种常见失效方式——不校验、可复用、不绑会话、前端生成、可识别、万能码，各自的验证命令与修法。</p><div class=art__tags><a class=art__tag href=/tags/%E9%AA%8C%E8%AF%81%E7%A0%81/>验证码</a>
 <a class=art__tag href=/tags/%E8%AE%A4%E8%AF%81%E7%BB%95%E8%BF%87/>认证绕过</a>
 <a class=art__tag href=/tags/%E4%B8%9A%E5%8A%A1%E9%80%BB%E8%BE%91/>业务逻辑</a>
 <a class=art__tag href=/tags/%E7%88%86%E7%A0%B4%E9%98%B2%E6%8A%A4/>爆破防护</a>
 <a class=art__tag href=/tags/web%E5%AE%89%E5%85%A8/>Web安全</a></div><details class=tocm><summary class=tocm__sum><span>本篇目录</span>
-<span class=tocm__n>6 节</span></summary><nav class=tocm__list><a class=tocm__link href=#%e4%b8%80%e5%85%88%e8%b7%91%e4%b8%89%e4%b8%aa%e5%9f%ba%e7%ba%bf%e6%b5%8b%e8%af%95><span class=tocm__no>01</span>
+<span class=tocm__n>7 节</span></summary><nav class=tocm__list><a class=tocm__link href=#%e4%b8%80%e5%85%88%e8%b7%91%e4%b8%89%e4%b8%aa%e5%9f%ba%e7%ba%bf%e6%b5%8b%e8%af%95><span class=tocm__no>01</span>
 <span>一、先跑三个基线测试</span>
 </a><a class=tocm__link href=#%e4%ba%8c%e5%85%ad%e7%a7%8d%e5%a4%b1%e6%95%88%e6%96%b9%e5%bc%8f><span class=tocm__no>02</span>
 <span>二、六种失效方式</span>
@@ -29,7 +30,9 @@
 </a><a class=tocm__link href=#%e5%b8%b8%e8%a7%81%e9%97%ae%e9%a2%98><span class=tocm__no>05</span>
 <span>常见问题</span>
 </a><a class=tocm__link href=#%e5%b0%8f%e7%bb%93><span class=tocm__no>06</span>
-<span>小结</span></a></nav></details><div class=prose id=prose><p><strong>只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。</strong></p><p>验证码不是防线，是减速带。它只有同时成立四件事才算数：<strong>服务端校验、用一次就作废、绑定当前会话、背后有频控</strong>。缺一件，爆破成本就掉回零。</p><p>这篇不讲怎么训练识别模型，讲怎么在十分钟内判断一套验证码到底有没有用，以及每一种失效对应的修法。</p><h2 id=一先跑三个基线测试>一、先跑三个基线测试</h2><p>拿到登录请求先别急着找绕过，先回答三个问题：</p><ol><li>验证码参数是不是必填？删掉、置空、填任意值，服务端认不认。</li><li>同一个验证码能不能用第二次？</li><li>换一个会话，同一个码还能不能用？</li></ol><p>这三条覆盖了六种失效方式里最常见的三种。</p><h3 id=测试准备>测试准备</h3><p>用 curl 保留 Cookie，把取码和登录走一遍：</p><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=ln> 1</span><span class=cl><span class=c1># 1. 取验证码，保存会话</span>
+<span>小结</span>
+</a><a class=tocm__link href=#%e5%ae%9e%e6%b5%8b%e5%9b%9b%e7%a7%8d%e5%a4%b1%e6%95%88%e6%96%b9%e5%bc%8f%e4%b8%80%e6%ac%a1%e5%85%a8%e6%89%93%e5%87%ba%e6%9d%a5><span class=tocm__no>07</span>
+<span>实测：四种失效方式，一次全打出来</span></a></nav></details><div class=prose id=prose><p><strong>只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。</strong></p><p>验证码不是防线，是减速带。它只有同时成立四件事才算数：<strong>服务端校验、用一次就作废、绑定当前会话、背后有频控</strong>。缺一件，爆破成本就掉回零。</p><p>这篇不讲怎么训练识别模型，讲怎么在十分钟内判断一套验证码到底有没有用，以及每一种失效对应的修法。</p><h2 id=一先跑三个基线测试>一、先跑三个基线测试</h2><p>拿到登录请求先别急着找绕过，先回答三个问题：</p><ol><li>验证码参数是不是必填？删掉、置空、填任意值，服务端认不认。</li><li>同一个验证码能不能用第二次？</li><li>换一个会话，同一个码还能不能用？</li></ol><p>这三条覆盖了六种失效方式里最常见的三种。</p><h3 id=测试准备>测试准备</h3><p>用 curl 保留 Cookie，把取码和登录走一遍：</p><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=ln> 1</span><span class=cl><span class=c1># 1. 取验证码，保存会话</span>
 </span></span><span class=line><span class=ln> 2</span><span class=cl>curl -s -c /tmp/a.jar https://target.example.com/api/captcha -o /tmp/cap.json
 </span></span><span class=line><span class=ln> 3</span><span class=cl>
 </span></span><span class=line><span class=ln> 4</span><span class=cl><span class=c1># 2. 正常提交一次，确认参数名与返回结构</span>
@@ -77,7 +80,12 @@
 </span></span><span class=line><span class=cl>6. 短信验证码单独限流：手机号 + IP + 设备三维度，防短信轰炸</span></span></code></pre></div></figure><p>第 5 条容易被忽略：错误提示越细，攻击者越容易判断哪一层被绕过。</p><h2 id=常见问题>常见问题</h2><p><strong>图形验证码越复杂越安全吗？</strong>
 不是。复杂度要和用户体验、识别成本一起算。四位扭曲数字挡不住打码平台，反而拖慢真实用户。中小站点用行为验证或干脆用频控更划算。</p><p><strong>验证码能防撞库吗？</strong>
 只能提高单次成本。撞库的账号密码来自外部泄露，攻击者不需要猜，只需要试。真正的防线是设备指纹、异地登录二次验证和失败锁定。</p><p><strong>短信验证码和图形验证码是一回事吗？</strong>
-不是。短信验证码的核心风险是轰炸和成本，不是识别；图形验证码的核心风险是识别和复用。两者要分开限流。</p><h2 id=小结>小结</h2><p>验证码的价值不在“难识别”，在<strong>一次性、绑会话、有频控</strong>这三条工程实现。判断一套验证码有没有用，先跑删字段、重复用、跨会话这三步；都过了，再去谈识别成本。</p><p>出了洞不可怕，可怕的是修的时候只换了一张更花的图。</p><p>延伸阅读：<a class=link href=/p/login-page-security-testing/>登录窗口怎么测</a> · <a class=link href=/p/business-logic-vulnerabilities/>业务逻辑漏洞实战</a> · <a class=link href=/p/input-field-security-testing/>输入框怎么测</a> · <a class=link href=/p/authorized-pentest-workflow/>一次授权渗透测试的完整流程</a></p></div><footer class=art__foot><div class=art__meta2><span class=art__meta2-k>难度</span><span class="badge diff-3">实战</span></div><div class=art__lic><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
+不是。短信验证码的核心风险是轰炸和成本，不是识别；图形验证码的核心风险是识别和复用。两者要分开限流。</p><h2 id=小结>小结</h2><p>验证码的价值不在“难识别”，在<strong>一次性、绑会话、有频控</strong>这三条工程实现。判断一套验证码有没有用，先跑删字段、重复用、跨会话这三步；都过了，再去谈识别成本。</p><p>出了洞不可怕，可怕的是修的时候只换了一张更花的图。</p><h2 id=实测四种失效方式一次全打出来>实测：四种失效方式，一次全打出来</h2><p>写一个"看起来有验证码"的登录接口，四种典型缺陷各留一个，然后逐个验证。</p><p><strong>① 验证码明文回显在响应里：</strong></p><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>$ curl &#34;http://127.0.0.1:8102/captcha&#34;
+</span></span><span class=line><span class=cl>captcha=9734</span></span></code></pre></div></figure><p><strong>服务端把答案直接给了回来。</strong> 只要有这一步，后面所有"识别"都不需要——<strong>直接读响应、再回填就行。</strong></p><p><strong>② 空值绕过——不传 captcha 参数直接过：</strong></p><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>$ curl -X POST &#34;http://127.0.0.1:8102/login&#34; -d &#34;user=admin&amp;pass=x&amp;captcha=&#34;
+</span></span><span class=line><span class=cl>login ok (empty captcha)</span></span></code></pre></div></figure><p><strong>因为后端写的是"如果传了验证码就校验"，没传就跳过。</strong> 删除参数比破解验证码容易得多，<strong>这是出现频率最高的一种。</strong></p><p><strong>③ 正确验证码正常通过（对照组）：</strong></p><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>$ curl -X POST &#34;http://127.0.0.1:8102/login&#34; -d &#34;user=admin&amp;pass=x&amp;captcha=9734&#34;
+</span></span><span class=line><span class=cl>login ok (captcha match)</span></span></code></pre></div></figure><p><strong>④ 同一个验证码可以无限复用——不是一次性的：</strong></p><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>$ curl -X POST &#34;...&amp;captcha=9734&#34;   → login ok (captcha match)
+</span></span><span class=line><span class=cl>$ curl -X POST &#34;...&amp;captcha=9734&#34;   → login ok (captcha match)</span></span></code></pre></div></figure><p><strong>校验通过了却不过期</strong>，等于一次识别、永久可用。<strong>这一条配合字典爆破，验证码就完全失效了。</strong></p><p><strong>⑤ 错误验证码被正确拒绝（证明校验逻辑本身在跑）：</strong></p><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>$ curl -X POST &#34;...&amp;captcha=0000&#34;
+</span></span><span class=line><span class=cl>login failed        [401]</span></span></code></pre></div></figure><p><strong>这条对照组很重要</strong>：它说明校验不是"完全没生效"，而是"生效了但有绕过口"——<strong>修法完全不同</strong>（前者是没实现，后者是实现有缺陷）。</p><p><strong>四条判据合起来：</strong></p><div class=table-wrap><table><thead><tr><th>现象</th><th>缺陷</th><th>修法</th></tr></thead><tbody><tr><td>验证码出现在响应里</td><td>答案泄露</td><td><strong>只发图片，答案只存服务端</strong></td></tr><tr><td>空值/缺参数直接过</td><td>校验可跳过</td><td>参数缺失 = 校验失败，不允许"跳过"</td></tr><tr><td>同一码可复用</td><td>非一次性</td><td><strong>校验成功立刻作废</strong>（一次性 token）</td></tr><tr><td>错误码被拒绝</td><td>正常</td><td>——</td></tr></tbody></table></div><p><strong>测试顺序建议</strong>：先做②（删参数），再做④（重放），最后才考虑识别。<strong>这两步都是零成本，命中率却最高。</strong></p><p>延伸阅读：<a class=link href=/p/login-page-security-testing/>登录窗口怎么测</a> · <a class=link href=/p/business-logic-vulnerabilities/>业务逻辑漏洞实战</a> · <a class=link href=/p/input-field-security-testing/>输入框怎么测</a> · <a class=link href=/p/authorized-pentest-workflow/>一次授权渗透测试的完整流程</a></p></div><footer class=art__foot><div class=art__meta2><span class=art__meta2-k>难度</span><span class="badge diff-3">实战</span></div><div class=art__lic><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
 <span>本站内容仅用于授权测试环境下的安全学习。转载需署名作者并注明出处。</span></div><nav class=art__nav aria-label=前后篇><a class=navcard href=/p/ai-model-supply-chain-poisoning/><span class=navcard__d>前一篇</span>
 <span class=navcard__t>模型供应链：权重投毒、近似包与加密勒索</span>
 </a><a class="navcard navcard--next" href=/p/origin-ip-discovery-behind-cdn/><span class=navcard__d>后一篇</span>
@@ -92,7 +100,7 @@
 </a><a class=navcard href=/p/business-logic-vulnerabilities/><span class=navcard__d>漏洞</span>
 <span class=navcard__t>业务逻辑漏洞：六个最容易出事的点</span>
 </a><a class=navcard href=/p/rce-code-execution-vs-command-execution/><span class=navcard__d>漏洞</span>
-<span class=navcard__t>代码执行与命令执行（RCE）：区别、入口与检测</span></a></nav></section></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>13</span></p><nav class=toc__list><a class=toc__link href=#%e4%b8%80%e5%85%88%e8%b7%91%e4%b8%89%e4%b8%aa%e5%9f%ba%e7%ba%bf%e6%b5%8b%e8%af%95 data-toc-target=一先跑三个基线测试 aria-current=true><span class=toc__no>01</span>
+<span class=navcard__t>代码执行与命令执行（RCE）：区别、入口与检测</span></a></nav></section></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>14</span></p><nav class=toc__list><a class=toc__link href=#%e4%b8%80%e5%85%88%e8%b7%91%e4%b8%89%e4%b8%aa%e5%9f%ba%e7%ba%bf%e6%b5%8b%e8%af%95 data-toc-target=一先跑三个基线测试 aria-current=true><span class=toc__no>01</span>
 <span class=toc__txt>一、先跑三个基线测试</span>
 </a><a class=toc__link href=#%e4%ba%8c%e5%85%ad%e7%a7%8d%e5%a4%b1%e6%95%88%e6%96%b9%e5%bc%8f data-toc-target=二六种失效方式><span class=toc__no>02</span>
 <span class=toc__txt>二、六种失效方式</span>
@@ -104,19 +112,21 @@
 <span class=toc__txt>常见问题</span>
 </a><a class=toc__link href=#%e5%b0%8f%e7%bb%93 data-toc-target=小结><span class=toc__no>06</span>
 <span class=toc__txt>小结</span>
-</a><a class="toc__link toc__link--h3" href=#-%e4%b8%87%e8%83%bd%e7%a0%81%e4%b8%8e%e6%b5%8b%e8%af%95%e7%a0%81 data-toc-target=-万能码与测试码><span class=toc__no>07</span>
+</a><a class=toc__link href=#%e5%ae%9e%e6%b5%8b%e5%9b%9b%e7%a7%8d%e5%a4%b1%e6%95%88%e6%96%b9%e5%bc%8f%e4%b8%80%e6%ac%a1%e5%85%a8%e6%89%93%e5%87%ba%e6%9d%a5 data-toc-target=实测四种失效方式一次全打出来><span class=toc__no>07</span>
+<span class=toc__txt>实测：四种失效方式，一次全打出来</span>
+</a><a class="toc__link toc__link--h3" href=#-%e4%b8%87%e8%83%bd%e7%a0%81%e4%b8%8e%e6%b5%8b%e8%af%95%e7%a0%81 data-toc-target=-万能码与测试码><span class=toc__no>08</span>
 <span class=toc__txt>⑥ 万能码与测试码</span>
-</a><a class="toc__link toc__link--h3" href=#-%e4%b8%8d%e7%bb%91%e4%bc%9a%e8%af%9d data-toc-target=-不绑会话><span class=toc__no>08</span>
+</a><a class="toc__link toc__link--h3" href=#-%e4%b8%8d%e7%bb%91%e4%bc%9a%e8%af%9d data-toc-target=-不绑会话><span class=toc__no>09</span>
 <span class=toc__txt>③ 不绑会话</span>
-</a><a class="toc__link toc__link--h3" href=#-%e5%89%8d%e7%ab%af%e7%94%9f%e6%88%90%e6%88%96%e5%93%8d%e5%ba%94%e5%9b%9e%e6%98%be data-toc-target=-前端生成或响应回显><span class=toc__no>09</span>
+</a><a class="toc__link toc__link--h3" href=#-%e5%89%8d%e7%ab%af%e7%94%9f%e6%88%90%e6%88%96%e5%93%8d%e5%ba%94%e5%9b%9e%e6%98%be data-toc-target=-前端生成或响应回显><span class=toc__no>10</span>
 <span class=toc__txt>④ 前端生成或响应回显</span>
-</a><a class="toc__link toc__link--h3" href=#-%e5%8f%af%e5%a4%8d%e7%94%a8 data-toc-target=-可复用><span class=toc__no>10</span>
+</a><a class="toc__link toc__link--h3" href=#-%e5%8f%af%e5%a4%8d%e7%94%a8 data-toc-target=-可复用><span class=toc__no>11</span>
 <span class=toc__txt>② 可复用</span>
-</a><a class="toc__link toc__link--h3" href=#-%e5%8f%af%e8%af%86%e5%88%ab data-toc-target=-可识别><span class=toc__no>11</span>
+</a><a class="toc__link toc__link--h3" href=#-%e5%8f%af%e8%af%86%e5%88%ab data-toc-target=-可识别><span class=toc__no>12</span>
 <span class=toc__txt>⑤ 可识别</span>
-</a><a class="toc__link toc__link--h3" href=#-%e6%9c%8d%e5%8a%a1%e7%ab%af%e4%b8%8d%e6%a0%a1%e9%aa%8c data-toc-target=-服务端不校验><span class=toc__no>12</span>
+</a><a class="toc__link toc__link--h3" href=#-%e6%9c%8d%e5%8a%a1%e7%ab%af%e4%b8%8d%e6%a0%a1%e9%aa%8c data-toc-target=-服务端不校验><span class=toc__no>13</span>
 <span class=toc__txt>① 服务端不校验</span>
-</a><a class="toc__link toc__link--h3" href=#%e6%b5%8b%e8%af%95%e5%87%86%e5%a4%87 data-toc-target=测试准备><span class=toc__no>13</span>
+</a><a class="toc__link toc__link--h3" href=#%e6%b5%8b%e8%af%95%e5%87%86%e5%a4%87 data-toc-target=测试准备><span class=toc__no>14</span>
 <span class=toc__txt>测试准备</span></a></nav></aside></div><footer class=foot><div class=foot__flow aria-hidden=true><span class=foot__flow-line></span></div><div class=foot__in><div class=foot__row><div class=foot__brand><img class=foot__av src=/img/avatar_hu_14e84bd5e4565321.jpg width=36 height=36 alt><div class=foot__brandtxt><p class=foot__n>SoulJian</p><p class=foot__quote>人生所有的痛苦，皆来自于我执</p></div></div><nav class=foot__nav aria-label=页脚导航><a class=foot__link href=/notes/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7A2 2 0 005 5v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/></svg>
 <span>笔记</span>
 </a><a class=foot__link href=/work/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
