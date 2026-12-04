@@ -7619,7 +7619,7 @@ $ ls -l /usr/local/tomcat/webapps/ROOT/2.jsp
 - URL: https://www.souljian.cn/p/elk-log-platform-setup/
 - 分类: 安全服务
 - 标签: ELK、日志、Elasticsearch、Kibana
-- 发布: 2026-11-28 / 更新: 2026-11-28
+- 发布: 2026-11-28 / 更新: 2026-12-04
 - 摘要: 用 Elasticsearch + Logstash + Kibana 把安全日志收起来的最小可用方案，以及最容易卡住的三个点。
 
 
@@ -7680,6 +7680,174 @@ destination.ip:* and not destination.ip:(10.0.0.0/8 or 192.168.0.0/16)     # 外
 
 > 工具出处：[Elastic 官方下载](https://www.elastic.co/downloads) · [Sysmon](https://learn.microsoft.com/sysinternals/downloads/sysmon)
 
+## 实测：ES + Kibana 两个容器，三条日志，三种查询
+
+**ELK 有四件套（Elasticsearch / Logstash / Kibana / Beats），这次只起前两个——先把"存得进、查得出"跑通，Logstash 与 Filebeat 属于"怎么把日志送进来"，可以用更轻的方式替代。**
+
+### 一、两个容器和两个必须压的参数
+
+```bash
+# Elasticsearch
+docker run -d --name es-lab -p 9200:9200 \
+  -e discovery.type=single-node -e xpack.security.enabled=false \
+  -e ES_JAVA_OPTS="-Xms512m -Xmx512m" \
+  docker.elastic.co/elasticsearch/elasticsearch:8.15.0
+
+# Kibana
+docker run -d --name kib-lab -p 5601:5601 \
+  -e ELASTICSEARCH_HOSTS=http://172.17.0.1:9200 \
+  -e NODE_OPTIONS="--max-old-space-size=512" \
+  docker.elastic.co/kibana/kibana:8.15.0
+```
+
+**三个参数是压着内存给的，原因直接看机器：**
+
+```text
+内存：total 7957 MB, available 2386 MB
+```
+
+**8G 的虚拟机，ES 默认 heap 会要到一半内存，Kibana 是 Node 进程也要几百兆——不压就 OOM。**
+
+| 参数 | 作用 |
+|---|---|
+| `discovery.type=single-node` | 单节点，跳过选主 |
+| `xpack.security.enabled=false` | **关掉 8.x 默认开启的 TLS+账号密码**（否则 curl 全是 401） |
+| `ES_JAVA_OPTS=-Xms512m -Xmx512m` | 固定堆大小，避免动态扩张 |
+| `ELASTICSEARCH_HOSTS=http://172.17.0.1:9200` | **Kibana 在容器里，`localhost` 是它自己** |
+
+### 二、ES 就绪的判据
+
+```text
+=== 1) 集群信息 ===
+ name: 65ff87bcdc61 | version: 8.15.0
+ cluster: docker-cluster | tagline: You Know, for Search
+
+=== 2) 集群健康 ===
+ status: green | nodes: 1
+```
+
+**`status: green` 才是"可用"**——`yellow` 表示主分片就绪但从分片未分配（单节点常见），**`red` 才是不可用。**
+
+**判据：`_cluster/health` 的 `status` 字段 + `number_of_nodes`。**
+
+### 三、建索引：mapping 决定后面怎么查
+
+```json
+{
+  "mappings": {
+    "properties": {
+      "ts":    {"type": "date"},
+      "level": {"type": "keyword"},
+      "msg":   {"type": "text"}
+    }
+  }
+}
+```
+
+**`keyword` 和 `text` 的区别，是这篇最重要的知识点：**
+
+| 类型 | 是否分词 | 适合 |
+|---|---|---|
+| **`keyword`** | 不分词，整串存 | 状态码、日志级别、用户名（**要精确匹配**） |
+| **`text`** | 分词（按空格/标点切开） | 日志正文、报错消息（**要全文检索**） |
+
+```text
+建索引: 200
+写入1: 201
+写入2: 201
+写入3: 201
+```
+
+**`201` 是"新建文档成功"**——ES 的写接口对新建返回 201，对覆盖返回 200。
+
+### 四、查询：三种组合，三种结果
+
+**① `term` 查 `keyword` 字段（正确用法）**
+
+```text
+$ {"query":{"term":{"level":"error"}}}
+total: 3
+  - failed login from 10.0.0.1
+  - failed login from 10.0.0.2
+  - failed login from 10.0.0.3
+```
+
+**② `term` 查 `text` 字段（错误用法）**
+
+```text
+$ {"query":{"term":{"msg":"failed login"}}}
+命中: 0
+```
+
+**为什么 0：`text` 字段被拆成了 `failed` 和 `login` 两个词，`term` 不做分词，拿整串 `"failed login"` 去比对单个词，永远比不上。**
+
+**③ `match` 查 `text` 字段（全文检索）**
+
+```text
+$ {"query":{"match":{"msg":"failed login"}}}
+命中: 3
+```
+
+**`match` 会先对查询词做同样的分词，再逐个匹配——所以能中。**
+
+**④ `match` 查 `keyword` 字段**
+
+```text
+$ {"query":{"match":{"level":"error"}}}
+命中: 3
+```
+
+**能中，但这是"碰巧"**：`match` 对 `keyword` 字段会退化成精确匹配，**值一致就命中；一旦查询串大小写/空格不同就是 0。**
+
+### 五、一张表记住怎么选
+
+| 字段类型 | 该用 | 不该用 | 结果 |
+|---|---|---|---|
+| `keyword` | `term` | `match`（能中但不稳） | 精确命中 |
+| `text` | `match` | **`term`** | term 会 0 命中 |
+
+**"查不到数据"的第一嫌疑不是 ES 坏了，是 `term` 用在了 `text` 字段上。** 这次实测的 0 命中就是活例子。
+
+### 六、Kibana 就绪的判据
+
+```text
+--- 最终状态 ---
+ level: available | summary: All services and plugins are available
+--- 容器状态 ---
+Up 2 minutes
+[INFO][status] Kibana is now available
+```
+
+**Kibana 的启动比 ES 慢得多（这次两分多钟），`/api/status` 的 `level: available` 是唯一可靠判据**——**端口 5601 通了不代表 Kibana 起来了，它会在插件加载完之前一直回 503。**
+
+### 七、三个坑
+
+| 坑 | 现象 | 原因 |
+|---|---|---|
+| **Kibana 里 `ELASTICSEARCH_HOSTS` 写 `localhost`** | Kibana 起不来，日志报连接被拒 | 容器里的 `localhost` 是它自己 |
+| **8.x 没关 security** | 所有 curl 401 | 默认开 TLS + 账号 |
+| **`term` 查 `text`** | 明明写了数据却 0 命中 | 分词不一致 |
+
+### 八、还差什么（如实标注）
+
+| 组件 | 状态 |
+|---|---|
+| **Elasticsearch 8.15.0** | ✅ 实测：green / 写入 / 三种查询 |
+| **Kibana 8.15.0** | ✅ 实测：`level: available` |
+| **Logstash** | ❌ 未起（JVM 又要一份内存，8G 机器扛不住三个 JVM） |
+| **Filebeat** | ❌ 未起（同上） |
+
+**替代方案**：**"把日志送进来"这一步不一定要 Logstash**——`curl -X POST .../_doc` 直接写、或者用一个小脚本读文件循环写入，就是最小的采集链路。Logstash 的价值在"解析 + 富化"，不是"搬运"。
+
+### 九、判据汇总
+
+| 观察 | 结论 |
+|---|---|
+| `_cluster/health` → `green` | ES 可用 |
+| `yellow` | 单节点从分片未分配，可接受 |
+| `_search` 的 `hits.total.value` | 查询命中数 |
+| `term` 命中 0 但 `match` 命中 3 | **字段类型用错了** |
+| Kibana `level: available` | 展示层可用 |
 
 ---
 ## HFish 蜜罐搭建：从一条 docker 命令到第一条告警
