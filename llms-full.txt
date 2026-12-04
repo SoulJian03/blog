@@ -24513,7 +24513,7 @@ ms-wbt-server         3389/tcp
 - URL: https://www.souljian.cn/p/code-audit-entry-point-dataflow/
 - 分类: 安全服务
 - 标签: 代码审计、静态分析、Web安全、入门
-- 发布: 2026-08-29 / 更新: 2026-11-29
+- 发布: 2026-08-29 / 更新: 2026-12-04
 - 摘要: 代码审计怎么入门：从外部可控输入出发，顺着数据流找危险函数，PHP 与 Java 两套 sink 清单与工具选择。不要从第一行读到最后一行。
 
 
@@ -24583,6 +24583,165 @@ ms-wbt-server         3389/tcp
 
 延伸阅读：[Docker 与 K8s 的暴露面](https://www.souljian.cn/p/docker-k8s-exposure-2375-10250/)
 
+## 实测：六个入口、四个 sink，工具只报出三个
+
+**靶子是我自己写的六个 PHP 文件，我很清楚里面有几个洞——正好用来验证"工具能扫出多少"。**
+
+### 一、第一步永远是找入口：超全局变量
+
+```bash
+grep -nE '\$_(GET|POST|REQUEST|COOKIE|FILES|SERVER)\[' *.php
+```
+
+```text
+api.php:3       $id = (int)($_GET['id'] ?? 1);
+include.php:3   $page = $_GET['page'] ?? 'home';
+profile.php:6   $email = $_POST['email'] ?? '';
+redis.php:5     $url = $_GET['url'] ?? '';
+unser.php:13    $d = $_GET['d'] ?? '';
+view.php:3      $q = $_GET['q'] ?? '';
+```
+
+**六个入口，一个文件一个。**
+
+**这一步的意义不是"找到漏洞"，是"划出攻击面"**——**后面所有分析都围绕这六条线展开，别的文件可以先不看。**
+
+### 二、第二步找 sink：危险函数
+
+```bash
+grep -nE '\b(include|require|unserialize|curl_exec|file_put_contents|eval|system|exec)\s*\(' *.php
+```
+
+```text
+include.php:4   include($page);
+redis.php:9     $r = curl_exec($ch);
+unser.php:6     file_put_contents($this->file, $this->msg . "\n", FILE_APPEND);
+unser.php:11    $o = @unserialize($d);
+```
+
+**四个 sink，其中 `file_put_contents` 在类的魔术方法里（`__destruct`），这是最容易漏的一类——它不在请求处理路径上，只在对象销毁时触发。**
+
+### 三、第三步：把入口和 sink 连起来（这才是"数据流"）
+
+**`grep` 只能给出两个独立的集合。要判断危险，必须看"入口的数据有没有流到 sink"。**
+
+**semgrep 的 `mode: taint` 就是干这个的：**
+
+```yaml
+rules:
+  - id: lab-taint-lfi
+    mode: taint
+    languages: [php]
+    pattern-sources:
+      - pattern: $_GET[...]
+      - pattern: $_POST[...]
+    pattern-sinks:
+      - pattern: include(...)
+      - pattern: require(...)
+  - id: lab-taint-ssrf
+    mode: taint
+    pattern-sources:
+      - pattern: $_GET[...]
+    pattern-sinks:
+      - pattern: curl_init(...)
+```
+
+```text
+/src/include.php
+   ❯❯❱ lab-taint-lfi          ❰❰ Blocking ❱❱
+    /src/redis.php
+   ❯❯❱ lab-taint-ssrf         ❰❰ Blocking ❱❱
+ Findings: 2 (2 blocking)
+```
+
+**两条都报出来了，而且指到了具体文件。**
+
+### 四、对照组：不用 taint 的规则，一条也报不出来
+
+**我先写了一版"普通 pattern"规则（`pattern: include($X)` + `pattern-inside: $X = $_GET[...]`）：**
+
+```text
+Scanning 7 files with 2 php rules.
+Findings: 0 (0 blocking)
+Ran 2 rules on 7 files: 0 findings.
+```
+
+**0 条。**
+
+**原因很具体**：源码是
+
+```php
+$page = $_GET['page'] ?? 'home';
+include($page);
+```
+
+**`?? 'home'` 这个空合并运算符让 `$X = $_GET[...]` 这条 pattern 匹配不上**——**赋值语句的形状变了，静态规则就失效了。**
+
+**判据：写规则时"变量赋值"不能当成固定形状；要么用 taint 模式，要么把 `??`、强制转换、函数包装都写进 pattern。**
+
+### 五、内置规则：只报出 1 条
+
+```bash
+semgrep scan --config auto /src
+```
+
+```text
+┌────────────────┐
+│ 1 Code Finding │
+└────────────────┘
+    /src/unser.php
+    ❯❱ php.lang.security.unserialize-use.unserialize-use
+          Calling `unserialize()` with user input ... can lead to arbitrary code execution.
+```
+
+**只有 `unserialize` 这条被内置规则抓到。**
+
+### 六、把三组结果对一遍
+
+**这个靶子我确知有 6 个洞：LFI、IDOR、XSS、CSRF、反序列化、SSRF。**
+
+| 手段 | 报出 | 命中率 | 漏掉的原因 |
+|---|---|---|---|
+| **内置规则（auto）** | 1（反序列化） | 1/6 | 不认识"变量间接"和"业务逻辑" |
+| **普通 pattern 规则** | 0 | 0/6 | `??` 让赋值形状不匹配 |
+| **taint 规则（自定义）** | 2（LFI、SSRF） | 2/6 | 需要人告诉它 source 和 sink 是什么 |
+| **人工读代码** | 6 | 6/6 | —— |
+
+**合并工具结果后是 3/6，剩下 IDOR、XSS、CSRF 三个，工具一条都报不出来。**
+
+**为什么：**
+
+| 漏洞 | 为什么工具抓不到 |
+|---|---|
+| **IDOR** | `api.php?id=3` 语法完全合法，缺的是"授权判断"，不是"数据流" |
+| **XSS** | `echo "<div>Hello, $q</div>"` 是正常字符串拼接，缺的是"输出编码"这个约定 |
+| **CSRF** | 请求本身没有任何异常，缺的是 token 这个"设计" |
+
+**结论：静态分析擅长"污点从 A 流到 B"，不擅长"该有的检查没写"。**
+
+### 七、所以真实审计的顺序是
+
+```text
+1. grep 超全局变量   → 划攻击面（本次 6 个文件 6 个入口）
+2. grep 危险函数     → 列候选 sink（本次 4 个）
+3. taint 规则        → 自动连源到汇（本次报 2 条）
+4. 人工读这三个集合  → 补"缺失的判断"（本次补 3 条）
+5. 动态验证          → 真正打一遍（前一篇的六个实测）
+```
+
+**第 4 步不可省**：**工具输出的是"可疑点清单"，不是"漏洞清单"。**
+
+### 八、判据汇总
+
+| 现象 | 结论 |
+|---|---|
+| `grep` 出 6 个入口 | 攻击面确定，后续只看这 6 条线 |
+| `taint` 报 2 条 | 有两条完整数据流（LFI、SSRF） |
+| 普通 pattern 报 0 条 | **不是没漏洞，是规则形状不匹配** |
+| 内置规则 1 条 | 只覆盖"模式明显"的那类 |
+| 工具 3 / 人工 6 | 逻辑类漏洞必须人工 |
+
+**最后一行是全篇的重点**：**工具报 1 条不等于只有 1 个漏洞；工具报 0 条更不等于安全。**
 
 ---
 ## 代码执行与命令执行（RCE）：区别、入口与检测
