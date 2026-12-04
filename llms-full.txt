@@ -13625,6 +13625,123 @@ type = "socks5"
 - **「frp 只是运维工具」**：工具无善恶，它同时是最常见的隧道工具之一。
 - **「改了进程名就查不到」**：命令行参数、配置文件、网络行为都能暴露。
 
+## 实测：两条命令把内网 8084 搬到公网 18084
+
+**frp 0.58.1，服务端与客户端都跑在同一台 Kali 上（模拟"公网 VPS + 内网主机"）。**
+
+### ① 服务端：`frps.toml`
+
+```toml
+bindPort = 7000
+auth.method = "token"
+auth.token = "lab-token-2026"
+webServer.addr = "0.0.0.0"
+webServer.port = 7500
+```
+
+**三个端口分工要分清：**
+
+| 端口 | 作用 | 谁访问 |
+|---|---|---|
+| `7000` | **frpc 连进来的控制端口** | 内网主机 → VPS |
+| `7500` | Dashboard / API | 运维自己 |
+| 自定义 `remotePort` | 对外暴露的业务端口 | 外部用户 |
+
+```text
+$ ./frps -c frps.toml
+[I] [server/service.go:576] client login info: ip [127.0.0.1:33870] version [0.58.1]
+[I] [proxy/tcp.go:82] [web8084] tcp proxy listen port [18084]
+[I] [server/control.go:399] new proxy [web8084] type [tcp] success
+```
+
+**`tcp proxy listen port [18084]` 这行出现，说明映射已建立。**
+
+### ② 客户端：`frpc.toml`
+
+```toml
+serverAddr = "127.0.0.1"
+serverPort = 7000
+auth.method = "token"
+auth.token = "lab-token-2026"
+
+[[proxies]]
+name = "web8084"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 8084
+remotePort = 18084
+```
+
+```text
+[I] login to server success, get run id [98fa60d0a5931bf9]
+[I] proxy added: [web8084]
+[I] [web8084] start proxy success
+```
+
+**`start proxy success` 是客户端侧的成功判据**，比"进程还在"可靠。
+
+### ③ 验证：从隧道这一侧访问
+
+```text
+$ curl "http://127.0.0.1:18084/api.php?id=3"
+{"id":3,"name":"admin","role":"admin","email":"admin@lab.local","salary":30000}
+```
+
+**18084 是 frps 上的端口，它把流量转给了内网的 8084。链路通了。**
+
+**端口监听确认：**
+
+```text
+LISTEN *:7000    frps        ← 控制通道
+LISTEN *:7500    frps        ← dashboard
+LISTEN *:18084   frps        ← 业务映射
+```
+
+**注意 18084 是 `frps` 在监听，不是 `frpc`**——这是很多人搞混的地方：**对外端口开在服务端，客户端只主动外连。**
+
+### ④ 失败判据：token 不对会怎样
+
+```text
+$ ./frpc -c frpc_bad.toml
+login to the server failed: token in login doesn't match token from configuration.
+With loginFailExit enabled, no additional retries will be attempted
+```
+
+**这条错误信息直接点名了原因**，比"连接失败"有用得多。
+
+| 症状 | 原因 |
+|---|---|
+| `token in login doesn't match` | 两端 token 不一致 |
+| `connect to server error: dial tcp ... i/o timeout` | 7000 端口不通（防火墙/安全组） |
+| `port already used` | `remotePort` 被占用 |
+| 客户端连上但访问 18084 超时 | 服务端防火墙没放开 `remotePort` |
+
+**最后一条最容易被忽略**：**frps 连上了不代表能访问**，`remotePort` 还要在 VPS 安全组里放行。
+
+### ⑤ 版本兼容性（0.52 是个分水岭）
+
+```text
+0.51 及之前：.ini 配置 + [common] 段
+0.52 及之后：.toml/.yaml 配置 + 顶层字段
+```
+
+**这次用的是 0.58.1，纯 TOML。** 网上大量教程还是 `.ini` 写法，**直接套会报 `parse config error`。**
+
+**判据**：日志里出现 `parse config error: ... unknown field`，先看版本对不对。
+
+### ⑥ 隧道之外：安全视角
+
+**frp 是双刃剑——它既是运维工具，也是攻击者的常用通道。**
+
+| 检测点 | 特征 |
+|---|---|
+| **出站长连接** | 内网主机主动连外部 7000/7001 端口 |
+| **固定心跳** | frpc 默认 30s 心跳，流量极规律 |
+| **TLS 指纹** | frp 的 TLS 使用自签证书，JA3 可识别 |
+| **异常对外端口** | VPS 上突然监听 18084 这类高位端口 |
+
+**防守方要关注的是"内网主机主动外连 + 高位端口映射"这个组合**，而不是只看 7000 端口——**改个 `bindPort` 就绕过了。**
+
 延伸阅读：[SSH 隧道与内网代理](https://www.souljian.cn/p/ssh-tunnel-intranet-proxy-practice/) · [内网多级代理](https://www.souljian.cn/p/multi-hop-proxy-pivoting/) · [DNS 隧道](https://www.souljian.cn/p/dns-tunneling-iodine-dnscat2/) · [内网存活探测](https://www.souljian.cn/p/intranet-host-discovery-arp-icmp-tcp/)
 
 
