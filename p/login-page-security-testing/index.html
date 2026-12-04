@@ -13,25 +13,43 @@
 <span class=art__sep>·</span>
 <time datetime=2026-08-29>2026-08-29</time>
 <span class=art__sep>·</span>
-<span>5 分钟</span></div><h1 class=art__title>登录窗口怎么测：十个检查点与认证绕过判法</h1><p class=art__desc>登录框是渗透里最合法的入口。先摸清认证方式，再按十个检查点逐条判：默认口令、账号枚举、万能密码、注入、验证码、锁定机制、记住我、跳转、越权、密码重置。每条都给判法与修法。</p><div class=art__tags><a class=art__tag href=/tags/%E6%B8%97%E9%80%8F%E6%80%9D%E8%B7%AF/>渗透思路</a>
+<span>7 分钟</span></div><p class=art__verified><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+命令实测于 自建登录接口 · 枚举/时间差/无锁定 四项实测</p><h1 class=art__title>登录窗口怎么测：十个检查点与认证绕过判法</h1><p class=art__desc>登录框是渗透里最合法的入口。先摸清认证方式，再按十个检查点逐条判：默认口令、账号枚举、万能密码、注入、验证码、锁定机制、记住我、跳转、越权、密码重置。每条都给判法与修法。</p><div class=art__tags><a class=art__tag href=/tags/%E6%B8%97%E9%80%8F%E6%80%9D%E8%B7%AF/>渗透思路</a>
 <a class=art__tag href=/tags/%E7%99%BB%E5%BD%95%E6%A1%86/>登录框</a>
 <a class=art__tag href=/tags/%E8%AE%A4%E8%AF%81%E7%BB%95%E8%BF%87/>认证绕过</a>
 <a class=art__tag href=/tags/web%E5%AE%89%E5%85%A8/>Web安全</a>
 <a class=art__tag href=/tags/%E4%B8%9A%E5%8A%A1%E9%80%BB%E8%BE%91/>业务逻辑</a></div><details class=tocm><summary class=tocm__sum><span>本篇目录</span>
-<span class=tocm__n>7 节</span></summary><nav class=tocm__list><a class=tocm__link href=#%e4%b8%80%e5%85%88%e6%91%b8%e6%b8%85%e8%ae%a4%e8%af%81%e6%96%b9%e5%bc%8f><span class=tocm__no>01</span>
+<span class=tocm__n>8 节</span></summary><nav class=tocm__list><a class=tocm__link href=#%e4%b8%80%e5%85%88%e6%91%b8%e6%b8%85%e8%ae%a4%e8%af%81%e6%96%b9%e5%bc%8f><span class=tocm__no>01</span>
 <span>一、先摸清认证方式</span>
 </a><a class=tocm__link href=#%e4%ba%8c%e5%8d%81%e4%b8%aa%e6%a3%80%e6%9f%a5%e7%82%b9><span class=tocm__no>02</span>
 <span>二、十个检查点</span>
 </a><a class=tocm__link href=#%e4%b8%89%e9%80%90%e6%9d%a1%e5%88%a4%e6%b3%95><span class=tocm__no>03</span>
 <span>三、逐条判法</span>
-</a><a class=tocm__link href=#%e5%9b%9bjwt-%e4%b8%89%e4%b8%aa%e5%bf%ab%e9%80%9f%e6%a3%80%e6%9f%a5><span class=tocm__no>04</span>
+</a><a class=tocm__link href=#%e4%b8%89%e9%80%90%e6%9d%a1%e5%88%a4%e6%b3%95%e5%8e%9f%e6%a3%80%e6%9f%a5%e8%a1%a8><span class=tocm__no>04</span>
+<span>三、逐条判法（原检查表）</span>
+</a><a class=tocm__link href=#%e5%9b%9bjwt-%e4%b8%89%e4%b8%aa%e5%bf%ab%e9%80%9f%e6%a3%80%e6%9f%a5><span class=tocm__no>05</span>
 <span>四、JWT 三个快速检查</span>
-</a><a class=tocm__link href=#%e4%ba%94%e4%bf%ae%e5%a4%8d%e6%b8%85%e5%8d%95><span class=tocm__no>05</span>
+</a><a class=tocm__link href=#%e4%ba%94%e4%bf%ae%e5%a4%8d%e6%b8%85%e5%8d%95><span class=tocm__no>06</span>
 <span>五、修复清单</span>
-</a><a class=tocm__link href=#%e5%b8%b8%e8%a7%81%e9%97%ae%e9%a2%98><span class=tocm__no>06</span>
+</a><a class=tocm__link href=#%e5%b8%b8%e8%a7%81%e9%97%ae%e9%a2%98><span class=tocm__no>07</span>
 <span>常见问题</span>
-</a><a class=tocm__link href=#%e5%b0%8f%e7%bb%93><span class=tocm__no>07</span>
-<span>小结</span></a></nav></details><div class=prose id=prose><p><strong>只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。</strong></p><p>登录框是任何人都能合法发请求的地方，也是业务方最常自己写逻辑的地方。它同时暴露认证、会话、跳转三套逻辑，所以拿到一个站，先看登录框的投入产出比最高。</p><p>这篇按“先摸认证方式，再逐条检查”的顺序讲。验证码单独有一篇深挖，这里只给判法。</p><h2 id=一先摸清认证方式>一、先摸清认证方式</h2><p>不同认证方式，攻击面完全不同：</p><div class=table-wrap><table><thead><tr><th>方式</th><th>识别特征</th><th>重点看什么</th></tr></thead><tbody><tr><td>Session/Cookie</td><td>登录后下发 <code>JSESSIONID</code>、<code>PHPSESSID</code></td><td>Cookie 是否 HttpOnly、是否可预测</td></tr><tr><td>JWT</td><td>请求头 <code>Authorization: Bearer eyJ...</code></td><td>签名算法、密钥强度、是否校验签名</td></tr><tr><td>SSO/OAuth</td><td>跳转 <code>login.example.com</code>、<code>redirect_uri</code></td><td>回调地址白名单、state 校验</td></tr><tr><td>双因素</td><td>登录后要求短信/OTP</td><td>第二步是否可跳过、码是否可复用</td></tr></tbody></table></div><p>先抓一次完整登录，看请求和响应，别直接上字典。</p><h2 id=二十个检查点>二、十个检查点</h2><div class=table-wrap><table><thead><tr><th>#</th><th>检查点</th><th>怎么测</th><th>命中后的价值</th></tr></thead><tbody><tr><td>1</td><td>默认/弱口令</td><td>厂商默认账号、常见口令表小样本</td><td>直接进后台</td></tr><tr><td>2</td><td>账号枚举</td><td>正确/错误用户名返回差异</td><td>为爆破缩小范围</td></tr><tr><td>3</td><td>万能密码</td><td>口令位试 <code>' or 1=1--</code>、<code>admin'--</code></td><td>逻辑绕过或注入</td></tr><tr><td>4</td><td>参数注入</td><td>用户名/口令分别注入，看报错与延时</td><td>拖库</td></tr><tr><td>5</td><td>验证码</td><td>删字段、复用、跨会话</td><td>爆破前置被破</td></tr><tr><td>6</td><td>爆破与锁定</td><td>连错 5–10 次看锁定/延迟</td><td>无限爆破</td></tr><tr><td>7</td><td>记住我 / token</td><td>解 Cookie，看是否明文用户名、可预测</td><td>免密登录</td></tr><tr><td>8</td><td>登录后跳转</td><td>改 <code>redirect=</code>、<code>returnUrl=</code> 为外站</td><td>钓鱼、token 泄露</td></tr><tr><td>9</td><td>多角色越权</td><td>普通账号直接访问管理入口</td><td>垂直越权</td></tr><tr><td>10</td><td>密码重置/注册</td><td>改手机号、改用户 ID、重复用 token</td><td>账号接管</td></tr></tbody></table></div><h2 id=三逐条判法>三、逐条判法</h2><h3 id=-默认口令与弱口令>① 默认口令与弱口令</h3><p>先查厂商默认账号，再用小样本试常见口令。<strong>不要在生产环境跑大字典</strong>，这属于影响业务。</p><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=cl><span class=c1># 只做机制验证时，用 3–5 个常见口令即可</span>
+</a><a class=tocm__link href=#%e5%b0%8f%e7%bb%93><span class=tocm__no>08</span>
+<span>小结</span></a></nav></details><div class=prose id=prose><p><strong>只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。</strong></p><p>登录框是任何人都能合法发请求的地方，也是业务方最常自己写逻辑的地方。它同时暴露认证、会话、跳转三套逻辑，所以拿到一个站，先看登录框的投入产出比最高。</p><p>这篇按“先摸认证方式，再逐条检查”的顺序讲。验证码单独有一篇深挖，这里只给判法。</p><h2 id=一先摸清认证方式>一、先摸清认证方式</h2><p>不同认证方式，攻击面完全不同：</p><div class=table-wrap><table><thead><tr><th>方式</th><th>识别特征</th><th>重点看什么</th></tr></thead><tbody><tr><td>Session/Cookie</td><td>登录后下发 <code>JSESSIONID</code>、<code>PHPSESSID</code></td><td>Cookie 是否 HttpOnly、是否可预测</td></tr><tr><td>JWT</td><td>请求头 <code>Authorization: Bearer eyJ...</code></td><td>签名算法、密钥强度、是否校验签名</td></tr><tr><td>SSO/OAuth</td><td>跳转 <code>login.example.com</code>、<code>redirect_uri</code></td><td>回调地址白名单、state 校验</td></tr><tr><td>双因素</td><td>登录后要求短信/OTP</td><td>第二步是否可跳过、码是否可复用</td></tr></tbody></table></div><p>先抓一次完整登录，看请求和响应，别直接上字典。</p><h2 id=二十个检查点>二、十个检查点</h2><div class=table-wrap><table><thead><tr><th>#</th><th>检查点</th><th>怎么测</th><th>命中后的价值</th></tr></thead><tbody><tr><td>1</td><td>默认/弱口令</td><td>厂商默认账号、常见口令表小样本</td><td>直接进后台</td></tr><tr><td>2</td><td>账号枚举</td><td>正确/错误用户名返回差异</td><td>为爆破缩小范围</td></tr><tr><td>3</td><td>万能密码</td><td>口令位试 <code>' or 1=1--</code>、<code>admin'--</code></td><td>逻辑绕过或注入</td></tr><tr><td>4</td><td>参数注入</td><td>用户名/口令分别注入，看报错与延时</td><td>拖库</td></tr><tr><td>5</td><td>验证码</td><td>删字段、复用、跨会话</td><td>爆破前置被破</td></tr><tr><td>6</td><td>爆破与锁定</td><td>连错 5–10 次看锁定/延迟</td><td>无限爆破</td></tr><tr><td>7</td><td>记住我 / token</td><td>解 Cookie，看是否明文用户名、可预测</td><td>免密登录</td></tr><tr><td>8</td><td>登录后跳转</td><td>改 <code>redirect=</code>、<code>returnUrl=</code> 为外站</td><td>钓鱼、token 泄露</td></tr><tr><td>9</td><td>多角色越权</td><td>普通账号直接访问管理入口</td><td>垂直越权</td></tr><tr><td>10</td><td>密码重置/注册</td><td>改手机号、改用户 ID、重复用 token</td><td>账号接管</td></tr></tbody></table></div><h2 id=三逐条判法>三、逐条判法</h2><h3 id=实测一个看起来正常的登录接口四个问题>实测：一个"看起来正常"的登录接口，四个问题</h3><p>自己写一个最小登录接口（Python，用户存在与否走不同分支），然后按检查点逐条打。</p><p><strong>① 用户名枚举——响应文案直接泄露账号是否存在：</strong></p><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=ln>1</span><span class=cl>$ curl -X POST http://127.0.0.1:8098/login -d <span class=s2>&#34;user=admin&amp;pass=x&#34;</span>
+</span></span><span class=line><span class=ln>2</span><span class=cl><span class=o>{</span><span class=s2>&#34;msg&#34;</span>:<span class=s2>&#34;密码错误&#34;</span>,<span class=s2>&#34;ms&#34;</span>:67.8<span class=o>}</span>
+</span></span><span class=line><span class=ln>3</span><span class=cl>
+</span></span><span class=line><span class=ln>4</span><span class=cl>$ curl -X POST http://127.0.0.1:8098/login -d <span class=s2>&#34;user=root&amp;pass=x&#34;</span>
+</span></span><span class=line><span class=ln>5</span><span class=cl><span class=o>{</span><span class=s2>&#34;msg&#34;</span>:<span class=s2>&#34;用户不存在&#34;</span>,<span class=s2>&#34;ms&#34;</span>:0.0<span class=o>}</span>
+</span></span><span class=line><span class=ln>6</span><span class=cl>
+</span></span><span class=line><span class=ln>7</span><span class=cl>$ curl -X POST http://127.0.0.1:8098/login -d <span class=s2>&#34;user=nobody&amp;pass=x&#34;</span>
+</span></span><span class=line><span class=ln>8</span><span class=cl><span class=o>{</span><span class=s2>&#34;msg&#34;</span>:<span class=s2>&#34;用户不存在&#34;</span>,<span class=s2>&#34;ms&#34;</span>:0.0<span class=o>}</span></span></span></code></pre></div></figure><p><strong><code>密码错误</code> 和 <code>用户不存在</code> 是两句不同的话，等于告诉你 <code>admin</code> 是真实账号。</strong> 拿到这个之后，爆破只需要针对一个用户名，字典体积能小两个数量级。</p><p><strong>② 时间侧信道——即使文案统一，响应时间也会泄露：</strong></p><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=cl>$ curl -o /dev/null -w <span class=s2>&#34;%{time_total}s\n&#34;</span> -X POST http://127.0.0.1:8098/login -d <span class=s2>&#34;user=admin&amp;pass=x&#34;</span>
+</span></span><span class=line><span class=cl>0.051180s
+</span></span><span class=line><span class=cl>
+</span></span><span class=line><span class=cl>$ curl -o /dev/null -w <span class=s2>&#34;%{time_total}s\n&#34;</span> -X POST http://127.0.0.1:8098/login -d <span class=s2>&#34;user=ghost&amp;pass=x&#34;</span>
+</span></span><span class=line><span class=cl>0.000649s</span></span></code></pre></div></figure><p><strong>78 倍差距。</strong> 因为服务端对"存在的用户"才去算哈希，不存在的直接返回。</p><blockquote><p><strong>这条最容易被忽略</strong>：很多人把错误文案统一了就以为修好了，<strong>但时间差还在</strong>。要彻底修，<strong>不存在的用户也要走一遍同样的哈希计算</strong>（拿一个假密码去比）。</p></blockquote><p><strong>③ 正确密码确认，接口本身可用：</strong></p><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=cl>$ curl -X POST http://127.0.0.1:8098/login -d <span class=s2>&#34;user=admin&amp;pass=password&#34;</span>
+</span></span><span class=line><span class=cl><span class=o>{</span><span class=s2>&#34;msg&#34;</span>:<span class=s2>&#34;登录成功&#34;</span>,<span class=s2>&#34;ms&#34;</span>:50.6<span class=o>}</span></span></span></code></pre></div></figure><p><strong>④ 没有任何失败次数限制：</strong></p><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=cl>$ <span class=k>for</span> i in <span class=k>$(</span>seq <span class=m>1</span> 10<span class=k>)</span><span class=p>;</span> <span class=k>do</span> curl -s -o /dev/null -w <span class=s2>&#34;%{http_code} &#34;</span> -X POST <span class=se>\
+</span></span></span><span class=line><span class=cl>    http://127.0.0.1:8098/login -d <span class=s2>&#34;user=admin&amp;pass=wrong</span><span class=nv>$i</span><span class=s2>&#34;</span><span class=p>;</span> <span class=k>done</span>
+</span></span><span class=line><span class=cl><span class=m>401</span> <span class=m>401</span> <span class=m>401</span> <span class=m>401</span> <span class=m>401</span> <span class=m>401</span> <span class=m>401</span> <span class=m>401</span> <span class=m>401</span> <span class=m>401</span></span></span></code></pre></div></figure><p><strong>连打 10 次全部 401，没有一次变成 429 或账号锁定。</strong> 配合 hydra 就是无限次尝试：</p><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=cl>$ hydra -l admin -P rockyou.txt http://127.0.0.1:8098/login <span class=se>\
+</span></span></span><span class=line><span class=cl>    -s <span class=m>8098</span> <span class=s2>&#34;user=^USER^&amp;pass=^PASS^:F=用户不存在&#34;</span></span></span></code></pre></div></figure><p><strong><code>F=</code> 后面必须填"登录失败页面独有的字符串"</strong>。这里两种失败的文案不同（<code>用户不存在</code> / <code>密码错误</code>），<strong>没有一个能同时匹配两者</strong>，只能改用 <code>-s</code> 指定端口后靠状态码判断——<strong>这就是枚举漏洞的副作用：它让爆破脚本更难写准。</strong></p><p><strong>四个问题的修复优先级：</strong></p><div class=table-wrap><table><thead><tr><th>问题</th><th>危害</th><th>修法</th></tr></thead><tbody><tr><td>文案泄露账号存在</td><td>高（省掉 99% 字典）</td><td>统一返回"用户名或密码错误"</td></tr><tr><td>时间侧信道</td><td>中</td><td>不存在也走一次假哈希</td></tr><tr><td>无失败锁定</td><td>高</td><td>同账号 + 同 IP 双维度计数，5 次后加验证码/锁定</td></tr><tr><td>无验证码</td><td>中</td><td>高风险场景（管理后台）必须加</td></tr></tbody></table></div><p><strong>注意第三条和第四条要一起做</strong>：只加验证码不锁定，攻击者用 OCR 照样过；只锁定不加验证码，<strong>攻击者可以用别人的账号名把你锁死（拒绝服务）</strong>。</p><h2 id=三逐条判法原检查表>三、逐条判法（原检查表）</h2><h3 id=-默认口令与弱口令>① 默认口令与弱口令</h3><p>先查厂商默认账号，再用小样本试常见口令。<strong>不要在生产环境跑大字典</strong>，这属于影响业务。</p><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=cl><span class=c1># 只做机制验证时，用 3–5 个常见口令即可</span>
 </span></span><span class=line><span class=cl><span class=k>for</span> p in admin admin123 <span class=m>123456</span> password<span class=p>;</span> <span class=k>do</span>
 </span></span><span class=line><span class=cl>  curl -s -o /dev/null -w <span class=s2>&#34;%{http_code} %{time_total}\n&#34;</span> <span class=se>\
 </span></span></span><span class=line><span class=cl>    -d <span class=s2>&#34;username=admin&amp;password=</span><span class=nv>$p</span><span class=s2>&#34;</span> https://target.example.com/api/login
@@ -77,40 +95,44 @@
 </a><a class=navcard href=/p/code-audit-entry-point-dataflow/><span class=navcard__d>安全服务</span>
 <span class=navcard__t>代码审计入门：先找入口，再顺数据流</span>
 </a><a class=navcard href=/p/host-intrusion-investigation-guide/><span class=navcard__d>安全服务</span>
-<span class=navcard__t>Linux/Windows 入侵排查指南</span></a></nav></section></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>17</span></p><nav class=toc__list><a class=toc__link href=#%e4%b8%80%e5%85%88%e6%91%b8%e6%b8%85%e8%ae%a4%e8%af%81%e6%96%b9%e5%bc%8f data-toc-target=一先摸清认证方式 aria-current=true><span class=toc__no>01</span>
+<span class=navcard__t>Linux/Windows 入侵排查指南</span></a></nav></section></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>19</span></p><nav class=toc__list><a class=toc__link href=#%e4%b8%80%e5%85%88%e6%91%b8%e6%b8%85%e8%ae%a4%e8%af%81%e6%96%b9%e5%bc%8f data-toc-target=一先摸清认证方式 aria-current=true><span class=toc__no>01</span>
 <span class=toc__txt>一、先摸清认证方式</span>
 </a><a class=toc__link href=#%e4%ba%8c%e5%8d%81%e4%b8%aa%e6%a3%80%e6%9f%a5%e7%82%b9 data-toc-target=二十个检查点><span class=toc__no>02</span>
 <span class=toc__txt>二、十个检查点</span>
 </a><a class=toc__link href=#%e4%b8%89%e9%80%90%e6%9d%a1%e5%88%a4%e6%b3%95 data-toc-target=三逐条判法><span class=toc__no>03</span>
 <span class=toc__txt>三、逐条判法</span>
-</a><a class=toc__link href=#%e5%9b%9bjwt-%e4%b8%89%e4%b8%aa%e5%bf%ab%e9%80%9f%e6%a3%80%e6%9f%a5 data-toc-target=四jwt-三个快速检查><span class=toc__no>04</span>
+</a><a class=toc__link href=#%e4%b8%89%e9%80%90%e6%9d%a1%e5%88%a4%e6%b3%95%e5%8e%9f%e6%a3%80%e6%9f%a5%e8%a1%a8 data-toc-target=三逐条判法原检查表><span class=toc__no>04</span>
+<span class=toc__txt>三、逐条判法（原检查表）</span>
+</a><a class=toc__link href=#%e5%9b%9bjwt-%e4%b8%89%e4%b8%aa%e5%bf%ab%e9%80%9f%e6%a3%80%e6%9f%a5 data-toc-target=四jwt-三个快速检查><span class=toc__no>05</span>
 <span class=toc__txt>四、JWT 三个快速检查</span>
-</a><a class=toc__link href=#%e4%ba%94%e4%bf%ae%e5%a4%8d%e6%b8%85%e5%8d%95 data-toc-target=五修复清单><span class=toc__no>05</span>
+</a><a class=toc__link href=#%e4%ba%94%e4%bf%ae%e5%a4%8d%e6%b8%85%e5%8d%95 data-toc-target=五修复清单><span class=toc__no>06</span>
 <span class=toc__txt>五、修复清单</span>
-</a><a class=toc__link href=#%e5%b8%b8%e8%a7%81%e9%97%ae%e9%a2%98 data-toc-target=常见问题><span class=toc__no>06</span>
+</a><a class=toc__link href=#%e5%b8%b8%e8%a7%81%e9%97%ae%e9%a2%98 data-toc-target=常见问题><span class=toc__no>07</span>
 <span class=toc__txt>常见问题</span>
-</a><a class=toc__link href=#%e5%b0%8f%e7%bb%93 data-toc-target=小结><span class=toc__no>07</span>
+</a><a class=toc__link href=#%e5%b0%8f%e7%bb%93 data-toc-target=小结><span class=toc__no>08</span>
 <span class=toc__txt>小结</span>
-</a><a class="toc__link toc__link--h3" href=#-%e4%b8%87%e8%83%bd%e5%af%86%e7%a0%81 data-toc-target=-万能密码><span class=toc__no>08</span>
+</a><a class="toc__link toc__link--h3" href=#-%e4%b8%87%e8%83%bd%e5%af%86%e7%a0%81 data-toc-target=-万能密码><span class=toc__no>09</span>
 <span class=toc__txt>③ 万能密码</span>
-</a><a class="toc__link toc__link--h3" href=#-%e5%8f%82%e6%95%b0%e6%b3%a8%e5%85%a5 data-toc-target=-参数注入><span class=toc__no>09</span>
+</a><a class="toc__link toc__link--h3" href=#-%e5%8f%82%e6%95%b0%e6%b3%a8%e5%85%a5 data-toc-target=-参数注入><span class=toc__no>10</span>
 <span class=toc__txt>④ 参数注入</span>
-</a><a class="toc__link toc__link--h3" href=#-%e5%a4%9a%e8%a7%92%e8%89%b2%e8%b6%8a%e6%9d%83 data-toc-target=-多角色越权><span class=toc__no>10</span>
+</a><a class="toc__link toc__link--h3" href=#-%e5%a4%9a%e8%a7%92%e8%89%b2%e8%b6%8a%e6%9d%83 data-toc-target=-多角色越权><span class=toc__no>11</span>
 <span class=toc__txt>⑨ 多角色越权</span>
-</a><a class="toc__link toc__link--h3" href=#-%e5%af%86%e7%a0%81%e9%87%8d%e7%bd%ae%e4%b8%8e%e6%b3%a8%e5%86%8c data-toc-target=-密码重置与注册><span class=toc__no>11</span>
+</a><a class="toc__link toc__link--h3" href=#-%e5%af%86%e7%a0%81%e9%87%8d%e7%bd%ae%e4%b8%8e%e6%b3%a8%e5%86%8c data-toc-target=-密码重置与注册><span class=toc__no>12</span>
 <span class=toc__txt>⑩ 密码重置与注册</span>
-</a><a class="toc__link toc__link--h3" href=#-%e7%88%86%e7%a0%b4%e4%b8%8e%e9%94%81%e5%ae%9a data-toc-target=-爆破与锁定><span class=toc__no>12</span>
+</a><a class="toc__link toc__link--h3" href=#-%e7%88%86%e7%a0%b4%e4%b8%8e%e9%94%81%e5%ae%9a data-toc-target=-爆破与锁定><span class=toc__no>13</span>
 <span class=toc__txt>⑥ 爆破与锁定</span>
-</a><a class="toc__link toc__link--h3" href=#-%e7%99%bb%e5%bd%95%e5%90%8e%e8%b7%b3%e8%bd%ac data-toc-target=-登录后跳转><span class=toc__no>13</span>
+</a><a class="toc__link toc__link--h3" href=#-%e7%99%bb%e5%bd%95%e5%90%8e%e8%b7%b3%e8%bd%ac data-toc-target=-登录后跳转><span class=toc__no>14</span>
 <span class=toc__txt>⑧ 登录后跳转</span>
-</a><a class="toc__link toc__link--h3" href=#-%e8%ae%b0%e4%bd%8f%e6%88%91--token data-toc-target=-记住我--token><span class=toc__no>14</span>
+</a><a class="toc__link toc__link--h3" href=#-%e8%ae%b0%e4%bd%8f%e6%88%91--token data-toc-target=-记住我--token><span class=toc__no>15</span>
 <span class=toc__txt>⑦ 记住我 / token</span>
-</a><a class="toc__link toc__link--h3" href=#-%e8%b4%a6%e5%8f%b7%e6%9e%9a%e4%b8%be data-toc-target=-账号枚举><span class=toc__no>15</span>
+</a><a class="toc__link toc__link--h3" href=#-%e8%b4%a6%e5%8f%b7%e6%9e%9a%e4%b8%be data-toc-target=-账号枚举><span class=toc__no>16</span>
 <span class=toc__txt>② 账号枚举</span>
-</a><a class="toc__link toc__link--h3" href=#-%e9%aa%8c%e8%af%81%e7%a0%81 data-toc-target=-验证码><span class=toc__no>16</span>
+</a><a class="toc__link toc__link--h3" href=#-%e9%aa%8c%e8%af%81%e7%a0%81 data-toc-target=-验证码><span class=toc__no>17</span>
 <span class=toc__txt>⑤ 验证码</span>
-</a><a class="toc__link toc__link--h3" href=#-%e9%bb%98%e8%ae%a4%e5%8f%a3%e4%bb%a4%e4%b8%8e%e5%bc%b1%e5%8f%a3%e4%bb%a4 data-toc-target=-默认口令与弱口令><span class=toc__no>17</span>
-<span class=toc__txt>① 默认口令与弱口令</span></a></nav></aside></div><footer class=foot><div class=foot__flow aria-hidden=true><span class=foot__flow-line></span></div><div class=foot__in><div class=foot__row><div class=foot__brand><img class=foot__av src=/img/avatar_hu_14e84bd5e4565321.jpg width=36 height=36 alt><div class=foot__brandtxt><p class=foot__n>SoulJian</p><p class=foot__quote>人生所有的痛苦，皆来自于我执</p></div></div><nav class=foot__nav aria-label=页脚导航><a class=foot__link href=/notes/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7A2 2 0 005 5v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/></svg>
+</a><a class="toc__link toc__link--h3" href=#-%e9%bb%98%e8%ae%a4%e5%8f%a3%e4%bb%a4%e4%b8%8e%e5%bc%b1%e5%8f%a3%e4%bb%a4 data-toc-target=-默认口令与弱口令><span class=toc__no>18</span>
+<span class=toc__txt>① 默认口令与弱口令</span>
+</a><a class="toc__link toc__link--h3" href=#%e5%ae%9e%e6%b5%8b%e4%b8%80%e4%b8%aa%e7%9c%8b%e8%b5%b7%e6%9d%a5%e6%ad%a3%e5%b8%b8%e7%9a%84%e7%99%bb%e5%bd%95%e6%8e%a5%e5%8f%a3%e5%9b%9b%e4%b8%aa%e9%97%ae%e9%a2%98 data-toc-target=实测一个看起来正常的登录接口四个问题><span class=toc__no>19</span>
+<span class=toc__txt>实测：一个&amp;quot;看起来正常&amp;quot;的登录接口，四个问题</span></a></nav></aside></div><footer class=foot><div class=foot__flow aria-hidden=true><span class=foot__flow-line></span></div><div class=foot__in><div class=foot__row><div class=foot__brand><img class=foot__av src=/img/avatar_hu_14e84bd5e4565321.jpg width=36 height=36 alt><div class=foot__brandtxt><p class=foot__n>SoulJian</p><p class=foot__quote>人生所有的痛苦，皆来自于我执</p></div></div><nav class=foot__nav aria-label=页脚导航><a class=foot__link href=/notes/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7A2 2 0 005 5v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/></svg>
 <span>笔记</span>
 </a><a class=foot__link href=/work/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
 <span>作品</span>
