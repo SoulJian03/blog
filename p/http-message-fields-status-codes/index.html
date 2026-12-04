@@ -13,7 +13,8 @@
 <span class=art__sep>·</span>
 <time datetime=2026-08-29>2026-08-29</time>
 <span class=art__sep>·</span>
-<span>3 分钟</span></div><h1 class=art__title>HTTP 请求报文与响应报文：字段与状态码速查</h1><p class=art__desc>请求行、头、体与响应行、头、体逐行拆解，20 个高频头部字段的安全含义，以及最常撞到的 6 个状态码。抓包看一个请求，看到的就是一份"报文"：请求是"我要什么"，响应是"给你什么"。</p><div class=art__tags><a class=art__tag href=/tags/http/>HTTP</a>
+<span>5 分钟</span></div><p class=art__verified><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+命令实测于 HTTP/2 · curl 8.14.1 · Python http.server</p><h1 class=art__title>HTTP 请求报文与响应报文：字段与状态码速查</h1><p class=art__desc>请求行、头、体与响应行、头、体逐行拆解，20 个高频头部字段的安全含义，以及最常撞到的 6 个状态码。抓包看一个请求，看到的就是一份"报文"：请求是"我要什么"，响应是"给你什么"。</p><div class=art__tags><a class=art__tag href=/tags/http/>HTTP</a>
 <a class=art__tag href=/tags/%E8%AF%B7%E6%B1%82%E6%8A%A5%E6%96%87/>请求报文</a>
 <a class=art__tag href=/tags/%E5%93%8D%E5%BA%94%E6%8A%A5%E6%96%87/>响应报文</a>
 <a class=art__tag href=/tags/%E7%8A%B6%E6%80%81%E7%A0%81/>状态码</a>
@@ -45,7 +46,30 @@
 </span></span><span class=line><span class=cl>401 需要认证       —— 去掉 Cookie 仍返回 200，说明鉴权没做
 </span></span><span class=line><span class=cl>403 无权限         —— 改路径/改方法后 403 变 200，是绕过成功
 </span></span><span class=line><span class=cl>404 不存在         —— 枚举时用它区分有效路径（注意有的站返回 200 假页）
-</span></span><span class=line><span class=cl>500 服务端错误     —— 报错信息能读，就是信息泄露</span></span></code></pre></div></figure><h2 id=五读报文时的三个习惯>五、读报文时的三个习惯</h2><ol><li><strong>先看长度再看内容</strong>：<code>Content-Length</code> 与实际体长度不一致，往往说明被中间层改过或存在走私。</li><li><strong>比对两次请求</strong>：去掉 Cookie、改个参数、换个方法，看响应的差异在哪一行。差异点就是逻辑落点。</li><li><strong>看响应头不看页面</strong>：页面可能被前端改过，响应头是服务端原话。</li></ol><h2 id=小结>小结</h2><p>报文就三件事：<strong>方法决定动作、头部决定上下文、状态码决定结果</strong>。安全侧的所有判断都归结为一句话——&ldquo;这个响应，和这个请求，该不该匹配&rdquo;。不匹配的地方，就是洞。</p><p>延伸阅读：<a class=link href=/p/tls-handshake-certificate-reading/>TLS 握手与证书</a> · <a class=link href=/p/http-https-traffic-capture/>HTTP 与 HTTPS</a> · <a class=link href=/p/http-methods-idempotency/>HTTP 方法</a></p></div><footer class=art__foot><div class=art__meta2><span class=art__meta2-k>难度</span><span class="badge diff-2">原理</span></div><div class=art__lic><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
+</span></span><span class=line><span class=cl>500 服务端错误     —— 报错信息能读，就是信息泄露</span></span></code></pre></div></figure><h3 id=实测一条真实报文长什么样>实测：一条真实报文长什么样</h3><p><code>curl -sv</code> 会用 <code>></code> 标出你发出去的、<code>&lt;</code> 标出收到的：</p><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=ln> 1</span><span class=cl>&gt; GET / HTTP/2
+</span></span><span class=line><span class=ln> 2</span><span class=cl>&gt; Host: www.souljian.cn
+</span></span><span class=line><span class=ln> 3</span><span class=cl>&gt; User-Agent: curl/8.14.1
+</span></span><span class=line><span class=ln> 4</span><span class=cl>&gt; Accept: */*
+</span></span><span class=line><span class=ln> 5</span><span class=cl>&gt;
+</span></span><span class=line><span class=ln> 6</span><span class=cl>&lt; HTTP/2 200
+</span></span><span class=line><span class=ln> 7</span><span class=cl>&lt; date: Fri, 04 Dec 2026 01:59:04 GMT
+</span></span><span class=line><span class=ln> 8</span><span class=cl>&lt; content-type: text/html; charset=utf-8
+</span></span><span class=line><span class=ln> 9</span><span class=cl>&lt; cache-control: public, max-age=300, must-revalidate
+</span></span><span class=line><span class=ln>10</span><span class=cl>&lt; last-modified: Fri, 04 Dec 2026 01:52:30 GMT
+</span></span><span class=line><span class=ln>11</span><span class=cl>&lt; server: cloudflare
+</span></span><span class=line><span class=ln>12</span><span class=cl>&lt; strict-transport-security: max-age=63072000
+</span></span><span class=line><span class=ln>13</span><span class=cl>&lt; x-vercel-cache: HIT
+</span></span><span class=line><span class=ln>14</span><span class=cl>&lt; cf-cache-status: HIT
+</span></span><span class=line><span class=ln>15</span><span class=cl>&lt; vary: accept-encoding</span></span></code></pre></div></figure><p><strong>请求部分只有 4 行就结束了</strong>——<code>></code> 后面那个空行是头部结束标记，GET 没有请求体，所以到此为止。这就是"请求报文的第三段可以是空的"。</p><p><strong>响应里能直接读出的三件事</strong>：</p><ul><li><code>HTTP/2 200</code> —— 协议版本 + 状态码，在<strong>同一行</strong>里，不是分开的字段。</li><li><code>server: cloudflare</code> 与 <code>x-vercel-cache: HIT</code> —— 说明中间隔了两层，真正处理请求的是 Vercel，Cloudflare 在前面。<strong><code>server</code> 头说的是最外层，不一定是应用。</strong></li><li><code>strict-transport-security: max-age=63072000</code> —— HSTS，730 天。这条存在意味着<strong>浏览器之后两年内不会再用 http 访问这个域</strong>，测站时这点很重要。</li></ul><h3 id=501-和-405-不是一回事>501 和 405 不是一回事</h3><p>本地起一个 Python 静态服务，逐个方法打过去：</p><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=ln>1</span><span class=cl>$ <span class=k>for</span> m in GET HEAD POST PUT DELETE OPTIONS<span class=p>;</span> <span class=k>do</span>
+</span></span><span class=line><span class=ln>2</span><span class=cl>    <span class=nb>printf</span> <span class=s2>&#34;%-8s &#34;</span> <span class=nv>$m</span><span class=p>;</span> curl -s -o /dev/null -w <span class=s2>&#34;%{http_code}\n&#34;</span> -X <span class=nv>$m</span> http://127.0.0.1:8088/a.txt
+</span></span><span class=line><span class=ln>3</span><span class=cl>  <span class=k>done</span>
+</span></span><span class=line><span class=ln>4</span><span class=cl>GET      <span class=m>200</span>
+</span></span><span class=line><span class=ln>5</span><span class=cl>HEAD     <span class=m>200</span>
+</span></span><span class=line><span class=ln>6</span><span class=cl>POST     <span class=m>501</span>
+</span></span><span class=line><span class=ln>7</span><span class=cl>PUT      <span class=m>501</span>
+</span></span><span class=line><span class=ln>8</span><span class=cl>DELETE   <span class=m>501</span>
+</span></span><span class=line><span class=ln>9</span><span class=cl>OPTIONS  <span class=m>501</span></span></span></code></pre></div></figure><p><strong>全是 501，不是 405。</strong> 区别很关键：</p><div class=table-wrap><table><thead><tr><th>码</th><th>含义</th><th>说明什么</th></tr></thead><tbody><tr><td><code>405 Method Not Allowed</code></td><td>服务器<strong>认识</strong>这个方法，但<strong>不允许</strong>用于这个资源</td><td>支持该方法，是权限/策略问题</td></tr><tr><td><code>501 Not Implemented</code></td><td>服务器<strong>根本不认识/不实现</strong>这个方法</td><td>换个方法也没用</td></tr></tbody></table></div><p>看到 405 说明这条路是通的、只是被策略挡住，值得继续试别的路径或方法；看到 501 说明这个服务压根没实现，别浪费时间。<strong>把 501 当成"被拦了"去做绕过，是最常见的白费功夫。</strong></p><h3 id=options-返回-204-但不带-allow-头>OPTIONS 返回 204 但不带 Allow 头</h3><p>对真实站点打 OPTIONS：</p><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=cl>$ curl -s -o /dev/null -w <span class=s2>&#34;%{http_code}\n&#34;</span> -X OPTIONS https://www.souljian.cn/
+</span></span><span class=line><span class=cl><span class=m>204</span></span></span></code></pre></div></figure><p><strong>204 但响应里没有 <code>Allow</code> 头</strong>。<code>Allow</code> 本该告诉你能用哪些方法，而这里它由 Cloudflare 代答（204 是"我收到了，没啥好说的"），<strong>不代表源站真的支持所有方法</strong>。</p><p>所以：<strong>OPTIONS 的返回不能当作"这个站支持 PUT"的证据</strong>。要在授权前提下实际发一个试探请求看状态码，才作数。</p><h2 id=五读报文时的三个习惯>五、读报文时的三个习惯</h2><ol><li><strong>先看长度再看内容</strong>：<code>Content-Length</code> 与实际体长度不一致，往往说明被中间层改过或存在走私。</li><li><strong>比对两次请求</strong>：去掉 Cookie、改个参数、换个方法，看响应的差异在哪一行。差异点就是逻辑落点。</li><li><strong>看响应头不看页面</strong>：页面可能被前端改过，响应头是服务端原话。</li></ol><h2 id=小结>小结</h2><p>报文就三件事：<strong>方法决定动作、头部决定上下文、状态码决定结果</strong>。安全侧的所有判断都归结为一句话——&ldquo;这个响应，和这个请求，该不该匹配&rdquo;。不匹配的地方，就是洞。</p><p>延伸阅读：<a class=link href=/p/tls-handshake-certificate-reading/>TLS 握手与证书</a> · <a class=link href=/p/http-https-traffic-capture/>HTTP 与 HTTPS</a> · <a class=link href=/p/http-methods-idempotency/>HTTP 方法</a></p></div><footer class=art__foot><div class=art__meta2><span class=art__meta2-k>难度</span><span class="badge diff-2">原理</span></div><div class=art__lic><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
 <span>本站内容仅用于授权测试环境下的安全学习。转载需署名作者并注明出处。</span></div><p class=art__lastmod>最后更新于 2026-11-28 16:00</p><nav class=art__nav aria-label=前后篇><a class=navcard href=/p/http-https-traffic-capture/><span class=navcard__d>前一篇</span>
 <span class=navcard__t>HTTP 与 HTTPS：抓包能看到什么，看不到什么</span>
 </a><a class="navcard navcard--next" href=/p/http-caching-cache-control/><span class=navcard__d>后一篇</span>
@@ -60,7 +84,7 @@
 </a><a class=navcard href=/p/dhcp-dora-process-risks/><span class=navcard__d>网络知识</span>
 <span class=navcard__t>DHCP 协议：DORA 四步与三个安全风险</span>
 </a><a class=navcard href=/p/dns-resolution-process/><span class=navcard__d>网络知识</span>
-<span class=navcard__t>DNS 是怎么工作的：一次解析走了哪几步</span></a></nav></section></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>6</span></p><nav class=toc__list><a class=toc__link href=#%e4%b8%80%e8%af%b7%e6%b1%82%e6%8a%a5%e6%96%87%e7%9a%84%e4%b8%89%e6%ae%b5%e7%bb%93%e6%9e%84 data-toc-target=一请求报文的三段结构 aria-current=true><span class=toc__no>01</span>
+<span class=navcard__t>DNS 是怎么工作的：一次解析走了哪几步</span></a></nav></section></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>9</span></p><nav class=toc__list><a class=toc__link href=#%e4%b8%80%e8%af%b7%e6%b1%82%e6%8a%a5%e6%96%87%e7%9a%84%e4%b8%89%e6%ae%b5%e7%bb%93%e6%9e%84 data-toc-target=一请求报文的三段结构 aria-current=true><span class=toc__no>01</span>
 <span class=toc__txt>一、请求报文的三段结构</span>
 </a><a class=toc__link href=#%e4%ba%8c%e5%93%8d%e5%ba%94%e6%8a%a5%e6%96%87%e7%9a%84%e4%b8%89%e6%ae%b5%e7%bb%93%e6%9e%84 data-toc-target=二响应报文的三段结构><span class=toc__no>02</span>
 <span class=toc__txt>二、响应报文的三段结构</span>
@@ -71,7 +95,13 @@
 </a><a class=toc__link href=#%e4%ba%94%e8%af%bb%e6%8a%a5%e6%96%87%e6%97%b6%e7%9a%84%e4%b8%89%e4%b8%aa%e4%b9%a0%e6%83%af data-toc-target=五读报文时的三个习惯><span class=toc__no>05</span>
 <span class=toc__txt>五、读报文时的三个习惯</span>
 </a><a class=toc__link href=#%e5%b0%8f%e7%bb%93 data-toc-target=小结><span class=toc__no>06</span>
-<span class=toc__txt>小结</span></a></nav></aside></div><footer class=foot><div class=foot__flow aria-hidden=true><span class=foot__flow-line></span></div><div class=foot__in><div class=foot__row><div class=foot__brand><img class=foot__av src=/img/avatar_hu_14e84bd5e4565321.jpg width=36 height=36 alt><div class=foot__brandtxt><p class=foot__n>SoulJian</p><p class=foot__quote>人生所有的痛苦，皆来自于我执</p></div></div><nav class=foot__nav aria-label=页脚导航><a class=foot__link href=/notes/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7A2 2 0 005 5v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/></svg>
+<span class=toc__txt>小结</span>
+</a><a class="toc__link toc__link--h3" href=#501-%e5%92%8c-405-%e4%b8%8d%e6%98%af%e4%b8%80%e5%9b%9e%e4%ba%8b data-toc-target=501-和-405-不是一回事><span class=toc__no>07</span>
+<span class=toc__txt>501 和 405 不是一回事</span>
+</a><a class="toc__link toc__link--h3" href=#options-%e8%bf%94%e5%9b%9e-204-%e4%bd%86%e4%b8%8d%e5%b8%a6-allow-%e5%a4%b4 data-toc-target=options-返回-204-但不带-allow-头><span class=toc__no>08</span>
+<span class=toc__txt>OPTIONS 返回 204 但不带 Allow 头</span>
+</a><a class="toc__link toc__link--h3" href=#%e5%ae%9e%e6%b5%8b%e4%b8%80%e6%9d%a1%e7%9c%9f%e5%ae%9e%e6%8a%a5%e6%96%87%e9%95%bf%e4%bb%80%e4%b9%88%e6%a0%b7 data-toc-target=实测一条真实报文长什么样><span class=toc__no>09</span>
+<span class=toc__txt>实测：一条真实报文长什么样</span></a></nav></aside></div><footer class=foot><div class=foot__flow aria-hidden=true><span class=foot__flow-line></span></div><div class=foot__in><div class=foot__row><div class=foot__brand><img class=foot__av src=/img/avatar_hu_14e84bd5e4565321.jpg width=36 height=36 alt><div class=foot__brandtxt><p class=foot__n>SoulJian</p><p class=foot__quote>人生所有的痛苦，皆来自于我执</p></div></div><nav class=foot__nav aria-label=页脚导航><a class=foot__link href=/notes/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7A2 2 0 005 5v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/></svg>
 <span>笔记</span>
 </a><a class=foot__link href=/work/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
 <span>作品</span>
