@@ -19938,7 +19938,7 @@ NTLM 认证只用哈希证明"我知道口令"，不发口令本身。所以**�
 - URL: https://www.souljian.cn/p/prometheus-grafana-monitoring-setup/
 - 分类: linux
 - 标签: Prometheus、Grafana、监控、运维
-- 发布: 2026-08-29 / 更新: 2026-11-29
+- 发布: 2026-08-29 / 更新: 2026-12-04
 - 摘要: 四步装好 node_exporter 与 Prometheus，接 Grafana 数据源，三条常用 PromQL，再加告警与两个安全必查项。
 
 
@@ -20019,6 +20019,149 @@ scrape_configs:
 
 延伸阅读：[scp 用法与参数速查](https://www.souljian.cn/p/scp-command-usage/) · [Kali 换国内源](https://www.souljian.cn/p/kali-change-mirror-source/) · [Kali 密钥环过期怎么办](https://www.souljian.cn/p/kali-keyring-expired-fix/) · [Linux 服务器加固清单](https://www.souljian.cn/p/linux-server-hardening-checklist/)
 
+## 实测：三个容器、三条 PromQL，和一次 404
+
+**环境：Kali，Docker。三个容器分别扮演"被采集端/采集端/展示端"。**
+
+### 一、三个组件的分工
+
+| 组件 | 镜像 | 端口 | 角色 |
+|---|---|---|---|
+| **node_exporter** | `prom/node-exporter` | 9100 | **被采集端**：暴露 `/metrics` 文本 |
+| **Prometheus** | `prom/prometheus` | 9090 | **采集 + 存储 + 查询**（拉模型） |
+| **Grafana** | `grafana/grafana` | 3000 | **展示**，不存数据 |
+
+**关键点：Prometheus 是"主动拉"，不是"被动收"。** 所以配置写在 **Prometheus 的 `scrape_configs`** 里，而不是在 exporter 上。
+
+```yaml
+global:
+  scrape_interval: 5s
+scrape_configs:
+  - job_name: node
+    static_configs:
+      - targets: ['172.17.0.1:9100']     # 容器访问宿主上的 9100
+  - job_name: prometheus
+    static_configs:
+      - targets: ['localhost:9090']
+```
+
+**`172.17.0.1` 是 docker0 网关**——Prometheus 跑在容器里，要抓宿主机上的 node_exporter，就得走这个地址（`127.0.0.1` 是容器自己）。
+
+### 二、三个端点都能通
+
+```text
+node_exporter /metrics: 200
+Prometheus: Prometheus Server is Ready.
+grafana /api/health: 200
+{"database":"ok","version":"13.3.2","commit":"bd75498687..."}
+```
+
+**判据要分开看**：`/-/ready` 返回文本 `Ready`，`/api/health` 返回 JSON 且 `database: ok`——**两个都是"服务起来了"，但前者只说明 HTTP 层活着，后者才说明 Grafana 的存储可用。**
+
+### 三、PromQL 第一条：`up`
+
+```text
+$ curl 'http://127.0.0.1:9090/api/v1/query?query=up'
+  prometheus => 1
+  node => 1
+```
+
+**`up` 是 Prometheus 自己生成的指标：1 = 上次抓取成功，0 = 失败。**
+
+**这条必须最先查**——**它排除"网络/配置"这一层，再去怀疑指标本身。**
+
+### 四、PromQL 第二条：CPU 使用率
+
+```text
+$ curl --get --data-urlencode 'query=100 - (avg by(instance) (rate(node_cpu_seconds_total{mode="idle"}[1m])) * 100)' \
+  http://127.0.0.1:9090/api/v1/query
+  CPU%: 59.59  172.17.0.1:9100
+```
+
+**这条表达式有三个知识点：**
+
+| 部分 | 作用 |
+|---|---|
+| `node_cpu_seconds_total{mode="idle"}` | **计数器**（累计秒数），不能直接用 |
+| `rate(...[1m])` | 取 1 分钟内的**每秒增长率** → 空闲占比 |
+| `100 - (... * 100)` | 空闲取反 = 使用率 |
+
+**判据：计数器类指标（`_total` 结尾）一律先 `rate()`/`increase()`，直接读原值只会得到一条单调上升的线。**
+
+**`59.59` 这个数字本身也说明问题**——**虚拟机在这台 4 核上同时跑着十几个靶场容器，CPU 过半是正常的。**
+
+### 五、PromQL 第三条：抓取耗时
+
+```text
+prometheus_target_interval_length_seconds{quantile="0.99"}
+```
+
+**这条给的是"实际抓取间隔"的分位数**——**配置写 `5s`，实际可能因为负载变成 5.2s，用这条确认"配置生效了、且没被拖慢"。**
+
+### 六、Grafana 那次 404：`uid` 不能自己编
+
+**建数据源：**
+
+```bash
+curl -X POST http://127.0.0.1:3000/api/datasources -u admin:admin \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Prometheus","type":"prometheus","url":"http://172.17.0.1:9090","access":"proxy","isDefault":true}'
+```
+
+```text
+建数据源: 200
+id= 1  uid= eg696nqb9kfeoa        ← 服务端分配的 uid
+```
+
+**然后我拿一个自己编的 `uid: "PROM"` 去查：**
+
+```text
+{"message":"Data source not found"}     ← 404
+```
+
+**换成服务端返回的真实 uid：**
+
+```text
+查询: 200
+{"results":{"A":{"status":200,"frames":[{"schema":{"refId":"A","meta":{"executedQueryString":"Expr: up\nStep: 15s"}...
+```
+
+**判据：Grafana 的 `/api/ds/query` 只认 `uid`，不认 `name`。** 建完数据源第一件事是 `GET /api/datasources` 把 `uid` 读出来，别用名字或自己编的 ID。
+
+### 七、一次完整链路（可复现的检查顺序）
+
+```bash
+# 1. exporter 有没有暴露指标
+curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:9100/metrics        # 200
+# 2. Prometheus 有没有抓到
+curl -s 'http://127.0.0.1:9090/api/v1/query?query=up' | grep -o '"1"'         # 1 = 抓到了
+# 3. 指标名对不对（先看有哪些）
+curl -s 'http://127.0.0.1:9090/api/v1/label/__name__/values' | head -c 300
+# 4. Grafana 数据源 uid
+curl -s -u admin:admin http://127.0.0.1:3000/api/datasources
+```
+
+**第 3 步最省时间**：**不确定指标名时先列 `__name__`，别靠记忆拼 `node_cpu_seconds_total` 这种长名字。**
+
+### 八、三个坑
+
+| 坑 | 现象 | 原因 |
+|---|---|---|
+| **`targets` 写 `localhost`** | `up` 全是 0 | 容器里的 localhost 是容器自己 |
+| **数据源 uid 自己编** | 404 `Data source not found` | 只认服务端分配的 uid |
+| **直接读 `_total` 计数器** | 曲线单调上升，看不出使用率 | 必须 `rate()` |
+
+**第一条是本篇最实战的一条**：**Prometheus 在容器里抓宿主机上的 exporter，必须用 `172.17.0.1`（或 `host.docker.internal`），写 `127.0.0.1` 永远抓不到。**
+
+### 九、判据汇总
+
+| 现象 | 结论 |
+|---|---|
+| `up{job="node"} == 1` | 采集链路通 |
+| `up == 0` | 采集失败（先查地址和端口） |
+| `rate(node_cpu_seconds_total{mode="idle"}[1m])` 有值 | 时间序列在流动 |
+| Grafana `/api/ds/query` 返回 `frames` | 展示层链路通 |
+| Grafana 返回 `Data source not found` | **uid 错了**，不是数据源没建 |
 
 ---
 ## Redis 未授权：四种拿 shell 的方式与配置加固
