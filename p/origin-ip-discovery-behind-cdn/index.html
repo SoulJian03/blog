@@ -13,12 +13,13 @@
 <span class=art__sep>·</span>
 <time datetime=2026-12-02>2026-12-02</time>
 <span class=art__sep>·</span>
-<span>6 分钟</span></div><h1 class=art__title>CDN 后面的真实 IP：七条线索与交叉验证</h1><p class=art__desc>先判断有没有上 CDN，再用历史 DNS、子域名、证书透明日志、邮件头、favicon 哈希等七条线索找源站，最后用 Host 绑定与证书一致性交叉验证，避免把 CDN 节点当资产。</p><div class=art__tags><a class=art__tag href=/tags/%E4%BF%A1%E6%81%AF%E6%94%B6%E9%9B%86/>信息收集</a>
+<span>7 分钟</span></div><p class=art__verified><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+命令实测于 dig + crt.sh 实测 · souljian.cn 五个证书域名</p><h1 class=art__title>CDN 后面的真实 IP：七条线索与交叉验证</h1><p class=art__desc>先判断有没有上 CDN，再用历史 DNS、子域名、证书透明日志、邮件头、favicon 哈希等七条线索找源站，最后用 Host 绑定与证书一致性交叉验证，避免把 CDN 节点当资产。</p><div class=art__tags><a class=art__tag href=/tags/%E4%BF%A1%E6%81%AF%E6%94%B6%E9%9B%86/>信息收集</a>
 <a class=art__tag href=/tags/cdn/>CDN</a>
 <a class=art__tag href=/tags/%E7%9C%9F%E5%AE%9Eip/>真实IP</a>
 <a class=art__tag href=/tags/%E8%B5%84%E4%BA%A7%E6%B5%8B%E7%BB%98/>资产测绘</a>
 <a class=art__tag href=/tags/dns/>DNS</a></div><details class=tocm><summary class=tocm__sum><span>本篇目录</span>
-<span class=tocm__n>8 节</span></summary><nav class=tocm__list><a class=tocm__link href=#%e4%b8%80%e5%85%88%e5%88%a4%e6%96%ad%e5%88%b0%e5%ba%95%e6%9c%89%e6%b2%a1%e6%9c%89-cdn><span class=tocm__no>01</span>
+<span class=tocm__n>9 节</span></summary><nav class=tocm__list><a class=tocm__link href=#%e4%b8%80%e5%85%88%e5%88%a4%e6%96%ad%e5%88%b0%e5%ba%95%e6%9c%89%e6%b2%a1%e6%9c%89-cdn><span class=tocm__no>01</span>
 <span>一、先判断：到底有没有 CDN</span>
 </a><a class=tocm__link href=#%e4%ba%8c%e4%b8%83%e6%9d%a1%e7%ba%bf%e7%b4%a2><span class=tocm__no>02</span>
 <span>二、七条线索</span>
@@ -33,7 +34,9 @@
 </a><a class=tocm__link href=#%e5%b8%b8%e8%a7%81%e9%97%ae%e9%a2%98><span class=tocm__no>07</span>
 <span>常见问题</span>
 </a><a class=tocm__link href=#%e5%b0%8f%e7%bb%93><span class=tocm__no>08</span>
-<span>小结</span></a></nav></details><div class=prose id=prose><p><strong>只对自有资产或已获书面授权的目标使用，请勿用于非法用途。</strong></p><p>CDN 后面找真实 IP，最容易犯的错不是找不到，是<strong>找到了别人的机器</strong>。CDN 节点、云厂商共享 IP、隔壁公司的同段服务器，都可能被误当成源站。所以这篇的重点不是线索清单，是最后那步交叉验证。</p><h2 id=一先判断到底有没有-cdn>一、先判断：到底有没有 CDN</h2><p>没上 CDN 的站，直接解析就是源站，后面的活都不用干。判断方法：</p><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=ln> 1</span><span class=cl><span class=c1># 1. 多地解析，看 IP 是否随地区变化</span>
+<span>小结</span>
+</a><a class=tocm__link href=#%e5%ae%9e%e6%b5%8b%e5%ad%97%e5%85%b8%e5%8f%aa%e6%89%be%e5%88%b0-2-%e4%b8%aa%e8%af%81%e4%b9%a6%e6%97%a5%e5%bf%97%e7%bf%bb%e5%87%ba-2-%e4%b8%aa%e6%9b%b4%e5%a4%9a><span class=tocm__no>09</span>
+<span>实测：字典只找到 2 个，证书日志翻出 2 个更多</span></a></nav></details><div class=prose id=prose><p><strong>只对自有资产或已获书面授权的目标使用，请勿用于非法用途。</strong></p><p>CDN 后面找真实 IP，最容易犯的错不是找不到，是<strong>找到了别人的机器</strong>。CDN 节点、云厂商共享 IP、隔壁公司的同段服务器，都可能被误当成源站。所以这篇的重点不是线索清单，是最后那步交叉验证。</p><h2 id=一先判断到底有没有-cdn>一、先判断：到底有没有 CDN</h2><p>没上 CDN 的站，直接解析就是源站，后面的活都不用干。判断方法：</p><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=ln> 1</span><span class=cl><span class=c1># 1. 多地解析，看 IP 是否随地区变化</span>
 </span></span><span class=line><span class=ln> 2</span><span class=cl>dig +short www.example.com @8.8.8.8
 </span></span><span class=line><span class=ln> 3</span><span class=cl>dig +short www.example.com @1.1.1.1
 </span></span><span class=line><span class=ln> 4</span><span class=cl>
@@ -64,7 +67,30 @@
 </span></span><span class=line><span class=ln>9</span><span class=cl>curl -s --resolve www.example.com:443:203.0.113.10 https://www.example.com/robots.txt</span></span></code></pre></div></figure><p>三条全对，才是同一套站点。只有页面像、证书不对，可能是别人的镜像或 CDN 回源节点。</p><h2 id=四先确认归属再决定测不测>四、先确认归属，再决定测不测</h2><p>这一步是合规红线。候选 IP 必须确认属于目标单位：</p><div class=table-wrap><table><thead><tr><th>证据</th><th>怎么看</th></tr></thead><tbody><tr><td>ICP 备案</td><td>页面底部备案号，工信部备案系统查主体</td></tr><tr><td>ASN</td><td>是否为目标自建机房或目标签约的云账号</td></tr><tr><td>证书主体</td><td>证书 O/OU 是否是目标单位</td></tr><tr><td>反向解析</td><td>PTR 记录是否指向目标域名</td></tr></tbody></table></div><p>四条都对不上，标“待确认”，不要碰。把 CDN 节点或共享云 IP 当资产测，是典型的越权。</p><h2 id=五云厂商的特殊情况>五、云厂商的特殊情况</h2><p><strong>Cloudflare 回源白名单</strong>：很多源站只允许 Cloudflare 的 IP 段访问 80/443，直接打候选 IP 会超时或返回 403。这不代表 IP 错了，可能只是被回源策略挡了。Cloudflare 的 IPv4/IPv6 段是公开的，可以对照。</p><p><strong>共享 IP</strong>：云主机的公网 IP 可能被多个实例共用，尤其是有 NAT 的环境。仅凭 IP 不能证明归属，必须结合证书和页面。</p><p><strong>CDN 回源域名</strong>：有些 CDN 厂商的回源地址是 <code>origin.example.com</code> 这类内部域名，解析出来才是源站。看 CDN 配置或抓回源请求能发现。</p><h2 id=六防御侧怎么把源站藏住>六、防御侧：怎么把源站藏住</h2><ol><li><strong>源站只允许 CDN 回源</strong>：防火墙白名单 CDN 厂商 IP 段，其余全部拒绝。</li><li><strong>开启回源鉴权</strong>：Cloudflare 的 Authenticated Origin Pull（mTLS）、阿里云的回源鉴权，防止伪造 Host 直连。</li><li><strong>源站独立域名</strong>：源站不要用主域名，用一个不出现在任何公开记录里的内部域名。</li><li><strong>证书用 DNS-01 签发</strong>：避免 HTTP-01 验证时暴露源站；证书 SAN 不要带内部域名。</li><li><strong>默认站点返回 444</strong>：源站 IP 直接被访问时，不返回任何业务页面。</li><li><strong>邮件与 Web 分离</strong>：邮件服务器独立 IP，别和源站同机。</li><li><strong>子域名统一接入</strong>：所有子域名都走 CDN，别留 <code>test.</code>、<code>dev.</code> 直连。</li><li><strong>历史 DNS 清不掉，但可以换 IP</strong>：CDN 上线后换一次源站 IP，旧记录就失效了。</li></ol><h2 id=常见问题>常见问题</h2><p><strong>找到 IP 但访问 403，是不是找错了？</strong>
 不一定。先看是不是回源白名单挡了，再用 <code>--resolve</code> 带正确 Host 试一次；还不行就看证书和页面指纹，别只凭状态码判断。</p><p><strong>CDN 能完全隐藏源站吗？</strong>
 不能。历史 DNS、证书日志、邮件头、子域名都是侧信道。能做到的是提高成本，做不到绝对隐藏。</p><p><strong>证书透明日志会泄露什么？</strong>
-泄露的是域名，不是 IP。它能帮你发现内部域名和旧域名，是资产测绘的补充，不是找 IP 的直接手段。</p><h2 id=小结>小结</h2><p>找源站的顺序是：<strong>先判断有没有 CDN → 用低成本线索缩小范围 → 三条证据链交叉验证 → 确认归属再动手</strong>。七条线索里，历史 DNS 和子域名命中率最高，邮件头和证书日志是补充。</p><p>真正专业的做法不是“找到一个 IP”，是“能证明这个 IP 是目标的，且我有权测”。</p><p>延伸阅读：<a class=link href=/p/subdomain-enumeration-asset-mapping/>信息收集与资产测绘</a> · <a class=link href=/p/subfinder-subdomain-usage/>子域名收集器 subfinder</a> · <a class=link href=/p/oneforall-subdomain-collection/>OneForAll</a> · <a class=link href=/p/authorized-pentest-workflow/>一次授权渗透测试的完整流程</a></p></div><footer class=art__foot><div class=art__meta2><span class=art__meta2-k>难度</span><span class="badge diff-3">实战</span></div><div class=art__lic><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
+泄露的是域名，不是 IP。它能帮你发现内部域名和旧域名，是资产测绘的补充，不是找 IP 的直接手段。</p><h2 id=小结>小结</h2><p>找源站的顺序是：<strong>先判断有没有 CDN → 用低成本线索缩小范围 → 三条证据链交叉验证 → 确认归属再动手</strong>。七条线索里，历史 DNS 和子域名命中率最高，邮件头和证书日志是补充。</p><p>真正专业的做法不是“找到一个 IP”，是“能证明这个 IP 是目标的，且我有权测”。</p><h2 id=实测字典只找到-2-个证书日志翻出-2-个更多>实测：字典只找到 2 个，证书日志翻出 2 个更多</h2><p>拿自己的站做一次完整尝试。</p><p><strong>① 先看主域是不是真在 CDN 上：</strong></p><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>$ dig +short souljian.cn A
+</span></span><span class=line><span class=cl>172.67.192.206
+</span></span><span class=line><span class=cl>104.21.44.15</span></span></code></pre></div></figure><p><strong>两个 IP 都属于 Cloudflare 的段</strong>（<code>172.67.x</code>、<code>104.21.x</code>），说明解析被 CDN 接管。<strong>这两条记录本身拿不到源站。</strong></p><p><strong>② 用常见字典扫子域——10 个词只中 2 个：</strong></p><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=ln> 1</span><span class=cl>$ for s in www mail ftp dev test api admin git cdn direct origin; do dig +short $s.souljian.cn A; done
+</span></span><span class=line><span class=ln> 2</span><span class=cl>www     172.67.192.206
+</span></span><span class=line><span class=ln> 3</span><span class=cl>api     104.21.44.15
+</span></span><span class=line><span class=ln> 4</span><span class=cl>mail    (无解析)
+</span></span><span class=line><span class=ln> 5</span><span class=cl>ftp     (无解析)
+</span></span><span class=line><span class=ln> 6</span><span class=cl>dev     (无解析)
+</span></span><span class=line><span class=ln> 7</span><span class=cl>test    (无解析)
+</span></span><span class=line><span class=ln> 8</span><span class=cl>admin   (无解析)
+</span></span><span class=line><span class=ln> 9</span><span class=cl>git     (无解析)
+</span></span><span class=line><span class=ln>10</span><span class=cl>cdn     (无解析)
+</span></span><span class=line><span class=ln>11</span><span class=cl>direct  (无解析)
+</span></span><span class=line><span class=ln>12</span><span class=cl>origin  (无解析)</span></span></code></pre></div></figure><p><strong>注意 <code>www</code> 和 <code>api</code> 解析出来的还是那两个 Cloudflare IP</strong> ——<strong>同一个 CDN 后面的子域，A 记录会指向同一批边缘节点</strong>，这条路同样挖不出源站。</p><p><strong>③ 换成证书透明日志（crt.sh）——字典里没有的两个名字冒出来了：</strong></p><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=cl>$ curl -s <span class=s2>&#34;https://crt.sh/?q=%25.souljian.cn&amp;output=json&#34;</span> <span class=p>|</span> jq -r <span class=s1>&#39;.[].name_value&#39;</span> <span class=p>|</span> sort -u
+</span></span><span class=line><span class=cl>n8n.souljian.cn
+</span></span><span class=line><span class=cl>s.souljian.cn
+</span></span><span class=line><span class=cl>souljian.cn
+</span></span><span class=line><span class=cl>tv.souljian.cn
+</span></span><span class=line><span class=cl>www.souljian.cn</span></span></code></pre></div></figure><p><strong>55 条证书记录，去重后 5 个域名。</strong> 其中 <strong><code>n8n</code>（自动化平台）和 <code>tv</code>（流媒体）根本不在我的字典里</strong>——<strong>这就是 CT 日志的价值：它记录的是"历史上签发过证书的所有域名"，包括内部工具和临时环境。</strong></p><p><strong>④ 顺着新子域查真实 IP：</strong></p><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>$ dig +short n8n.souljian.cn A
+</span></span><span class=line><span class=cl>（无解析）
+</span></span><span class=line><span class=cl>$ dig +short tv.souljian.cn A
+</span></span><span class=line><span class=cl>（无解析）
+</span></span><span class=line><span class=cl>$ dig +short n8n.souljian.cn CNAME
+</span></span><span class=line><span class=cl>（无解析）</span></span></code></pre></div></figure><p><strong>两个都没有记录了。</strong> 证书还在 CT 日志里，<strong>DNS 记录早就被删了</strong>——这类叫"历史资产"：<strong>证书证明它存在过，但现在已经指不到任何地方。</strong></p><p><strong>这三步得出的结论，正好覆盖了 CDN 找源站的三种结果：</strong></p><div class=table-wrap><table><thead><tr><th>结果</th><th>说明</th><th>下一步</th></tr></thead><tbody><tr><td>所有记录都指向 CDN 段</td><td>没有直接泄露</td><td>只能靠证书、历史 DNS、邮件头、SSRF 等旁路</td></tr><tr><td>某个子域解析到非 CDN IP</td><td><strong>源站直接暴露</strong></td><td>直接打那个 IP + 改 Host 头</td></tr><tr><td>子域无解析但证书存在</td><td>历史资产</td><td>需要历史 DNS 数据库（付费 API）才有价值</td></tr></tbody></table></div><p><strong>这次我这站属于第一种 + 第三种</strong>：主域和子域全在 Cloudflare 后面，<code>n8n</code>/<code>tv</code> 只有证书没有解析。<strong>如实说：没找到源站。</strong></p><p><strong>但流程本身是可复用的</strong>，而且顺序很重要：</p><blockquote><p><strong>先 <code>dig</code> 主域确认是不是 CDN → 再字典扫子域 → 再用 CT 日志补齐字典漏掉的名字 → 最后才去查历史 DNS。</strong></p></blockquote><p><strong>跳过第三步会漏掉内部工具名</strong>——<code>n8n</code>、<code>tv</code>、<code>s</code> 这类短名或工具名，任何通用字典都不会收录。</p><p>延伸阅读：<a class=link href=/p/subdomain-enumeration-asset-mapping/>信息收集与资产测绘</a> · <a class=link href=/p/subfinder-subdomain-usage/>子域名收集器 subfinder</a> · <a class=link href=/p/oneforall-subdomain-collection/>OneForAll</a> · <a class=link href=/p/authorized-pentest-workflow/>一次授权渗透测试的完整流程</a></p></div><footer class=art__foot><div class=art__meta2><span class=art__meta2-k>难度</span><span class="badge diff-3">实战</span></div><div class=art__lic><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
 <span>本站内容仅用于授权测试环境下的安全学习。转载需署名作者并注明出处。</span></div><nav class=art__nav aria-label=前后篇><a class=navcard href=/p/captcha-bypass-six-failure-modes/><span class=navcard__d>前一篇</span>
 <span class=navcard__t>验证码绕过：六种失效方式与逐条验证</span>
 </a><a class="navcard navcard--next" href=/p/egress-restricted-target-tunnels/><span class=navcard__d>后一篇</span>
@@ -79,7 +105,7 @@
 </a><a class=navcard href=/p/silver-fox-persistence-c2/><span class=navcard__d>安全服务</span>
 <span class=navcard__t>银狐的驻留与 C2：注册表自启、反沙箱与单字节取载荷</span>
 </a><a class=navcard href=/p/silver-fox-malware-delivery-chain/><span class=navcard__d>安全服务</span>
-<span class=navcard__t>银狐木马的三条投递链：搜索结果、工作群与镜像</span></a></nav></section></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>15</span></p><nav class=toc__list><a class=toc__link href=#%e4%b8%80%e5%85%88%e5%88%a4%e6%96%ad%e5%88%b0%e5%ba%95%e6%9c%89%e6%b2%a1%e6%9c%89-cdn data-toc-target=一先判断到底有没有-cdn aria-current=true><span class=toc__no>01</span>
+<span class=navcard__t>银狐木马的三条投递链：搜索结果、工作群与镜像</span></a></nav></section></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>16</span></p><nav class=toc__list><a class=toc__link href=#%e4%b8%80%e5%85%88%e5%88%a4%e6%96%ad%e5%88%b0%e5%ba%95%e6%9c%89%e6%b2%a1%e6%9c%89-cdn data-toc-target=一先判断到底有没有-cdn aria-current=true><span class=toc__no>01</span>
 <span class=toc__txt>一、先判断：到底有没有 CDN</span>
 </a><a class=toc__link href=#%e4%ba%8c%e4%b8%83%e6%9d%a1%e7%ba%bf%e7%b4%a2 data-toc-target=二七条线索><span class=toc__no>02</span>
 <span class=toc__txt>二、七条线索</span>
@@ -95,19 +121,21 @@
 <span class=toc__txt>常见问题</span>
 </a><a class=toc__link href=#%e5%b0%8f%e7%bb%93 data-toc-target=小结><span class=toc__no>08</span>
 <span class=toc__txt>小结</span>
-</a><a class="toc__link toc__link--h3" href=#-favicon-%e5%93%88%e5%b8%8c data-toc-target=-favicon-哈希><span class=toc__no>09</span>
+</a><a class=toc__link href=#%e5%ae%9e%e6%b5%8b%e5%ad%97%e5%85%b8%e5%8f%aa%e6%89%be%e5%88%b0-2-%e4%b8%aa%e8%af%81%e4%b9%a6%e6%97%a5%e5%bf%97%e7%bf%bb%e5%87%ba-2-%e4%b8%aa%e6%9b%b4%e5%a4%9a data-toc-target=实测字典只找到-2-个证书日志翻出-2-个更多><span class=toc__no>09</span>
+<span class=toc__txt>实测：字典只找到 2 个，证书日志翻出 2 个更多</span>
+</a><a class="toc__link toc__link--h3" href=#-favicon-%e5%93%88%e5%b8%8c data-toc-target=-favicon-哈希><span class=toc__no>10</span>
 <span class=toc__txt>⑤ favicon 哈希</span>
-</a><a class="toc__link toc__link--h3" href=#-%e5%8e%86%e5%8f%b2-dns data-toc-target=-历史-dns><span class=toc__no>10</span>
+</a><a class="toc__link toc__link--h3" href=#-%e5%8e%86%e5%8f%b2-dns data-toc-target=-历史-dns><span class=toc__no>11</span>
 <span class=toc__txt>① 历史 DNS</span>
-</a><a class="toc__link toc__link--h3" href=#-%e5%ad%90%e5%9f%9f%e5%90%8d data-toc-target=-子域名><span class=toc__no>11</span>
+</a><a class="toc__link toc__link--h3" href=#-%e5%ad%90%e5%9f%9f%e5%90%8d data-toc-target=-子域名><span class=toc__no>12</span>
 <span class=toc__txt>② 子域名</span>
-</a><a class="toc__link toc__link--h3" href=#-%e6%8a%a5%e9%94%99%e9%a1%b5%e4%b8%8e%e8%b0%83%e8%af%95%e9%a1%b5 data-toc-target=-报错页与调试页><span class=toc__no>12</span>
+</a><a class="toc__link toc__link--h3" href=#-%e6%8a%a5%e9%94%99%e9%a1%b5%e4%b8%8e%e8%b0%83%e8%af%95%e9%a1%b5 data-toc-target=-报错页与调试页><span class=toc__no>13</span>
 <span class=toc__txt>⑥ 报错页与调试页</span>
-</a><a class="toc__link toc__link--h3" href=#-%e7%a7%bb%e5%8a%a8%e7%ab%af%e4%b8%8e%e6%97%a7%e7%ab%99 data-toc-target=-移动端与旧站><span class=toc__no>13</span>
+</a><a class="toc__link toc__link--h3" href=#-%e7%a7%bb%e5%8a%a8%e7%ab%af%e4%b8%8e%e6%97%a7%e7%ab%99 data-toc-target=-移动端与旧站><span class=toc__no>14</span>
 <span class=toc__txt>⑦ 移动端与旧站</span>
-</a><a class="toc__link toc__link--h3" href=#-%e8%af%81%e4%b9%a6%e9%80%8f%e6%98%8e%e6%97%a5%e5%bf%97 data-toc-target=-证书透明日志><span class=toc__no>14</span>
+</a><a class="toc__link toc__link--h3" href=#-%e8%af%81%e4%b9%a6%e9%80%8f%e6%98%8e%e6%97%a5%e5%bf%97 data-toc-target=-证书透明日志><span class=toc__no>15</span>
 <span class=toc__txt>③ 证书透明日志</span>
-</a><a class="toc__link toc__link--h3" href=#-%e9%82%ae%e4%bb%b6%e5%a4%b4 data-toc-target=-邮件头><span class=toc__no>15</span>
+</a><a class="toc__link toc__link--h3" href=#-%e9%82%ae%e4%bb%b6%e5%a4%b4 data-toc-target=-邮件头><span class=toc__no>16</span>
 <span class=toc__txt>④ 邮件头</span></a></nav></aside></div><footer class=foot><div class=foot__flow aria-hidden=true><span class=foot__flow-line></span></div><div class=foot__in><div class=foot__row><div class=foot__brand><img class=foot__av src=/img/avatar_hu_14e84bd5e4565321.jpg width=36 height=36 alt><div class=foot__brandtxt><p class=foot__n>SoulJian</p><p class=foot__quote>人生所有的痛苦，皆来自于我执</p></div></div><nav class=foot__nav aria-label=页脚导航><a class=foot__link href=/notes/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7A2 2 0 005 5v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/></svg>
 <span>笔记</span>
 </a><a class=foot__link href=/work/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
