@@ -112,18 +112,14 @@
 &lt;li&gt;rate 太高会漏报：包发出去但回包被丢，结果就是&amp;quot;这机器没开端口&amp;quot;，实际开着。&lt;strong&gt;漏报比误报危险&lt;/strong&gt;，因为它会让你把资产划出范围。&lt;/li&gt;
 &lt;li&gt;结果必须用 nmap 复核。masscan 报 open 的端口，拿 &lt;code&gt;nmap -sV&lt;/code&gt; 再打一次，才能确认是不是真服务、是什么服务。&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h2 id="四个坑"&gt;四个坑
-&lt;/h2&gt;&lt;ol&gt;
-&lt;li&gt;&lt;strong&gt;&lt;code&gt;--rate 100&lt;/code&gt; 是默认值，扫一个 B 段会慢到怀疑人生&lt;/strong&gt;。内网可以 1000 起，公网别超过 500，否则等于自己触发告警。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;无状态扫描会误报&lt;/strong&gt;：中间设备、重传、NAT 回包都可能让某个端口看起来是开的。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;需要 root / raw socket&lt;/strong&gt;，普通账号跑不起来。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;扫自己不想扫的东西&lt;/strong&gt;：&lt;code&gt;--exclude&lt;/code&gt; 不写，很容易把打印机、老交换机打重启，第二天就有人来找你。&lt;/li&gt;
-&lt;/ol&gt;
-&lt;h2 id="和-nmapfscan-的分工"&gt;和 nmap、fscan 的分工
-&lt;/h2&gt;&lt;figure class="codeblock" data-lang="终端 / 文本"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;masscan 几万个 IP 找开放端口，几分钟出结果，不做服务识别
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;nmap 对活着的端口做版本识别、跑脚本、留证据
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;fscan 内网一把梭（端口+弱口令+漏洞），快但噪声最大&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
-&lt;p&gt;标准流水：masscan 找端口 → nmap 复核与识别 → 针对性验证。不要用 masscan 去做服务识别，它不擅长，也没有那个能力。&lt;/p&gt;</description></item><item><title>Yakit 用法：MITM 劫持、Web Fuzzer 与插件</title><link>https://www.souljian.cn/p/yakit-mitm-web-fuzzer/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/yakit-mitm-web-fuzzer/</guid><description>&lt;h2 id="我要干什么去哪儿点"&gt;我要干什么，去哪儿点
+&lt;h3 id="实测扫两个地址输出长什么样"&gt;实测：扫两个地址，输出长什么样
+&lt;/h3&gt;&lt;figure class="codeblock" data-lang="Shell"&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;$ sudo masscan -p22,80,443,445,3389 192.168.31.1/32 192.168.31.224/32 --rate &lt;span class="m"&gt;500&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;Starting masscan 1.3.2 at 2026-12-04 02:49:27 GMT
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;Initiating SYN Stealth Scan
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;Scanning &lt;span class="m"&gt;2&lt;/span&gt; hosts &lt;span class="o"&gt;[&lt;/span&gt;&lt;span class="m"&gt;5&lt;/span&gt; ports/host&lt;span class="o"&gt;]&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;Discovered open port 80/tcp on 192.168.31.1
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;Discovered open port 443/tcp on 192.168.31.1&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/figure&gt;
+&lt;p&gt;&lt;strong&gt;真正要的信息只有两行 &lt;code&gt;Discovered open port&lt;/code&gt;。&lt;/strong&gt; 其余全是进度刷屏。&lt;/p&gt;</description></item><item><title>Yakit 用法：MITM 劫持、Web Fuzzer 与插件</title><link>https://www.souljian.cn/p/yakit-mitm-web-fuzzer/</link><pubDate>Sat, 29 Aug 2026 14:00:00 +0800</pubDate><guid>https://www.souljian.cn/p/yakit-mitm-web-fuzzer/</guid><description>&lt;h2 id="我要干什么去哪儿点"&gt;我要干什么，去哪儿点
 &lt;/h2&gt;&lt;p&gt;Yakit 是全 GUI 的，没有一堆命令行参数，所以这篇按&amp;quot;你要做什么 → 点哪个模块&amp;quot;来写。&lt;/p&gt;
 &lt;table&gt;
 &lt;thead&gt;
