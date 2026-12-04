@@ -7787,7 +7787,7 @@ telnet <蜜罐IP> 22
 - URL: https://www.souljian.cn/p/suricata-zeek-rule-writing/
 - 分类: 安全服务
 - 标签: Suricata、Zeek、IDS、规则
-- 发布: 2026-11-28 / 更新: 2026-11-28
+- 发布: 2026-11-28 / 更新: 2026-12-04
 - 摘要: 两类引擎的分工、规则怎么写、为什么写好规则比装好引擎难，以及上线前怎么验证不误报。实践里常见组合：Suricata 出告警，Zeek 出上下文。
 
 
@@ -7851,6 +7851,158 @@ alert http $HOME_NET any -> $EXTERNAL_NET any (msg:"可疑 CobaltStrike 默认 B
 
 > 工具出处：[Suricata](https://suricata.io/download/) · [Zeek](https://zeek.org/get-zeek/)
 
+## 实测：三条规则、一份 pcap，先跑出假阳性再收紧
+
+### 一、环境（含一个装不上的引擎）
+
+```text
+$ suricata -V
+This is Suricata version 8.0.8 RELEASE
+```
+
+**Zeek 装不上，原因记在这里，因为它本身就是一条判据：**
+
+```text
+$ apt-get install -y zeek
+Unable to satisfy dependencies. Reached two conflicting decisions:
+   1. zeek:amd64=5.1.1-0kali3 is selected for install
+   2. zeek:amd64 依赖 libc6 (< 2.38)
+      but none of the choices are installable: [no choices]
+```
+
+**Kali 仓库里的 Zeek 5.1.1 依赖 `libc6 < 2.38`，而当前系统更新的 libc 已经超过这个上限——依赖冲突，不是网络问题。** 所以本篇的 Zeek 部分只给写法，标「本次未验证」。
+
+### 二、造一份真 pcap：只抓自己的靶场
+
+```bash
+timeout 25 tcpdump -i any -w /tmp/lab.pcap 'tcp port 8084' -c 40 &
+# 然后打三次靶场（XSS 探测 / webshell 路径 / 正常接口）
+```
+
+```text
+pcap 大小: 5562 字节
+包数: 40
+```
+
+**`-c 40` 是个坑**：包数一到就停，**后面的请求不会进文件**。这次打了 3×3 个请求，实际只录到前 4 条告警所需的包——**所以后面告警计数会比请求数少，这不是规则漏报，是抓包提前结束。**
+
+### 三、三条规则
+
+```text
+alert http any any -> any any (msg:"LAB XSS probe in uri"; flow:to_server,established; http.uri; content:"script"; nocase; sid:1000001; rev:1;)
+alert http any any -> any any (msg:"LAB webshell path probe"; flow:to_server,established; http.uri; content:"/shell.php"; nocase; sid:1000002; rev:1;)
+alert http any any -> any any (msg:"LAB baseline api access"; flow:to_server,established; http.uri; content:"/api.php"; nocase; sid:1000003; rev:1;)
+```
+
+**逐段含义：**
+
+| 段 | 作用 |
+|---|---|
+| `alert http any any -> any any` | 动作 + 协议 + 五元组（这里不限定） |
+| `flow:to_server,established` | 只看"客户端→服务端"的已建立连接 |
+| `http.uri` | **粘性缓冲区**：后续 `content` 只在 URI 里找 |
+| `content:"..."` + `nocase` | 字符串匹配，忽略大小写 |
+| `sid:1000001` | 规则 ID（自定义从 1000000 起） |
+
+### 四、离线跑：`-r` 读 pcap
+
+```bash
+suricata -r /tmp/lab.pcap -S /tmp/local.rules -l /tmp/suriout --runmode single -k none
+```
+
+```text
+12/04/2026-19:37:57.596970  [**] [1:1000001:1] LAB XSS probe in uri [**]
+12/04/2026-19:37:57.617878  [**] [1:1000002:1] LAB webshell path probe [**]
+12/04/2026-19:37:57.628117  [**] [1:1000003:1] LAB baseline api access [**]
+12/04/2026-19:37:57.670198  [**] [1:1000001:1] LAB XSS probe in uri [**]
+```
+
+**`[1:1000001:1]` 就是 `[gid:sid:rev]`——和规则里写的 `sid:1000001; rev:1` 对得上，这是"命中的是我这条规则、不是内置规则"的判据。**
+
+**注意 `-k none`**：离线读 pcap 时校验和常常是坏的（网卡卸载导致），不关校验和会静默丢包。
+
+### 五、关键一节：`content:"script"` 有多容易误报
+
+**换一份 pcap，打两条请求：**
+
+```text
+GET /view.php?q=javascript%3Avoid(0)              ← 良性
+GET /view.php?q=%3Cscript%3Ealert(1)%3C/script%3E ← XSS
+```
+
+**两条规则对比：**
+
+| 规则 | 内容 | 命中 |
+|---|---|---|
+| **A（宽）** | `content:"script"` | **2 次** |
+| **B（精确）** | `content:"<script>"` | **1 次** |
+
+```text
+      2 [1:2000001:1] A broad: uri contains script
+      1 [1:2000002:1] B strict: uri contains <script>
+```
+
+**规则 A 把 `javascript:void(0)` 也算成了攻击——这就是假阳性。**
+
+**规则 B 只命中真正的那条。**
+
+### 六、为什么 `<script>` 能匹配到 `%3Cscript%3E`
+
+**线上字节是编码过的：**
+
+```text
+GET /view.php?q=%3Cscript%3Ealert(1)%3C/script%3E HTTP/1.1
+```
+
+**但规则里写的是明文 `<script>`，照样命中。**
+
+**判据：`http.uri` 是**规范化后**的缓冲区（百分号解码已完成）。要匹配原始编码字节，得用 `http.uri.raw`。**
+
+**这一条决定了写规则的姿势**：**用 `http.uri` 写明文；只有当你要抓"攻击者用了哪种编码"时，才用 `.raw`。**
+
+| 缓冲区 | 内容 | 适用 |
+|---|---|---|
+| `http.uri` | 解码后的 URI | 检测明文特征（`<script>`、`../`） |
+| `http.uri.raw` | 原始字节（含 `%3C`） | 检测编码特征、绕过手法 |
+
+### 七、计数的两个来源要对得上
+
+**第一份 pcap 里 3 类请求各发了 3 次，但告警是 2/1/1。** 原因有两个，都要在报告里写清：
+
+1. **`tcpdump -c 40` 提前停了**，后两次请求没录进去；
+2. **`curl` 复用连接**，一个 TCP 流里多个请求，`-c` 按包计更容易截断。
+
+**规则：写"命中 N 次"之前，先确认"请求真的都在 pcap 里"**——用 `tcpdump -r x.pcap | grep -c 'GET /'` 数一遍请求数，和告警数对。
+
+### 八、Zeek 侧的对应写法（本次未验证）
+
+**同样的需求，Zeek 用 `signature` 框架 + `notice` 输出：**
+
+```zeek
+signature lab-xss {
+    ip-proto == tcp
+    tcp-state established
+    payload /GET .*<script>/
+    event "LAB XSS probe"
+}
+event signature_match(state: signature_state, msg: string, data: string) {
+    NOTICE([$note=Notice::INFO, $msg=msg, $conn=state$conn]);
+}
+```
+
+**结构差别：Suricata 是"规则字符串"，Zeek 是"签名 + 事件脚本"。** Zeek 的强项是**协议日志（conn/http/dns 三类字段化输出）**，Suricata 的强项是**高吞吐告警**。
+
+**但本次没跑起来**（`libc6 < 2.38` 冲突），所以上面这段只能算"写法参考"，不能算实测。
+
+### 九、落地时的三个判据
+
+| 判据 | 看什么 |
+|---|---|
+| **规则真的加载了** | 启动日志里 `Loading ... rules`，无 `error parsing` |
+| **命中的是自己的规则** | `fast.log` 里的 `[1:1000001:1]` 与规则 `sid` 一致 |
+| **规则不是"什么都能中"** | 先用良性请求跑一遍，命中数必须为 0 |
+
+**第三条最容易被跳过**：**只验证"能报"、不验证"不乱报"，上生产就是告警洪水。**
 
 ---
 ## 告警降噪与误报处置：让告警量降到能看的程度
