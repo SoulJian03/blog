@@ -19,8 +19,8 @@
 <a class=art__tag href=/tags/%E7%9B%AE%E5%BD%95%E7%88%86%E7%A0%B4/>目录爆破</a>
 <a class=art__tag href=/tags/sqlmap/>sqlmap</a>
 <a class=art__tag href=/tags/%E4%BA%A4%E5%8F%89%E9%AA%8C%E8%AF%81/>交叉验证</a></div><details class=tocm><summary class=tocm__sum><span>本篇目录</span>
-<span class=tocm__n>6 节</span></summary><nav class=tocm__list><a class=tocm__link href=#%e4%b8%80whatweb%e8%bf%9e-403-%e9%83%bd%e8%83%bd%e7%bb%99%e5%87%ba%e6%8c%87%e7%ba%b9><span class=tocm__no>01</span>
-<span>一、whatweb：连 403 都能给出指纹</span>
+<span class=tocm__n>6 节</span></summary><nav class=tocm__list><a class=tocm__link href=#%e5%ae%9e%e6%b5%8bwhatweb-%e8%bf%9e-403-%e9%83%bd%e8%83%bd%e7%bb%99%e5%87%ba%e6%8c%87%e7%ba%b9><span class=tocm__no>01</span>
+<span>实测：whatweb 连 403 都能给出指纹</span>
 </a><a class=tocm__link href=#%e4%ba%8cnikto%e4%b8%89%e6%9d%a1%e6%8f%90%e7%a4%ba%e4%b8%a4%e6%9d%a1%e7%9c%9f%e4%b8%80%e6%9d%a1%e6%98%af%e7%8c%9c><span class=tocm__no>02</span>
 <span>二、nikto：三条提示，两条真、一条是猜</span>
 </a><a class=tocm__link href=#%e4%b8%89ffuf%e5%8f%aa%e5%9b%9e%e7%ad%94%e8%bf%99%e4%b8%aa%e6%96%87%e4%bb%b6%e5%9c%a8%e4%b8%8d%e5%9c%a8><span class=tocm__no>03</span>
@@ -30,7 +30,7 @@
 </a><a class=tocm__link href=#%e4%ba%94%e5%9b%9b%e4%b8%aa%e5%b7%a5%e5%85%b7%e7%9a%84%e5%8f%91%e7%8e%b0%e7%8e%87%e5%af%b9%e7%85%a7><span class=tocm__no>05</span>
 <span>五、四个工具的&amp;quot;发现率&amp;quot;对照</span>
 </a><a class=tocm__link href=#%e5%85%ad%e6%ad%a3%e7%a1%ae%e7%9a%84%e7%bb%84%e5%90%88%e6%96%b9%e5%bc%8f><span class=tocm__no>06</span>
-<span>六、正确的组合方式</span></a></nav></details><div class=prose id=prose><p><strong>靶标是我自己写的六个 PHP 文件（<code>include.php</code>、<code>api.php</code>、<code>view.php</code>、<code>profile.php</code>、<code>unser.php</code>、<code>redis.php</code>），我清楚每个文件里有什么漏洞。</strong></p><p><strong>所以这次不是"看工具能扫出什么"，而是"看工具的结论对不对"。</strong></p><h2 id=一whatweb连-403-都能给出指纹>一、whatweb：连 403 都能给出指纹</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>$ whatweb -a 1 http://127.0.0.1:8084
+<span>六、正确的组合方式</span></a></nav></details><div class=prose id=prose><p><strong>靶标是我自己写的六个 PHP 文件（<code>include.php</code>、<code>api.php</code>、<code>view.php</code>、<code>profile.php</code>、<code>unser.php</code>、<code>redis.php</code>），我清楚每个文件里有什么漏洞。</strong></p><p><strong>所以这次不是"看工具能扫出什么"，而是"看工具的结论对不对"。</strong></p><h2 id=实测whatweb-连-403-都能给出指纹>实测：whatweb 连 403 都能给出指纹</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>$ whatweb -a 1 http://127.0.0.1:8084
 </span></span><span class=line><span class=cl>http://127.0.0.1:8084 [403 Forbidden] Apache[2.4.54], Country[RESERVED][ZZ],
 </span></span><span class=line><span class=cl>  HTTPServer[Debian Linux][Apache/2.4.54 (Debian)], IP[127.0.0.1], Title[403 Forbidden]</span></span></code></pre></div></figure><p><strong>根目录返回 403（没有 index 文件），但指纹照样拿到了：Apache 2.4.54 + Debian。</strong></p><p><strong>这说明一件重要的事</strong>：<strong>指纹识别不需要"正常页面"</strong>——<code>Server</code> 响应头、错误页样式、默认文件，都能作为判据。</p><div class=table-wrap><table><thead><tr><th>拿到的东西</th><th>有用吗</th></tr></thead><tbody><tr><td><code>Apache 2.4.54</code></td><td>✅ 能对 CVE 表（2.4.49/2.4.50 有路径穿越）</td></tr><tr><td><code>Debian Linux</code></td><td>✅ 决定后续用 <code>apt</code> 还是别的包管理思路</td></tr><tr><td><code>403 Forbidden</code></td><td>✅ <strong>说明目录存在但禁止列表</strong>，是有价值的负信息</td></tr><tr><td><code>Country[RESERVED]</code></td><td>❌ 内网地址，纯噪音</td></tr></tbody></table></div><p><strong><code>-a 1</code> 是"被动优先"级别</strong>，只发一个请求就看响应头和已知路径；<code>-a 3</code> 以上会开始打插件探测，<strong>噪音大很多</strong>。</p><h2 id=二nikto三条提示两条真一条是猜>二、nikto：三条提示，两条真、一条是猜</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>+ Server: Apache/2.4.54 (Debian)
 </span></span><span class=line><span class=cl>+ /profile.php?u=PuzXVroB: Retrieved x-powered-by header: PHP/7.4.33.
@@ -67,8 +67,8 @@
 </a><a class=navcard href=/p/whatweb-fingerprint-usage/><span class=navcard__d>工具类</span>
 <span class=navcard__t>whatweb 用法与参数速查：Web 指纹识别</span>
 </a><a class=navcard href=/p/regexp-grep-syntax-basics/><span class=navcard__d>工具类</span>
-<span class=navcard__t>正则表达式：从一条 grep 命令开始</span></a></nav></section></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>6</span></p><nav class=toc__list><a class=toc__link href=#%e4%b8%80whatweb%e8%bf%9e-403-%e9%83%bd%e8%83%bd%e7%bb%99%e5%87%ba%e6%8c%87%e7%ba%b9 data-toc-target=一whatweb连-403-都能给出指纹 aria-current=true><span class=toc__no>01</span>
-<span class=toc__txt>一、whatweb：连 403 都能给出指纹</span>
+<span class=navcard__t>正则表达式：从一条 grep 命令开始</span></a></nav></section></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>6</span></p><nav class=toc__list><a class=toc__link href=#%e5%ae%9e%e6%b5%8bwhatweb-%e8%bf%9e-403-%e9%83%bd%e8%83%bd%e7%bb%99%e5%87%ba%e6%8c%87%e7%ba%b9 data-toc-target=实测whatweb-连-403-都能给出指纹 aria-current=true><span class=toc__no>01</span>
+<span class=toc__txt>实测：whatweb 连 403 都能给出指纹</span>
 </a><a class=toc__link href=#%e4%ba%8cnikto%e4%b8%89%e6%9d%a1%e6%8f%90%e7%a4%ba%e4%b8%a4%e6%9d%a1%e7%9c%9f%e4%b8%80%e6%9d%a1%e6%98%af%e7%8c%9c data-toc-target=二nikto三条提示两条真一条是猜><span class=toc__no>02</span>
 <span class=toc__txt>二、nikto：三条提示，两条真、一条是猜</span>
 </a><a class=toc__link href=#%e4%b8%89ffuf%e5%8f%aa%e5%9b%9e%e7%ad%94%e8%bf%99%e4%b8%aa%e6%96%87%e4%bb%b6%e5%9c%a8%e4%b8%8d%e5%9c%a8 data-toc-target=三ffuf只回答这个文件在不在><span class=toc__no>03</span>
