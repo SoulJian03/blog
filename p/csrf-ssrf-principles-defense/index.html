@@ -13,12 +13,13 @@
 <span class=art__sep>·</span>
 <time datetime=2026-08-29>2026-08-29</time>
 <span class=art__sep>·</span>
-<span>2 分钟</span></div><h1 class=art__title>CSRF与SSRF入门（原理对比与防御）</h1><p class=art__desc>CSRF 与 SSRF 完整对比：原理差异、攻击链、检测方法、防御措施，帮助区分这两个容易混淆的概念。CSRF 利用的是浏览器自动携带 Cookie 的机制，SSRF 利用的是服务器代理请求 的机制。</p><div class=art__tags><a class=art__tag href=/tags/csrf/>CSRF</a>
+<span>3 分钟</span></div><p class=art__verified><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+命令实测于 自建转账接口 · Origin 伪造仍成功 + SameSite 前提</p><h1 class=art__title>CSRF与SSRF入门（原理对比与防御）</h1><p class=art__desc>CSRF 与 SSRF 完整对比：原理差异、攻击链、检测方法、防御措施，帮助区分这两个容易混淆的概念。CSRF 利用的是浏览器自动携带 Cookie 的机制，SSRF 利用的是服务器代理请求 的机制。</p><div class=art__tags><a class=art__tag href=/tags/csrf/>CSRF</a>
 <a class=art__tag href=/tags/ssrf/>SSRF</a>
 <a class=art__tag href=/tags/%E4%BC%AA%E9%80%A0%E8%AF%B7%E6%B1%82/>伪造请求</a>
 <a class=art__tag href=/tags/web%E5%AE%89%E5%85%A8/>Web安全</a>
 <a class=art__tag href=/tags/%E5%AF%B9%E6%AF%94/>对比</a></div><details class=tocm><summary class=tocm__sum><span>本篇目录</span>
-<span class=tocm__n>5 节</span></summary><nav class=tocm__list><a class=tocm__link href=#%e4%b8%80csrf-vs-ssrf-%e6%a0%b8%e5%bf%83%e5%8c%ba%e5%88%ab><span class=tocm__no>01</span>
+<span class=tocm__n>6 节</span></summary><nav class=tocm__list><a class=tocm__link href=#%e4%b8%80csrf-vs-ssrf-%e6%a0%b8%e5%bf%83%e5%8c%ba%e5%88%ab><span class=tocm__no>01</span>
 <span>一、CSRF vs SSRF 核心区别</span>
 </a><a class=tocm__link href=#%e4%ba%8ccsrf-%e6%94%bb%e5%87%bb%e6%b5%81%e7%a8%8b><span class=tocm__no>02</span>
 <span>二、CSRF 攻击流程</span>
@@ -27,7 +28,9 @@
 </a><a class=tocm__link href=#%e5%9b%9b%e9%98%b2%e5%be%a1%e6%8e%aa%e6%96%bd%e5%af%b9%e6%af%94><span class=tocm__no>04</span>
 <span>四、防御措施对比</span>
 </a><a class=tocm__link href=#%e4%ba%94%e5%b0%8f%e7%bb%93><span class=tocm__no>05</span>
-<span>五、小结</span></a></nav></details><div class=prose id=prose><h2 id=一csrf-vs-ssrf-核心区别>一、CSRF vs SSRF 核心区别</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>CSRF（Cross-Site Request Forgery）：
+<span>五、小结</span>
+</a><a class=tocm__link href=#%e5%ae%9e%e6%b5%8b%e6%9c%8d%e5%8a%a1%e7%ab%af%e4%b8%8d%e7%9c%8b-origin%e8%b7%a8%e7%ab%99%e8%af%b7%e6%b1%82%e7%85%a7%e5%8d%95%e5%85%a8%e6%94%b6><span class=tocm__no>06</span>
+<span>实测：服务端不看 Origin，跨站请求照单全收</span></a></nav></details><div class=prose id=prose><h2 id=一csrf-vs-ssrf-核心区别>一、CSRF vs SSRF 核心区别</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>CSRF（Cross-Site Request Forgery）：
 </span></span><span class=line><span class=cl>  受害者浏览器 → 被攻击的服务器
 </span></span><span class=line><span class=cl>  攻击者利用受害者的身份发起请求
 </span></span><span class=line><span class=cl>
@@ -61,7 +64,13 @@
 </span></span><span class=line><span class=ln> 8</span><span class=cl>  ① URL 白名单
 </span></span><span class=line><span class=ln> 9</span><span class=cl>  ② 禁用非 http(s) 协议
 </span></span><span class=line><span class=ln>10</span><span class=cl>  ③ 禁止内网 IP
-</span></span><span class=line><span class=ln>11</span><span class=cl>  ④ 网络层隔离</span></span></code></pre></div></figure><h2 id=五小结>五、小结</h2><p>CSRF 利用的是<strong>浏览器自动携带 Cookie</strong> 的机制，SSRF 利用的是<strong>服务器代理请求</strong> 的机制。两者名字相似但原理完全不同，防御方式也完全不同。</p><p>延伸阅读：<a class=link href=/p/ssrf-exploitation-bypass-advanced/>SSRF深入实战</a> · <a class=link href=/p/xss-to-csrf-account-takeover/>XSS 打 CSRF</a> · <a class=link href=/p/ssrf-to-redis-gopher-getshell/>SSRF 打 Redis</a> · <a class=link href=/p/xss-types-validation-defense/>XSS 原理</a></p></div><footer class=art__foot><div class=art__meta2><span class=art__meta2-k>难度</span><span class="badge diff-4">进阶</span></div><div class=art__lic><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
+</span></span><span class=line><span class=ln>11</span><span class=cl>  ④ 网络层隔离</span></span></code></pre></div></figure><h2 id=五小结>五、小结</h2><p>CSRF 利用的是<strong>浏览器自动携带 Cookie</strong> 的机制，SSRF 利用的是<strong>服务器代理请求</strong> 的机制。两者名字相似但原理完全不同，防御方式也完全不同。</p><h2 id=实测服务端不看-origin跨站请求照单全收>实测：服务端不看 Origin，跨站请求照单全收</h2><p>写一个只校验 Cookie、<strong>完全不看 Origin/Referer</strong> 的转账接口，逐个场景打。</p><p><strong>① 没登录态，拒绝：</strong></p><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>$ curl -X POST http://127.0.0.1:8103/transfer -d &#34;to=bob&amp;amount=100&#34;
+</span></span><span class=line><span class=cl>not logged in        [401]</span></span></code></pre></div></figure><p><strong>② 带合法 Cookie，正常转账：</strong></p><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>$ curl -X POST http://127.0.0.1:8103/transfer -H &#34;Cookie: sid=alice&#34; -d &#34;to=bob&amp;amount=100&#34;
+</span></span><span class=line><span class=cl>transferred 100 to bob, balance=900, origin_seen=(none)</span></span></code></pre></div></figure><p><strong>③ 关键一步：把 Origin 换成恶意站，仍然成功：</strong></p><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>$ curl -X POST http://127.0.0.1:8103/transfer \
+</span></span><span class=line><span class=cl>    -H &#34;Cookie: sid=alice&#34; -H &#34;Origin: https://evil.example&#34; \
+</span></span><span class=line><span class=cl>    -d &#34;to=bob&amp;amount=50&#34;
+</span></span><span class=line><span class=cl>transferred 50 to bob, balance=850, origin_seen=https://evil.example</span></span></code></pre></div></figure><p><strong><code>origin_seen=https://evil.example</code>，服务端照收不误。</strong> 它把来源记下来了，<strong>但从来没拿它做判断</strong>。</p><p><strong>④ 连 Origin 都不带，还是成功：</strong></p><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>$ curl -X POST http://127.0.0.1:8103/transfer -H &#34;Cookie: sid=alice&#34; -d &#34;to=bob&amp;amount=25&#34;
+</span></span><span class=line><span class=cl>transferred 25 to bob, balance=825, origin_seen=(none)</span></span></code></pre></div></figure><p><strong>服务端缺的是三样东西里的全部</strong>：CSRF token、Origin 校验、Referer 校验。</p><p><strong>但这里必须说清一个前提，否则就是误报：</strong></p><blockquote><p><strong>服务端不看 Origin 只说明"它不设防"，能不能真被利用，取决于 Cookie 的 <code>SameSite</code>。</strong></p></blockquote><div class=table-wrap><table><thead><tr><th>Cookie 配置</th><th>跨站 POST 会不会带 Cookie</th><th>能否 CSRF</th></tr></thead><tbody><tr><td><code>SameSite=Strict</code></td><td>不带</td><td>打不通</td></tr><tr><td><code>SameSite=Lax</code>（现代浏览器默认）</td><td><strong>POST 不带</strong>，只有顶级 GET 导航带</td><td><strong>打不通</strong></td></tr><tr><td><code>SameSite=None; Secure</code></td><td><strong>带上</strong></td><td><strong>能打通</strong></td></tr><tr><td>没写 SameSite（老浏览器）</td><td>带上</td><td>能打通</td></tr></tbody></table></div><p><strong>所以正确的验证顺序是：先看 <code>Set-Cookie</code> 有没有 <code>SameSite=None</code>，再看服务端有没有校验 Origin，最后才判断"能不能打"。</strong></p><p>只看"服务端没校验 Origin"就报高危，是这两年被退回过最多的一类 CSRF 报告——<strong>浏览器早就把默认值改成 Lax 了。</strong></p><p>延伸阅读：<a class=link href=/p/ssrf-exploitation-bypass-advanced/>SSRF深入实战</a> · <a class=link href=/p/xss-to-csrf-account-takeover/>XSS 打 CSRF</a> · <a class=link href=/p/ssrf-to-redis-gopher-getshell/>SSRF 打 Redis</a> · <a class=link href=/p/xss-types-validation-defense/>XSS 原理</a></p></div><footer class=art__foot><div class=art__meta2><span class=art__meta2-k>难度</span><span class="badge diff-4">进阶</span></div><div class=art__lic><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
 <span>本站内容仅用于授权测试环境下的安全学习。转载需署名作者并注明出处。</span></div><p class=art__lastmod>最后更新于 2026-08-30 10:00</p><nav class=art__nav aria-label=前后篇><a class=navcard href=/p/dhcp-dora-process-risks/><span class=navcard__d>前一篇</span>
 <span class=navcard__t>DHCP 协议：DORA 四步与三个安全风险</span>
 </a><a class="navcard navcard--next" href=/p/cors-misconfiguration-exploitation/><span class=navcard__d>后一篇</span>
@@ -76,7 +85,7 @@
 </a><a class=navcard href=/p/ssrf-to-redis-gopher-getshell/><span class=navcard__d>漏洞</span>
 <span class=navcard__t>SSRF 打 Redis：gopher 协议这条链怎么成立</span>
 </a><a class=navcard href=/p/ssrf-exploitation-bypass-advanced/><span class=navcard__d>漏洞</span>
-<span class=navcard__t>SSRF深入实战：利用面与绕过手法</span></a></nav></section></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>5</span></p><nav class=toc__list><a class=toc__link href=#%e4%b8%80csrf-vs-ssrf-%e6%a0%b8%e5%bf%83%e5%8c%ba%e5%88%ab data-toc-target=一csrf-vs-ssrf-核心区别 aria-current=true><span class=toc__no>01</span>
+<span class=navcard__t>SSRF深入实战：利用面与绕过手法</span></a></nav></section></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>6</span></p><nav class=toc__list><a class=toc__link href=#%e4%b8%80csrf-vs-ssrf-%e6%a0%b8%e5%bf%83%e5%8c%ba%e5%88%ab data-toc-target=一csrf-vs-ssrf-核心区别 aria-current=true><span class=toc__no>01</span>
 <span class=toc__txt>一、CSRF vs SSRF 核心区别</span>
 </a><a class=toc__link href=#%e4%ba%8ccsrf-%e6%94%bb%e5%87%bb%e6%b5%81%e7%a8%8b data-toc-target=二csrf-攻击流程><span class=toc__no>02</span>
 <span class=toc__txt>二、CSRF 攻击流程</span>
@@ -85,7 +94,9 @@
 </a><a class=toc__link href=#%e5%9b%9b%e9%98%b2%e5%be%a1%e6%8e%aa%e6%96%bd%e5%af%b9%e6%af%94 data-toc-target=四防御措施对比><span class=toc__no>04</span>
 <span class=toc__txt>四、防御措施对比</span>
 </a><a class=toc__link href=#%e4%ba%94%e5%b0%8f%e7%bb%93 data-toc-target=五小结><span class=toc__no>05</span>
-<span class=toc__txt>五、小结</span></a></nav></aside></div><footer class=foot><div class=foot__flow aria-hidden=true><span class=foot__flow-line></span></div><div class=foot__in><div class=foot__row><div class=foot__brand><img class=foot__av src=/img/avatar_hu_14e84bd5e4565321.jpg width=36 height=36 alt><div class=foot__brandtxt><p class=foot__n>SoulJian</p><p class=foot__quote>人生所有的痛苦，皆来自于我执</p></div></div><nav class=foot__nav aria-label=页脚导航><a class=foot__link href=/notes/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7A2 2 0 005 5v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/></svg>
+<span class=toc__txt>五、小结</span>
+</a><a class=toc__link href=#%e5%ae%9e%e6%b5%8b%e6%9c%8d%e5%8a%a1%e7%ab%af%e4%b8%8d%e7%9c%8b-origin%e8%b7%a8%e7%ab%99%e8%af%b7%e6%b1%82%e7%85%a7%e5%8d%95%e5%85%a8%e6%94%b6 data-toc-target=实测服务端不看-origin跨站请求照单全收><span class=toc__no>06</span>
+<span class=toc__txt>实测：服务端不看 Origin，跨站请求照单全收</span></a></nav></aside></div><footer class=foot><div class=foot__flow aria-hidden=true><span class=foot__flow-line></span></div><div class=foot__in><div class=foot__row><div class=foot__brand><img class=foot__av src=/img/avatar_hu_14e84bd5e4565321.jpg width=36 height=36 alt><div class=foot__brandtxt><p class=foot__n>SoulJian</p><p class=foot__quote>人生所有的痛苦，皆来自于我执</p></div></div><nav class=foot__nav aria-label=页脚导航><a class=foot__link href=/notes/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7A2 2 0 005 5v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/></svg>
 <span>笔记</span>
 </a><a class=foot__link href=/work/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
 <span>作品</span>
