@@ -13,12 +13,13 @@
 <span class=art__sep>·</span>
 <time datetime=2026-08-29>2026-08-29</time>
 <span class=art__sep>·</span>
-<span>2 分钟</span></div><h1 class=art__title>命令注入：原理、载体、检测与防御</h1><p class=art__desc>命令注入完整指南：原理、攻击链、常见载体、检测方法、防御措施，附命令注入攻击链拓扑图。命令注入的本质是：用户输入拼接到操作系统命令中，被 shell 当作命令执行。</p><div class=art__tags><a class=art__tag href=/tags/%E5%91%BD%E4%BB%A4%E6%B3%A8%E5%85%A5/>命令注入</a>
+<span>3 分钟</span></div><p class=art__verified><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+命令实测于 自建靶机实测 · 三类注入同时复现</p><h1 class=art__title>命令注入：原理、载体、检测与防御</h1><p class=art__desc>命令注入完整指南：原理、攻击链、常见载体、检测方法、防御措施，附命令注入攻击链拓扑图。命令注入的本质是：用户输入拼接到操作系统命令中，被 shell 当作命令执行。</p><div class=art__tags><a class=art__tag href=/tags/%E5%91%BD%E4%BB%A4%E6%B3%A8%E5%85%A5/>命令注入</a>
 <a class=art__tag href=/tags/%E6%B3%A8%E5%85%A5%E6%BC%8F%E6%B4%9E/>注入漏洞</a>
 <a class=art__tag href=/tags/os%E5%91%BD%E4%BB%A4/>OS命令</a>
 <a class=art__tag href=/tags/web%E5%AE%89%E5%85%A8/>Web安全</a>
 <a class=art__tag href=/tags/rce/>RCE</a></div><details class=tocm><summary class=tocm__sum><span>本篇目录</span>
-<span class=tocm__n>7 节</span></summary><nav class=tocm__list><a class=tocm__link href=#%e4%b8%80%e5%8e%9f%e7%90%86><span class=tocm__no>01</span>
+<span class=tocm__n>8 节</span></summary><nav class=tocm__list><a class=tocm__link href=#%e4%b8%80%e5%8e%9f%e7%90%86><span class=tocm__no>01</span>
 <span>一、原理</span>
 </a><a class=tocm__link href=#%e4%ba%8c%e5%91%bd%e4%bb%a4%e6%b3%a8%e5%85%a5%e6%94%bb%e5%87%bb%e9%93%be><span class=tocm__no>02</span>
 <span>二、命令注入攻击链</span>
@@ -31,7 +32,9 @@
 </a><a class=tocm__link href=#%e5%85%ad%e9%98%b2%e5%be%a1%e6%8e%aa%e6%96%bd><span class=tocm__no>06</span>
 <span>六、防御措施</span>
 </a><a class=tocm__link href=#%e4%b8%83%e5%b0%8f%e7%bb%93><span class=tocm__no>07</span>
-<span>七、小结</span></a></nav></details><div class=prose id=prose><p><strong>只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。</strong></p><h2 id=一原理>一、原理</h2><p>命令注入的本质是：用户输入拼接到操作系统命令中，被 shell 当作命令执行。</p><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=ln>1</span><span class=cl>正常代码：
+<span>七、小结</span>
+</a><a class=tocm__link href=#%e5%ae%9e%e6%b5%8b-%e6%8b%bc%e8%bf%9b%e5%8e%bb%e7%b3%bb%e7%bb%9f%e7%9a%84-id-%e5%b0%b1%e5%9b%9e%e6%9d%a5%e4%ba%86><span class=tocm__no>08</span>
+<span>实测：&lt;code>;&lt;/code> 拼进去，系统的 &lt;code>id&lt;/code> 就回来了</span></a></nav></details><div class=prose id=prose><p><strong>只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。</strong></p><h2 id=一原理>一、原理</h2><p>命令注入的本质是：用户输入拼接到操作系统命令中，被 shell 当作命令执行。</p><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=ln>1</span><span class=cl>正常代码：
 </span></span><span class=line><span class=ln>2</span><span class=cl>  $ip = $_GET[&#39;ip&#39;];
 </span></span><span class=line><span class=ln>3</span><span class=cl>  system(&#34;ping -c 1 &#34; . $ip);
 </span></span><span class=line><span class=ln>4</span><span class=cl>
@@ -81,7 +84,15 @@
 </span></span><span class=line><span class=ln>13</span><span class=cl>4. 最小权限
 </span></span><span class=line><span class=ln>14</span><span class=cl>   Web 进程使用普通用户（www-data）
 </span></span><span class=line><span class=ln>15</span><span class=cl>   禁止 sudo / 敏感命令执行权限
-</span></span><span class=line><span class=ln>16</span><span class=cl>   防火墙限制出站连接</span></span></code></pre></div></figure><h2 id=七小结>七、小结</h2><p>命令注入的危害比 SQL 注入更直接——能直接执行操作系统命令。防御核心是<strong>不要拼接用户输入到系统命令中</strong>，使用参数化 API（如 subprocess.run 列表模式）代替字符串拼接。</p><p>延伸阅读：<a class=link href=/p/rce-code-execution-vs-command-execution/>代码执行与命令执行</a> · <a class=link href=/p/lfi-rfi-file-inclusion/>文件包含</a> · <a class=link href=/p/sql-injection-types-defense/>SQL 注入原理</a> · <a class=link href=/p/php-file-inclusion-filter-chain/>PHP 文件包含进阶</a></p></div><footer class=art__foot><div class=art__meta2><span class=art__meta2-k>难度</span><span class="badge diff-4">进阶</span></div><div class=art__lic><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
+</span></span><span class=line><span class=ln>16</span><span class=cl>   防火墙限制出站连接</span></span></code></pre></div></figure><h2 id=七小结>七、小结</h2><p>命令注入的危害比 SQL 注入更直接——能直接执行操作系统命令。防御核心是<strong>不要拼接用户输入到系统命令中</strong>，使用参数化 API（如 subprocess.run 列表模式）代替字符串拼接。</p><h2 id=实测-拼进去系统的-id-就回来了>实测：<code>;</code> 拼进去，系统的 <code>id</code> 就回来了</h2><p>一个把参数直接拼进 <code>shell=True</code> 的命令测试接口：</p><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>$ curl &#34;http://127.0.0.1:8100/ping?host=127.0.0.1&#34;
+</span></span><span class=line><span class=cl>
+</span></span><span class=line><span class=cl>--- 127.0.0.1 ping statistics ---
+</span></span><span class=line><span class=cl>1 packets transmitted, 1 packets received, 0.0% packet loss
+</span></span><span class=line><span class=cl>round-trip min/avg/max/stddev = 0.044/0.044/0.044/0.000 ms</span></span></code></pre></div></figure><p><strong>正常。现在把 <code>;id</code> 拼上去：</strong></p><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>$ curl &#34;http://127.0.0.1:8100/ping?host=127.0.0.1;id&#34;
+</span></span><span class=line><span class=cl>
+</span></span><span class=line><span class=cl>--- 127.0.0.1 ping statistics ---
+</span></span><span class=line><span class=cl>1 packets transmitted, 1 packets received, 0.0% packet loss
+</span></span><span class=line><span class=cl>uid=501(souljian) gid=20(staff) groups=20(staff),12(everyone),61(localaccounts),...</span></span></code></pre></div></figure><p><strong>最后那行 <code>uid=501(...)</code> 就是证据。</strong> ping 的输出在前，<code>id</code> 的输出在后——<strong><code>;</code> 把两条命令串起来了</strong>。</p><p><strong>编码后的 <code>%3B</code> 同样能打</strong>（服务端解码后还是 <code>;</code>）：</p><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>$ curl &#34;http://127.0.0.1:8100/ping?host=127.0.0.1%3Bid&#34;   → 同样回显 uid=501</span></span></code></pre></div></figure><p><strong>判据只有一个：回显里出现了你额外命令的输出。</strong> 不用写文件、不用回连，<code>id</code> 或 <code>whoami</code> 就足够定性，而且完全无害。</p><p><strong>踩不到坑的两个原因</strong>：<code>shell=True</code>（把字符串交给 shell 解析）、参数未做白名单（host 应该是域名/IP，却被允许含分号）。<strong>两者去掉任意一个，这条链就断了。</strong></p><p>延伸阅读：<a class=link href=/p/rce-code-execution-vs-command-execution/>代码执行与命令执行</a> · <a class=link href=/p/lfi-rfi-file-inclusion/>文件包含</a> · <a class=link href=/p/sql-injection-types-defense/>SQL 注入原理</a> · <a class=link href=/p/php-file-inclusion-filter-chain/>PHP 文件包含进阶</a></p></div><footer class=art__foot><div class=art__meta2><span class=art__meta2-k>难度</span><span class="badge diff-4">进阶</span></div><div class=art__lic><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
 <span>本站内容仅用于授权测试环境下的安全学习。转载需署名作者并注明出处。</span></div><p class=art__lastmod>最后更新于 2026-08-30 10:00</p><nav class=art__nav aria-label=前后篇><a class=navcard href=/p/path-traversal-exploitation/><span class=navcard__d>前一篇</span>
 <span class=navcard__t>目录穿越：../../ 怎么绕过，怎么修</span>
 </a><a class="navcard navcard--next" href=/p/honeypot-capabilities-limits/><span class=navcard__d>后一篇</span>
@@ -96,7 +107,7 @@
 </a><a class=navcard href=/p/fastjson-1-2-24-jndi-rce/><span class=navcard__d>漏洞</span>
 <span class=navcard__t>Fastjson 1.2.24：autoType 到 JNDI 的 RCE 链</span>
 </a><a class=navcard href=/p/php-fpm-cve-2019-11043-rce/><span class=navcard__d>漏洞</span>
-<span class=navcard__t>PHP-FPM CVE-2019-11043：PATH_INFO 下溢到 RCE</span></a></nav></section></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>10</span></p><nav class=toc__list><a class=toc__link href=#%e4%b8%80%e5%8e%9f%e7%90%86 data-toc-target=一原理 aria-current=true><span class=toc__no>01</span>
+<span class=navcard__t>PHP-FPM CVE-2019-11043：PATH_INFO 下溢到 RCE</span></a></nav></section></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>11</span></p><nav class=toc__list><a class=toc__link href=#%e4%b8%80%e5%8e%9f%e7%90%86 data-toc-target=一原理 aria-current=true><span class=toc__no>01</span>
 <span class=toc__txt>一、原理</span>
 </a><a class=toc__link href=#%e4%ba%8c%e5%91%bd%e4%bb%a4%e6%b3%a8%e5%85%a5%e6%94%bb%e5%87%bb%e9%93%be data-toc-target=二命令注入攻击链><span class=toc__no>02</span>
 <span class=toc__txt>二、命令注入攻击链</span>
@@ -110,11 +121,13 @@
 <span class=toc__txt>六、防御措施</span>
 </a><a class=toc__link href=#%e4%b8%83%e5%b0%8f%e7%bb%93 data-toc-target=七小结><span class=toc__no>07</span>
 <span class=toc__txt>七、小结</span>
-</a><a class="toc__link toc__link--h3" href=#1-ping-%e5%91%bd%e4%bb%a4%e6%b3%a8%e5%85%a5 data-toc-target=1-ping-命令注入><span class=toc__no>08</span>
+</a><a class=toc__link href=#%e5%ae%9e%e6%b5%8b-%e6%8b%bc%e8%bf%9b%e5%8e%bb%e7%b3%bb%e7%bb%9f%e7%9a%84-id-%e5%b0%b1%e5%9b%9e%e6%9d%a5%e4%ba%86 data-toc-target=实测-拼进去系统的-id-就回来了><span class=toc__no>08</span>
+<span class=toc__txt>实测：&lt;code>;&lt;/code> 拼进去，系统的 &lt;code>id&lt;/code> 就回来了</span>
+</a><a class="toc__link toc__link--h3" href=#1-ping-%e5%91%bd%e4%bb%a4%e6%b3%a8%e5%85%a5 data-toc-target=1-ping-命令注入><span class=toc__no>09</span>
 <span class=toc__txt>1. Ping 命令注入</span>
-</a><a class="toc__link toc__link--h3" href=#2-%e6%96%87%e4%bb%b6%e8%b7%af%e5%be%84%e6%b3%a8%e5%85%a5 data-toc-target=2-文件路径注入><span class=toc__no>09</span>
+</a><a class="toc__link toc__link--h3" href=#2-%e6%96%87%e4%bb%b6%e8%b7%af%e5%be%84%e6%b3%a8%e5%85%a5 data-toc-target=2-文件路径注入><span class=toc__no>10</span>
 <span class=toc__txt>2. 文件路径注入</span>
-</a><a class="toc__link toc__link--h3" href=#3-%e4%b8%8b%e8%bd%bd%e8%bd%ac%e6%8d%a2%e5%b7%a5%e5%85%b7 data-toc-target=3-下载转换工具><span class=toc__no>10</span>
+</a><a class="toc__link toc__link--h3" href=#3-%e4%b8%8b%e8%bd%bd%e8%bd%ac%e6%8d%a2%e5%b7%a5%e5%85%b7 data-toc-target=3-下载转换工具><span class=toc__no>11</span>
 <span class=toc__txt>3. 下载/转换工具</span></a></nav></aside></div><footer class=foot><div class=foot__flow aria-hidden=true><span class=foot__flow-line></span></div><div class=foot__in><div class=foot__row><div class=foot__brand><img class=foot__av src=/img/avatar_hu_14e84bd5e4565321.jpg width=36 height=36 alt><div class=foot__brandtxt><p class=foot__n>SoulJian</p><p class=foot__quote>人生所有的痛苦，皆来自于我执</p></div></div><nav class=foot__nav aria-label=页脚导航><a class=foot__link href=/notes/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7A2 2 0 005 5v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/></svg>
 <span>笔记</span>
 </a><a class=foot__link href=/work/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
