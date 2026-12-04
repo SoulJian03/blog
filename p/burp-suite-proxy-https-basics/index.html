@@ -13,12 +13,13 @@
 <span class=art__sep>·</span>
 <time datetime=2026-08-29>2026-08-29</time>
 <span class=art__sep>·</span>
-<span>3 分钟</span></div><h1 class=art__title>Burp Suite 基础（代理拦截与 HTTPS 解密）</h1><p class=art__desc>Proxy 拦截、HTTPS 证书、Repeater 重放、Intruder 爆破、Target 站点地图，含架构图与配置模板。</p><div class=art__tags><a class=art__tag href=/tags/burp-suite/>Burp Suite</a>
+<span>4 分钟</span></div><p class=art__verified><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+命令实测于 自写 40 行代理 · HTTP 明文 vs HTTPS CONNECT</p><h1 class=art__title>Burp Suite 基础（代理拦截与 HTTPS 解密）</h1><p class=art__desc>Proxy 拦截、HTTPS 证书、Repeater 重放、Intruder 爆破、Target 站点地图，含架构图与配置模板。</p><div class=art__tags><a class=art__tag href=/tags/burp-suite/>Burp Suite</a>
 <a class=art__tag href=/tags/%E4%BB%A3%E7%90%86%E6%8B%A6%E6%88%AA/>代理拦截</a>
 <a class=art__tag href=/tags/https%E8%A7%A3%E5%AF%86/>HTTPS解密</a>
 <a class=art__tag href=/tags/%E6%B8%97%E9%80%8F%E6%B5%8B%E8%AF%95/>渗透测试</a>
 <a class=art__tag href=/tags/%E5%B7%A5%E5%85%B7/>工具</a></div><details class=tocm><summary class=tocm__sum><span>本篇目录</span>
-<span class=tocm__n>7 节</span></summary><nav class=tocm__list><a class=tocm__link href=#%e4%b8%80burp-suite-%e6%98%af%e4%bb%80%e4%b9%88><span class=tocm__no>01</span>
+<span class=tocm__n>8 节</span></summary><nav class=tocm__list><a class=tocm__link href=#%e4%b8%80burp-suite-%e6%98%af%e4%bb%80%e4%b9%88><span class=tocm__no>01</span>
 <span>一、Burp Suite 是什么</span>
 </a><a class=tocm__link href=#%e4%ba%8cburp-%e6%9e%b6%e6%9e%84%e4%b8%8e%e6%8b%a6%e6%88%aa%e6%b5%81%e7%a8%8b%e5%9b%be><span class=tocm__no>02</span>
 <span>二、Burp 架构与拦截流程图</span>
@@ -31,7 +32,9 @@
 </a><a class=tocm__link href=#%e5%85%ad%e5%bd%b1%e5%93%8d%e4%b8%8e%e9%80%82%e7%94%a8><span class=tocm__no>06</span>
 <span>六、影响与适用</span>
 </a><a class=tocm__link href=#%e4%b8%83%e5%b0%8f%e7%bb%93><span class=tocm__no>07</span>
-<span>七、小结</span></a></nav></details><div class=prose id=prose><p><strong>只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。</strong></p><h2 id=一burp-suite-是什么>一、Burp Suite 是什么</h2><p>Burp Suite 是渗透测试最核心的 HTTP 代理工具，在浏览器和目标服务器之间做中间人拦截，允许你查看、修改、重放每一个 HTTP 请求和响应。</p><h2 id=二burp-架构与拦截流程图>二、Burp 架构与拦截流程图</h2><figure class=figure-block data-zoom><div class=panel><img src=/img/burp-suite-architecture.svg alt="Burp Suite 架构与拦截流程：浏览器 → Burp Proxy → 目标服务器" width=1200 height=572 loading=lazy decoding=async></div><figcaption>Burp Suite 架构与拦截流程：浏览器 → Burp Proxy → 目标服务器</figcaption></figure><h2 id=三基础配置>三、基础配置</h2><h3 id=1-启动与端口设置>1. 启动与端口设置</h3><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>打开 Burp Suite → Proxy → Options
+<span>七、小结</span>
+</a><a class=tocm__link href=#%e5%ae%9e%e6%b5%8b%e8%87%aa%e5%b7%b1%e5%86%99%e4%b8%80%e4%b8%aa-40-%e8%a1%8c%e4%bb%a3%e7%90%86%e7%9c%8b-burp-%e5%88%b0%e5%ba%95%e7%9c%8b%e5%88%b0%e4%ba%86%e4%bb%80%e4%b9%88><span class=tocm__no>08</span>
+<span>实测：自己写一个 40 行代理，看 Burp 到底看到了什么</span></a></nav></details><div class=prose id=prose><p><strong>只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。</strong></p><h2 id=一burp-suite-是什么>一、Burp Suite 是什么</h2><p>Burp Suite 是渗透测试最核心的 HTTP 代理工具，在浏览器和目标服务器之间做中间人拦截，允许你查看、修改、重放每一个 HTTP 请求和响应。</p><h2 id=二burp-架构与拦截流程图>二、Burp 架构与拦截流程图</h2><figure class=figure-block data-zoom><div class=panel><img src=/img/burp-suite-architecture.svg alt="Burp Suite 架构与拦截流程：浏览器 → Burp Proxy → 目标服务器" width=1200 height=572 loading=lazy decoding=async></div><figcaption>Burp Suite 架构与拦截流程：浏览器 → Burp Proxy → 目标服务器</figcaption></figure><h2 id=三基础配置>三、基础配置</h2><h3 id=1-启动与端口设置>1. 启动与端口设置</h3><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>打开 Burp Suite → Proxy → Options
 </span></span><span class=line><span class=cl>  监听端口：127.0.0.1:8080（默认）
 </span></span><span class=line><span class=cl>  勾选 &#34;Intercept is on&#34;（拦截开启）</span></span></code></pre></div></figure><h3 id=2-浏览器配置代理>2. 浏览器配置代理</h3><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>浏览器设置 → 网络 → 代理服务器：
 </span></span><span class=line><span class=cl>  HTTP: 127.0.0.1 端口 8080
@@ -89,7 +92,11 @@
 </span></span><span class=line><span class=cl>第 3 步：验证 HTTPS 流量可见
 </span></span><span class=line><span class=cl>第 4 步：打开 Intercept 开始测试
 </span></span><span class=line><span class=cl>第 5 步：改参数 → Forward → 看结果
-</span></span><span class=line><span class=cl>第 6 步：批量测试用 Intruder</span></span></code></pre></div></figure><h2 id=六影响与适用>六、影响与适用</h2><p>Burp Suite 是 Web 渗透测试的"瑞士军刀"：拦截、修改、重放、爆破，所有 HTTP 相关操作都能做。它是渗透测试人员的<strong>第一工具</strong>。</p><h2 id=七小结>七、小结</h2><p>Burp Suite 是渗透测试最核心的工具。掌握 Proxy 拦截 + HTTPS 解密 + Repeater 手工验证 + Intruder 批量测试，就能完成 80% 的 Web 渗透测试工作。</p><blockquote><p>工具出处：Burp Suite Community：https://portswigger.net/burp/communitydownload。</p></blockquote><p>延伸阅读：<a class=link href=/p/burp-suite-modules-practice/>Burp 六个模块</a> · <a class=link href=/p/mumu-emulator-burp-system-cert/>MuMu 装系统证书</a> · <a class=link href=/p/wechat-miniprogram-traffic-capture/>微信小程序抓包</a> · <a class=link href=/p/mobile-app-traffic-capture-cert/>手机 APP 抓包</a></p></div><footer class=art__foot><div class=art__meta2><span class=art__meta2-k>难度</span><span class="badge diff-4">进阶</span></div><div class=art__lic><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
+</span></span><span class=line><span class=cl>第 6 步：批量测试用 Intruder</span></span></code></pre></div></figure><h2 id=六影响与适用>六、影响与适用</h2><p>Burp Suite 是 Web 渗透测试的"瑞士军刀"：拦截、修改、重放、爆破，所有 HTTP 相关操作都能做。它是渗透测试人员的<strong>第一工具</strong>。</p><h2 id=七小结>七、小结</h2><p>Burp Suite 是渗透测试最核心的工具。掌握 Proxy 拦截 + HTTPS 解密 + Repeater 手工验证 + Intruder 批量测试，就能完成 80% 的 Web 渗透测试工作。</p><blockquote><p>工具出处：Burp Suite Community：https://portswigger.net/burp/communitydownload。</p></blockquote><h2 id=实测自己写一个-40-行代理看-burp-到底看到了什么>实测：自己写一个 40 行代理，看 Burp 到底看到了什么</h2><p>Burp 的核心就是"客户端信任的中间人"。先不看界面，把最底层跑一遍：一个只做转发和日志的代理。</p><p><strong>① HTTP 请求——代理看到完整 URL 和明文头：</strong></p><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>PROXY-SAW: GET http://example.com/ HTTP/1.1</span></span></code></pre></div></figure><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>$ curl -x http://127.0.0.1:8888 http://example.com/
+</span></span><span class=line><span class=cl>HTTP 200</span></span></code></pre></div></figure><p><strong>代理拿到的是 <code>GET http://example.com/</code>——带完整域名的绝对 URI。</strong> 这是 HTTP 代理模式（不是透明代理）的特征。</p><p><strong>② HTTPS 请求——代理只看到 <code>CONNECT</code>：</strong></p><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>PROXY-SAW: CONNECT example.com:443 HTTP/1.1
+</span></span><span class=line><span class=cl>PROXY-SAW: CONNECT www.souljian.cn:443 HTTP/1.1</span></span></code></pre></div></figure><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>$ curl -x http://127.0.0.1:8888 https://example.com/
+</span></span><span class=line><span class=cl>HTTPS 200</span></span></code></pre></div></figure><p><strong>只有 <code>CONNECT 主机:端口</code>，之后的字节全是密文，代理原样转发。</strong></p><p><strong>③ 关键观察：隧道模式下证书校验依然通过。</strong></p><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>$ curl -x http://127.0.0.1:8888 https://www.souljian.cn/     （没加 -k）
+</span></span><span class=line><span class=cl>HTTPS-with-verify 200</span></span></code></pre></div></figure><p><strong>因为代理没有解密</strong>——它只是把 TCP 字节搬运过去，TLS 是客户端和服务器端到端协商的。<strong>这就是"不装 CA 时 Burp 只能看到域名"的底层原因。</strong></p><p><strong>这就把 Burp 的两种工作模式讲清了：</strong></p><div class=table-wrap><table><thead><tr><th>模式</th><th>代理看到</th><th>前提</th></tr></thead><tbody><tr><td>隧道（不装 CA）</td><td>只有 <code>CONNECT 域名:443</code></td><td>默认状态</td></tr><tr><td>解密（装 CA）</td><td>完整请求行、头、正文</td><td><strong>客户端信任 Burp 的根证书</strong></td></tr></tbody></table></div><p><strong>②→③ 的差别只有一个动作：把 Burp 的 CA 装进系统/浏览器信任库。</strong> 装了之后 Burp 才能对客户端"冒充"目标站点，签一张它自己造的证书。</p><p><strong>这也是为什么"抓不到 HTTPS 包的四个原因"里，第一条永远是"CA 没装对"</strong>——不是 Burp 坏了，是客户端不肯接受那张假证书。<strong>验证方法：浏览器里看证书签发者，是 Burp 就说明装对了。</strong></p><p>延伸阅读：<a class=link href=/p/burp-suite-modules-practice/>Burp 六个模块</a> · <a class=link href=/p/mumu-emulator-burp-system-cert/>MuMu 装系统证书</a> · <a class=link href=/p/wechat-miniprogram-traffic-capture/>微信小程序抓包</a> · <a class=link href=/p/mobile-app-traffic-capture-cert/>手机 APP 抓包</a></p></div><footer class=art__foot><div class=art__meta2><span class=art__meta2-k>难度</span><span class="badge diff-4">进阶</span></div><div class=art__lic><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
 <span>本站内容仅用于授权测试环境下的安全学习。转载需署名作者并注明出处。</span></div><p class=art__lastmod>最后更新于 2026-08-30 10:00</p><nav class=art__nav aria-label=前后篇><a class=navcard href=/p/access-log-attack-trace-analysis/><span class=navcard__d>前一篇</span>
 <span class=navcard__t>access.log 找攻击痕迹：六个字段、五类模式与判断顺序</span>
 </a><a class="navcard navcard--next" href=/p/behinder-godzilla-webshell-manager/><span class=navcard__d>后一篇</span>
@@ -104,7 +111,7 @@
 </a><a class=navcard href=/p/regexp-grep-syntax-basics/><span class=navcard__d>工具类</span>
 <span class=navcard__t>正则表达式：从一条 grep 命令开始</span>
 </a><a class=navcard href=/p/apk-decompile-unpack-jadx-frida/><span class=navcard__d>工具类</span>
-<span class=navcard__t>APK 反编译与脱壳：从 jadx 到 frida-dexdump</span></a></nav></section></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>14</span></p><nav class=toc__list><a class=toc__link href=#%e4%b8%80burp-suite-%e6%98%af%e4%bb%80%e4%b9%88 data-toc-target=一burp-suite-是什么 aria-current=true><span class=toc__no>01</span>
+<span class=navcard__t>APK 反编译与脱壳：从 jadx 到 frida-dexdump</span></a></nav></section></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>15</span></p><nav class=toc__list><a class=toc__link href=#%e4%b8%80burp-suite-%e6%98%af%e4%bb%80%e4%b9%88 data-toc-target=一burp-suite-是什么 aria-current=true><span class=toc__no>01</span>
 <span class=toc__txt>一、Burp Suite 是什么</span>
 </a><a class=toc__link href=#%e4%ba%8cburp-%e6%9e%b6%e6%9e%84%e4%b8%8e%e6%8b%a6%e6%88%aa%e6%b5%81%e7%a8%8b%e5%9b%be data-toc-target=二burp-架构与拦截流程图><span class=toc__no>02</span>
 <span class=toc__txt>二、Burp 架构与拦截流程图</span>
@@ -118,19 +125,21 @@
 <span class=toc__txt>六、影响与适用</span>
 </a><a class=toc__link href=#%e4%b8%83%e5%b0%8f%e7%bb%93 data-toc-target=七小结><span class=toc__no>07</span>
 <span class=toc__txt>七、小结</span>
-</a><a class="toc__link toc__link--h3" href=#1-%e5%90%af%e5%8a%a8%e4%b8%8e%e7%ab%af%e5%8f%a3%e8%ae%be%e7%bd%ae data-toc-target=1-启动与端口设置><span class=toc__no>08</span>
+</a><a class=toc__link href=#%e5%ae%9e%e6%b5%8b%e8%87%aa%e5%b7%b1%e5%86%99%e4%b8%80%e4%b8%aa-40-%e8%a1%8c%e4%bb%a3%e7%90%86%e7%9c%8b-burp-%e5%88%b0%e5%ba%95%e7%9c%8b%e5%88%b0%e4%ba%86%e4%bb%80%e4%b9%88 data-toc-target=实测自己写一个-40-行代理看-burp-到底看到了什么><span class=toc__no>08</span>
+<span class=toc__txt>实测：自己写一个 40 行代理，看 Burp 到底看到了什么</span>
+</a><a class="toc__link toc__link--h3" href=#1-%e5%90%af%e5%8a%a8%e4%b8%8e%e7%ab%af%e5%8f%a3%e8%ae%be%e7%bd%ae data-toc-target=1-启动与端口设置><span class=toc__no>09</span>
 <span class=toc__txt>1. 启动与端口设置</span>
-</a><a class="toc__link toc__link--h3" href=#2-%e6%b5%8f%e8%a7%88%e5%99%a8%e9%85%8d%e7%bd%ae%e4%bb%a3%e7%90%86 data-toc-target=2-浏览器配置代理><span class=toc__no>09</span>
+</a><a class="toc__link toc__link--h3" href=#2-%e6%b5%8f%e8%a7%88%e5%99%a8%e9%85%8d%e7%bd%ae%e4%bb%a3%e7%90%86 data-toc-target=2-浏览器配置代理><span class=toc__no>10</span>
 <span class=toc__txt>2. 浏览器配置代理</span>
-</a><a class="toc__link toc__link--h3" href=#3-https-%e8%af%81%e4%b9%a6%e5%ae%89%e8%a3%85%e5%85%b3%e9%94%ae data-toc-target=3-https-证书安装关键><span class=toc__no>10</span>
+</a><a class="toc__link toc__link--h3" href=#3-https-%e8%af%81%e4%b9%a6%e5%ae%89%e8%a3%85%e5%85%b3%e9%94%ae data-toc-target=3-https-证书安装关键><span class=toc__no>11</span>
 <span class=toc__txt>3. HTTPS 证书安装（关键）</span>
-</a><a class="toc__link toc__link--h3" href=#intruder%e5%85%a5%e4%be%b5%e8%80%85 data-toc-target=intruder入侵者><span class=toc__no>11</span>
+</a><a class="toc__link toc__link--h3" href=#intruder%e5%85%a5%e4%be%b5%e8%80%85 data-toc-target=intruder入侵者><span class=toc__no>12</span>
 <span class=toc__txt>Intruder（入侵者）</span>
-</a><a class="toc__link toc__link--h3" href=#proxy%e4%bb%a3%e7%90%86%e6%8b%a6%e6%88%aa data-toc-target=proxy代理拦截><span class=toc__no>12</span>
+</a><a class="toc__link toc__link--h3" href=#proxy%e4%bb%a3%e7%90%86%e6%8b%a6%e6%88%aa data-toc-target=proxy代理拦截><span class=toc__no>13</span>
 <span class=toc__txt>Proxy（代理拦截）</span>
-</a><a class="toc__link toc__link--h3" href=#repeater%e9%87%8d%e6%94%be%e5%99%a8 data-toc-target=repeater重放器><span class=toc__no>13</span>
+</a><a class="toc__link toc__link--h3" href=#repeater%e9%87%8d%e6%94%be%e5%99%a8 data-toc-target=repeater重放器><span class=toc__no>14</span>
 <span class=toc__txt>Repeater（重放器）</span>
-</a><a class="toc__link toc__link--h3" href=#target%e7%9b%ae%e6%a0%87%e7%ab%99%e7%82%b9%e5%9c%b0%e5%9b%be data-toc-target=target目标站点地图><span class=toc__no>14</span>
+</a><a class="toc__link toc__link--h3" href=#target%e7%9b%ae%e6%a0%87%e7%ab%99%e7%82%b9%e5%9c%b0%e5%9b%be data-toc-target=target目标站点地图><span class=toc__no>15</span>
 <span class=toc__txt>Target（目标站点地图）</span></a></nav></aside></div><footer class=foot><div class=foot__flow aria-hidden=true><span class=foot__flow-line></span></div><div class=foot__in><div class=foot__row><div class=foot__brand><img class=foot__av src=/img/avatar_hu_14e84bd5e4565321.jpg width=36 height=36 alt><div class=foot__brandtxt><p class=foot__n>SoulJian</p><p class=foot__quote>人生所有的痛苦，皆来自于我执</p></div></div><nav class=foot__nav aria-label=页脚导航><a class=foot__link href=/notes/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7A2 2 0 005 5v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/></svg>
 <span>笔记</span>
 </a><a class=foot__link href=/work/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
