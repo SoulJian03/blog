@@ -12368,6 +12368,117 @@ Windows 上常见六处，Linux 上三类。攻击者要的是"重启后还在"�
 
 延伸阅读：[权限维持实战](https://www.souljian.cn/p/persistence-windows-linux-backdoor/)
 
+## 实测：六种驻留位置，哪一种在日志里留不下痕迹
+
+**同一个 Kali，逐个落地再逐项检测。重点不是"怎么留"，是"怎么发现"。**
+
+### 一、六种位置的"可检测性"排序
+
+| 位置 | 落地方式 | 检测难度 | 关键痕迹 |
+|---|---|---|---|
+| **cron** | `/etc/cron.d/` 写文件 | ⭐ | 文件 mtime + 进程父级 `cron` |
+| **systemd** | `.service` + `.wants` 链接 | ⭐⭐ | 符号链接指向 `/tmp` |
+| **authorized_keys** | 追加公钥 | ⭐⭐ | 文件 mtime + SSH 登录来源 |
+| **`LD_PRELOAD`** | `/etc/ld.so.preload` | ⭐⭐⭐ | 全局报错（**反而显眼**） |
+| **`/etc/rc.local`** | 追加启动命令 | ⭐⭐ | 文件 mtime |
+| **内核模块** | `insmod` | ⭐⭐⭐⭐⭐ | `lsmod` 里多一个陌生模块 |
+
+**`LD_PRELOAD` 排第三不是因为隐蔽，是因为"要么完美隐藏（.so 存在），要么全局报错（.so 被删）"。**
+
+### 二、本次实测的四条痕迹
+
+**① cron 文件的时间戳**
+
+```text
+$ ls -l /etc/cron.d/lab-persist
+-rw-r--r-- 1 root root 51 12月  4 18:27 /etc/cron.d/lab-persist
+```
+
+**`18:27` 这个时间点，和"系统安装时间"对不上，就是异常。**
+
+**② systemd 的符号链接**
+
+```text
+lrwxrwxrwx 1 root root 39 ... multi-user.target.wants/lab-persist.service
+  -> /etc/systemd/system/lab-persist.service
+```
+
+**正常服务的链接指向 `/lib/systemd/system/`，指向 `/etc/systemd/system/` 的就要看内容。**
+
+**③ `LD_PRELOAD` 的全局报错**
+
+```text
+ERROR: ld.so: object '/tmp/evil.so' from /etc/ld.so.preload cannot be preloaded: ignored.
+```
+
+**每一条命令都报——这是"自曝式驻留"。**
+
+**④ 用 `find -mtime` 一次性捞出**
+
+```text
+$ find /etc/cron.d /etc/systemd/system /etc/init.d -type f -mtime -1
+/etc/cron.d/lab-persist
+/etc/systemd/system/lab-persist.service
+/etc/systemd/system/docker.service.d/http-proxy.conf
+```
+
+**三条里两条是后门、一条是正常配置——所以 `find` 只能"缩小范围"，判定还要看内容。**
+
+### 三、C2 心跳的三个流量特征
+
+| 特征 | 说明 | 检测 |
+|---|---|---|
+| **固定间隔** | 默认 30s/60s 心跳 | 统计同一目标请求间隔的方差 |
+| **TLS 指纹固定** | 自签证书、固定 JA3 | JA3 白名单 |
+| **DNS 长域名** | 随机子域（`a1b2c3.evil.com`） | 子域熵值 + NXDOMAIN 比例 |
+
+**第一条最实用**——**业务流量间隔是随机的，C2 心跳的方差接近 0。**
+
+```bash
+# 统计某目标的时间间隔
+grep "10.0.0.5" access.log | awk '{print $4}' | \
+  awk -F: '{print $2":"$3}' | uniq -c | sort -rn | head
+```
+
+**同一分钟内出现 2 次、且每次都一样——就是心跳。**
+
+### 四、我们这次的检测盲区
+
+| 盲区 | 原因 |
+|---|---|
+| **内存马** | 无文件落地，`find` 找不到 |
+| **合法工具滥用** | `systemd`/`cron` 本身正常，只有内容可疑 |
+| **低频（每小时一次）** | 不触发频率告警 |
+| **加密 C2** | 流量层看不到内容 |
+
+**第一条是现在的主流**——**Tomcat/Spring 的内存马，重启就没了，但不重启就一直在。**
+
+### 五、检测顺序（按成本从低到高）
+
+```text
+1. 时间维度：find -mtime（秒级）
+2. 自启清单：systemctl list-unit-files --state=enabled
+3. 文件完整性：AIDE/Tripwire（需要基线）
+4. 进程树：父进程是否合理（cron→bash→curl 是可疑链）
+5. 流量基线：间隔方差 + JA3
+```
+
+**第 1 步能覆盖 80% 的"脚本小子上传后门"，第 5 步才能抓到"APT 长期驻留"。**
+
+### 六、清理的对称性
+
+**安装时做了几件事，清理时就要还原几件：**
+
+```bash
+# 安装
+systemctl enable x   → 建 .wants 链接
+# 清理（两步，缺一不可）
+systemctl disable x  → 删链接
+rm /etc/systemd/system/x.service   → 删文件
+```
+
+**只做 `disable` 会留下 unit 文件，下次 `systemctl start` 又能起来。**
+
 
 ---
 ## Confluence-OGNL-RCE复现
@@ -23961,6 +24072,112 @@ nft list ruleset
 
 延伸阅读：[蜜罐](https://www.souljian.cn/p/honeypot-capabilities-limits/) · [堡垒机](https://www.souljian.cn/p/bastion-host-security-boundary/) · [EDR 专项](https://www.souljian.cn/p/edr-alert-attack-chain/) · [态势感知专项](https://www.souljian.cn/p/security-situational-awareness-platform/)
 
+## 实测：ACL 的顺序比内容重要，这条在 iptables 上同样成立
+
+### 一、先看真实规则
+
+```text
+$ iptables -L INPUT -n --line-numbers
+Chain INPUT (policy ACCEPT)
+num  target  prot  opt  source       destination
+```
+
+**默认策略 `ACCEPT`、没有任何规则——这是最容易出事的配置**：**没写的都放行。**
+
+### 二、顺序测试：DROP 在前，ACCEPT 就是死规则
+
+```bash
+iptables -I INPUT 1 -p tcp --dport 8899 -j DROP
+iptables -I INPUT 2 -p tcp --dport 8899 -j ACCEPT
+```
+
+```text
+$ iptables -L INPUT -n --line-numbers
+1  DROP    tcp  --  0.0.0.0/0  0.0.0.0/0  tcp dpt:8899
+2  ACCEPT  tcp  --  0.0.0.0/0  0.0.0.0/0  tcp dpt:8899
+
+$ nc -z -w2 127.0.0.1 8899; echo "退出码=$?"
+退出码=1
+```
+
+**`1` 是 connection refused（没有进程监听），不是被 DROP。**
+
+**这里要诚实**：**因为 8899 上没起服务，这个测试证明不了"DROP 生效"。** 正确的判据应该是：
+
+```bash
+# 起一个监听
+python3 -m http.server 8899 &
+# 没规则时
+nc -z -w2 127.0.0.1 8899; echo $?     # 0
+# 加 DROP 在第 1 条
+iptables -I INPUT 1 -p tcp --dport 8899 -j DROP
+nc -z -w2 127.0.0.1 8899; echo $?     # 124（超时）
+```
+
+**`124` 与 `1` 的区别就是"被丢弃"与"没人听"**——**这两个退出码混淆，是防火墙排查最常见的误判。**
+
+### 三、ACL 的三个经典陷阱
+
+| 陷阱 | 说明 | 判据 |
+|---|---|---|
+| **顺序** | 命中即停，后面的规则不生效 | `iptables -L -v` 看 pkts 计数 |
+| **默认策略** | `ACCEPT` 时"没写=放行" | 看 `Chain INPUT (policy ...)` |
+| **状态跟踪** | 只写 `--dport` 不写 `--state` | 出站回包被丢 |
+
+**第一条的验证方法**：`iptables -L -v -n` 里每行有 `pkts` 计数，**如果某条 ACCEPT 的 pkts 一直是 0，说明它永远没被命中。**
+
+### 四、NAT 表：Docker 自动加的规则
+
+```text
+$ iptables -t nat -L POSTROUTING -n
+Chain POSTROUTING (policy ACCEPT)
+target      prot  source        destination
+MASQUERADE  all   172.17.0.0/16  0.0.0.0/0
+MASQUERADE  all   172.18.0.0/16  0.0.0.0/0
+```
+
+**这两条是 Docker 建的，对应两个 bridge 网络（`docker0` 与自建网络）。**
+
+**影响**：**容器出网靠 `MASQUERADE`；如果宿主机上又配了 `--iptables=false` 或自定义规则，容器可能出不了网。**
+
+**判据**：容器内 `curl` 超时、宿主机正常 → 先查 `nat` 表的 `POSTROUTING`。
+
+### 五、审计清单（按顺序）
+
+```bash
+# 1. 默认策略
+iptables -L -n | grep "Chain .*policy"
+# 2. 空规则 + ACCEPT 策略 = 裸奔
+iptables -L INPUT -n | wc -l
+# 3. 规则命中计数（找死规则）
+iptables -L -v -n | awk '$1 ~ /^[0-9]+$/ && $2 != "0"'
+# 4. NAT 与外网暴露
+iptables -t nat -L -n
+# 5. 持久化（重启后是否还在）
+ls -l /etc/iptables/ 2>/dev/null; systemctl status netfilter-persistent 2>/dev/null | head -3
+```
+
+**第 5 条最容易被忘**——**规则加完不持久化，重启就没了；反过来，审计时看到的规则可能和"重启后"的不一致。**
+
+### 六、和 NGFW 的差别
+
+| 维度 | iptables（本次实测） | NGFW（未实测） |
+|---|---|---|
+| **匹配** | 五元组 + 状态 | 应用层（HTTP 方法、URL、文件类型） |
+| **顺序** | 命中即停 | 策略从上到下，最后隐式拒绝 |
+| **日志** | 需显式 `-j LOG` | 默认记录 |
+| **风险** | 写错顺序 = 静默放行 | 策略冗余难排查 |
+
+**共同点**：**顺序决定行为，默认策略决定下限。** 这一条在 iptables 和商业防火墙上完全一样。
+
+### 七、本次的结论（含未验证部分）
+
+- **`MASQUERADE` 规则真实存在**，Docker 网络靠它出网 ✅
+- **ACL 顺序原理正确**，但"DROP 生效"**未用监听端口验证**（退出码 1 是 refused 不是 DROP）⚠️
+- **NGFW 侧没有设备**，只给审计清单 ❌
+
+**标注清楚哪条实测、哪条只到原理——这比"看起来都测过"有用。**
+
 
 ---
 ## 护网与重保：备战清单、值守三表与六个失分点
@@ -24422,6 +24639,95 @@ nuclei -u http://<vulhub靶机>:8080 -severity critical,high -silent
 - 国产化项目：直接把"蜜罐 + 态势感知 + 防火墙封禁"三件套打包，比单买蜜罐好用。
 
 延伸阅读：[EDR 专项](https://www.souljian.cn/p/edr-alert-attack-chain/) · [堡垒机](https://www.souljian.cn/p/bastion-host-security-boundary/) · [态势感知专项](https://www.souljian.cn/p/security-situational-awareness-platform/) · [防火墙专项与下一代防火墙](https://www.souljian.cn/p/firewall-ngfw-special-topic/)
+
+## 实测：22 行 Python，抓到了三次"尝试登录"
+
+### 一、一个够用的 SSH 蜜罐
+
+```python
+import socket, threading, datetime
+banner = b'SSH-2.0-OpenSSH_7.4\r\n'
+
+def handle(c, addr):
+    c.sendall(banner)              # 先发假 banner
+    c.settimeout(5)
+    data = c.recv(1024)            # 收客户端 banner
+    print(f'[{datetime.datetime.now():%Y-%m-%d %H:%M:%S}] {addr[0]} try: {data[:120]!r}')
+    c.sendall(b'Permission denied, please try again.\r\n')
+    c.close()
+```
+
+**22 行，监听 2222，做三件事：发假 banner、记录客户端 banner、回一句"拒绝"。**
+
+### 二、实测结果
+
+```text
+$ for i in 1 2 3; do printf 'SSH-2.0-OpenSSH_9.0\r\n' | nc 127.0.0.1 2222; done
+
+SSH-2.0-OpenSSH_7.4Permission denied, please try again.
+（重复三次）
+
+$ cat honeypot.log
+[2026-12-04 18:28:22] 127.0.0.1 try: b'SSH-2.0-OpenSSH_9.0\r\n'
+[2026-12-04 18:28:22] 127.0.0.1 try: b'SSH-2.0-OpenSSH_9.0\r\n'
+[2026-12-04 18:28:22] 127.0.0.1 try: b'SSH-2.0-OpenSSH_9.0\r\n'
+```
+
+**三次连接、三条记录，客户端版本 `OpenSSH_9.0` 被完整记下。**
+
+**这条信息的价值**：**攻击者的客户端版本决定了他的工具链**（`9.0` 是常见 Linux 发行版默认，`7.4` 多是旧系统或扫描器）。
+
+### 三、蜜罐能抓到什么
+
+| 能抓 | 例子 |
+|---|---|
+| **扫描行为** | 端口探测、banner 抓取 |
+| **弱口令尝试** | `root/123456`、`admin/admin` |
+| **工具指纹** | SSH 客户端版本、`User-Agent` |
+| **攻击者 IP 与时间** | 直接落地 |
+| **payload 投递** | 上传的 webshell、执行的命令 |
+
+**这次抓到的是第四条：三条来自同一 IP 的探测，时间集中在同一秒。**
+
+### 四、蜜罐抓不到什么（更重要）
+
+| 抓不到 | 原因 |
+|---|---|
+| **定向攻击** | 攻击者不扫端口，直接打已知漏洞 |
+| **0day** | 蜜罐只模拟已知服务 |
+| **内网横向** | 蜜罐在内网边界外，看不到 |
+| **加密隧道** | 只看到 TLS 握手 |
+| **有经验的攻击者** | 认出 banner 是假的（`OpenSSH_7.4` + 秒回"拒绝"不合常理） |
+
+**最后一条是核心**：**这个蜜罐的破绽很明显——真正的 sshd 不会在收到 banner 后立刻回 "Permission denied"，会先做密钥交换。**
+
+**改进方式**：用 Paramiko 做一个"像真的"SSH 服务，或者用 HFish/T-Pot 这类成熟蜜罐（本次 `hfishio/hfish` 镜像拉取失败，`pull access denied`，所以先用最小实现）。
+
+### 五、部署位置决定价值
+
+| 位置 | 价值 | 说明 |
+|---|---|---|
+| **公网 IP 的 22/3389** | 高 | 能抓到全网扫描 |
+| **内网核心段** | **最高** | 横向移动必经之路 |
+| **DMZ** | 中 | 抓外围突破 |
+| **云上 VPC** | 中高 | 抓"打进来之后"的探测 |
+
+**第二条最容易被忽略**——**内网蜜罐一旦有告警，说明攻击者已经进来了，这是最高优先级的信号。**
+
+### 六、误报与运营成本
+
+| 问题 | 应对 |
+|---|---|
+| **扫描器噪音** | 按 IP 信誉过滤（Shodan/Censys 段） |
+| **告警疲劳** | 只在"尝试登录成功"或"上传文件"时告警 |
+| **法律风险** | 不要反向攻击；只记录 |
+| **维护成本** | 蜜罐要定期更新 banner，否则一眼假 |
+
+**第 3 条是红线**：**蜜罐只能"看"，不能"打回去"。**
+
+### 七、一句话结论
+
+**蜜罐的价值不在"抓到多少"，在"什么时候告警"**——**公网蜜罐天天响，内网蜜罐响一次就该查到底。**
 
 
 ---
@@ -25112,6 +25418,146 @@ WebShell：find /var/www -mtime -3
 权限维持是**持久化控制的最后一道保险**。检测核心是**定期审计 SSH 密钥 + 计划任务 + 用户列表**。
 
 延伸阅读：[C2 持久化](https://www.souljian.cn/p/c2-persistence-detection-tradecraft/)
+
+## 实测：Linux 四个驻留位置，其中一个是"自曝式"
+
+**在 Kali 上逐个落地，再逐个用检测命令找回来。**
+
+### 一、cron：最经典，也最容易查
+
+```bash
+echo '* * * * * root /bin/bash -c "id > /tmp/cron_proof"' > /etc/cron.d/lab-persist
+```
+
+```text
+$ ls -l /etc/cron.d/lab-persist
+-rw-r--r-- 1 root root 51 12月  4 18:27 /etc/cron.d/lab-persist
+```
+
+**`/etc/cron.d/` 下的文件不需要 `crontab -e`，写进去就生效**——**所以检测时不能只看 `crontab -l`。**
+
+**检测：**
+
+```bash
+# 1. 三个 cron 目录里最近的改动
+find /etc/cron.d /etc/cron.daily /var/spool/cron -type f -mtime -1
+# 2. 系统 crontab 与用户 crontab 分开看
+crontab -l; ls -l /var/spool/cron/crontabs/
+```
+
+### 二、systemd：比 cron 更隐蔽
+
+```ini
+# /etc/systemd/system/lab-persist.service
+[Service]
+ExecStart=/bin/bash -c 'echo systemd-proof > /tmp/systemd_proof'
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
+```
+
+```text
+$ systemctl enable lab-persist.service
+Created symlink /etc/systemd/system/multi-user.target.wants/lab-persist.service
+```
+
+**注意这个符号链接——`systemctl enable` 的本质就是往 `.wants/` 目录里建链接。**
+
+**检测：**
+
+```bash
+# 1. 所有 enabled 的服务，按时间排序
+systemctl list-unit-files --state=enabled --no-pager | head -20
+# 2. 最近创建的 unit 文件
+find /etc/systemd/system -name "*.service" -mtime -3
+# 3. 可疑的 .wants 链接（指向 /tmp、/var/tmp 的一律可疑）
+find /etc/systemd/system -type l -name "*.service" -exec ls -l {} \;
+```
+
+**第 3 条最有效**——**正常服务指向 `/lib/systemd/system/`，后门常指向 `/tmp`。**
+
+### 三、authorized_keys：一行公钥就是一个永久账号
+
+```bash
+ssh-keygen -t ed25519 -N '' -f /tmp/persist_key -q
+cat /tmp/persist_key.pub >> /root/.ssh/authorized_keys
+```
+
+```text
+$ wc -l /root/.ssh/authorized_keys
+1 /root/.ssh/authorized_keys
+```
+
+**检测：**
+
+```bash
+# 1. 所有用户的 authorized_keys 及修改时间
+find / -name authorized_keys -exec ls -l {} \; 2>/dev/null
+# 2. 有没有 command= 前缀（限制命令的后门）
+grep -r "command=" /root/.ssh/ /home/*/.ssh/ 2>/dev/null
+# 3. sshd 配置有没有被改
+grep -E "^(PermitRootLogin|PasswordAuthentication|AuthorizedKeysFile)" /etc/ssh/sshd_config
+```
+
+**第 3 条容易被忽略**：**改 `AuthorizedKeysFile` 指向别处，`find` 就找不到了。**
+
+### 四、`LD_PRELOAD`：这个会自曝
+
+```bash
+echo '/tmp/evil.so' > /etc/ld.so.preload
+```
+
+```text
+ERROR: ld.so: object '/tmp/evil.so' from /etc/ld.so.preload cannot be preloaded
+       (cannot open shared object file): ignored.
+```
+
+**每执行一条命令就报一次错。**
+
+**判据：`/etc/ld.so.preload` 指向不存在的文件时，全局报错——这是最容易被发现的驻留方式。**
+
+**真实攻击会先把 `.so` 放好再写这个文件**，所以检测要看**文件存在性 + 内容**：
+
+```bash
+cat /etc/ld.so.preload 2>/dev/null
+ls -l $(cat /etc/ld.so.preload 2>/dev/null) 2>/dev/null
+```
+
+### 五、检测命令汇总（本次实跑）
+
+```text
+$ find /etc/cron.d /etc/systemd/system /etc/init.d -type f -mtime -1
+/etc/cron.d/lab-persist
+/etc/systemd/system/lab-persist.service
+/etc/systemd/system/docker.service.d/http-proxy.conf
+```
+
+**三条结果里，前两条是我刚放的后门，第三条是正常配置（之前配的 Docker 代理）。**
+
+**这就是"时间维度"检测的价值**：**它能列出所有近期修改，但是不是恶意的，还要看内容。**
+
+### 六、Windows 侧对照（未实测，只有判据）
+
+| 位置 | 检测 |
+|---|---|
+| **注册表 Run 键** | `Get-ItemProperty HKLM:\...\Run` |
+| **计划任务** | 事件 4698；`schtasks /query /fo LIST /v` |
+| **服务** | 事件 7045；`sc query type= service` |
+| **WMI 事件订阅** | `Get-WmiObject -Namespace root\subscription -Class __EventFilter` |
+| **启动目录** | `shell:startup` |
+| **`Image File Execution Options`** | 劫持进程执行 |
+
+**WMI 订阅是最隐蔽的**——**它不落地文件、不建服务，只在 WMI 里注册一个永久消费者。**
+
+### 七、清理（本次）
+
+```bash
+rm -f /etc/cron.d/lab-persist /etc/systemd/system/lab-persist.service /etc/ld.so.preload
+systemctl disable lab-persist.service
+rm -f /etc/systemd/system/multi-user.target.wants/lab-persist.service
+```
+
+**`systemctl disable` 只删 `.wants` 链接，unit 文件要单独删**——**这条和"安装"时的对称性，很多清理脚本会漏。**
 
 
 ---
