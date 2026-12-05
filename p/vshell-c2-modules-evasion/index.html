@@ -13,7 +13,7 @@
 <span class=art__sep>·</span>
 <time datetime=2026-08-29>2026-08-29</time>
 <span class=art__sep>·</span>
-<span>2 分钟</span></div><h1 class=art__title>Vshell 深度实战：功能模块与免杀</h1><p class=art__desc>Vshell 部署、Agent 生成、上线控制、端口转发与横向，附免杀思路和流量特征检测。</p><div class=art__tags><a class=art__tag href=/tags/vshell/>Vshell</a>
+<span>3 分钟</span></div><h1 class=art__title>Vshell 深度实战：功能模块与免杀</h1><p class=art__desc>Vshell 部署、Agent 生成、上线控制、端口转发与横向，附免杀思路和流量特征检测。</p><div class=art__tags><a class=art__tag href=/tags/vshell/>Vshell</a>
 <a class=art__tag href=/tags/c2/>C2</a>
 <a class=art__tag href=/tags/%E5%90%8E%E6%B8%97%E9%80%8F/>后渗透</a>
 <a class=art__tag href=/tags/%E5%86%85%E7%BD%91%E6%B8%97%E9%80%8F/>内网渗透</a>
@@ -59,10 +59,16 @@
 </span></span><span class=line><span class=cl>4. 加壳/混淆：降低静态特征
 </span></span><span class=line><span class=cl>5. 注意：免杀是独立课题，实时对抗，授权使用</span></span></code></pre></div></figure><h2 id=七与-cobalt-strike-对比>七、与 Cobalt Strike 对比</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>相同：服务端 + Agent、上线、隧道、横向
 </span></span><span class=line><span class=cl>区别：Vshell 更轻、国产、上手快；CS 生态/插件更成熟
-</span></span><span class=line><span class=cl>选型：看场景与团队习惯</span></span></code></pre></div></figure><h2 id=八检测对立面>八、检测（对立面）</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>Agent 固定流量特征、固定回连结构
-</span></span><span class=line><span class=cl>异常外联、非常规端口
-</span></span><span class=line><span class=cl>进程/文件特征可被 EDR 识别
-</span></span><span class=line><span class=cl>服务端 IP/端口作为 IOC</span></span></code></pre></div></figure><h2 id=完整操作步骤>完整操作步骤</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>第 1 步：Linux 启动服务端并设置口令
+</span></span><span class=line><span class=cl>选型：看场景与团队习惯</span></span></code></pre></div></figure><h2 id=八检测对立面>八、检测（对立面）</h2><p>Vshell 的 Agent 默认走 HTTP/HTTPS 回连，beacon 间隔固定。防守方有三个层次可以抓：</p><p><strong>流量层</strong>——最有效，因为默认配置的周期性很难藏：</p><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=ln> 1</span><span class=cl><span class=c1># 1) 抓一段时间，看回连是否呈固定周期</span>
+</span></span><span class=line><span class=ln> 2</span><span class=cl>tcpdump -i any -nn -tttt <span class=s1>&#39;host &lt;server-ip&gt; and tcp port &lt;port&gt;&#39;</span> -w vshell.pcap
+</span></span><span class=line><span class=ln> 3</span><span class=cl>
+</span></span><span class=line><span class=ln> 4</span><span class=cl><span class=c1># 2) HTTP 层看 URI / UA 是否与业务不符</span>
+</span></span><span class=line><span class=ln> 5</span><span class=cl>tshark -r vshell.pcap -Y http.request -T fields <span class=se>\
+</span></span></span><span class=line><span class=ln> 6</span><span class=cl>  -e http.host -e http.request.uri -e http.user_agent
+</span></span><span class=line><span class=ln> 7</span><span class=cl>
+</span></span><span class=line><span class=ln> 8</span><span class=cl><span class=c1># 3) TLS 层看 JA3 指纹（同一指纹打所有目标 = 工具流量）</span>
+</span></span><span class=line><span class=ln> 9</span><span class=cl>tshark -r vshell.pcap -Y tls.handshake.type<span class=o>==</span><span class=m>1</span> <span class=se>\
+</span></span></span><span class=line><span class=ln>10</span><span class=cl>  -T fields -e ip.dst -e tls.handshake.ja3</span></span></code></pre></div></figure><p>判据：<strong>回连间隔抖动小于 10%、URI 固定不变、UA 是默认值</strong>——三者中两个成立就可疑。真实业务流量不会这么整齐。</p><p><strong>主机层</strong>：</p><ul><li>进程名/路径与常见软件不符，且没有有效数字签名；</li><li>进程树异常：Office、浏览器、<code>rundll32</code> 拉起了陌生子进程；</li><li>持久化：Run 键、计划任务、服务名里出现可疑项；</li><li>出网：只有到单一 IP:端口 的固定间隔连接，没有其他正常出网。</li></ul><p><strong>资产层</strong>：把 Vshell 服务端的 IP/端口加进 IOC 清单。内网扫描时对这批特征做排除，能快速定位受控主机。</p><p><strong>一条经验</strong>：这类国产 C2 的默认特征比 CS 更明显（默认端口、默认 URI、默认 UA 都不改）。如果对方连 profile 都没改，流量检测基本一抓一个准；改过之后就得靠行为侧（子进程、持久化、横向）。</p><h2 id=完整操作步骤>完整操作步骤</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>第 1 步：Linux 启动服务端并设置口令
 </span></span><span class=line><span class=cl>第 2 步：按目标出网情况选正反向生成 Agent
 </span></span><span class=line><span class=cl>第 3 步：投递 Agent，确认上线
 </span></span><span class=line><span class=cl>第 4 步：命令执行/文件管理/抓凭据

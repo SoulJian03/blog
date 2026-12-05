@@ -13,7 +13,7 @@
 <span class=art__sep>·</span>
 <time datetime=2026-08-29>2026-08-29</time>
 <span class=art__sep>·</span>
-<span>4 分钟</span></div><h1 class=art__title>冰蝎与哥斯拉：WebShell 管理实战（加密流量与 WAF 绕过）</h1><p class=art__desc>冰蝎与哥斯拉的加密通信、流量伪装与功能对比，以及如何从流量特征上检测这类 WebShell 管理器。</p><div class=art__tags><a class=art__tag href=/tags/%E5%86%B0%E8%9D%8E/>冰蝎</a>
+<span>5 分钟</span></div><h1 class=art__title>冰蝎与哥斯拉：WebShell 管理实战（加密流量与 WAF 绕过）</h1><p class=art__desc>冰蝎与哥斯拉的加密通信、流量伪装与功能对比，以及如何从流量特征上检测这类 WebShell 管理器。</p><div class=art__tags><a class=art__tag href=/tags/%E5%86%B0%E8%9D%8E/>冰蝎</a>
 <a class=art__tag href=/tags/%E5%93%A5%E6%96%AF%E6%8B%89/>哥斯拉</a>
 <a class=art__tag href=/tags/webshell/>WebShell</a>
 <a class=art__tag href=/tags/%E5%8A%A0%E5%AF%86%E9%80%9A%E4%BF%A1/>加密通信</a>
@@ -96,21 +96,23 @@
 </span></span><span class=line><span class=ln> 9</span><span class=cl>│ 无文件执行   │ 支持              │ 支持                       │
 </span></span><span class=line><span class=ln>10</span><span class=cl>│ 语言支持     │ PHP/JSP/ASPX/ASP  │ PHP/JSP/ASPX/ASP/Py/Go   │
 </span></span><span class=line><span class=ln>11</span><span class=cl>│ 检测难度     │ 中                │ 较高                       │
-</span></span><span class=line><span class=ln>12</span><span class=cl>└──────────────┴───────────────────┴───────────────────────────┘</span></span></code></pre></div></figure><h2 id=六检测>六、检测</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=ln> 1</span><span class=cl>冰蝎特征：
-</span></span><span class=line><span class=ln> 2</span><span class=cl>• Content-Type: text/xml（非标准 XML 内容）
-</span></span><span class=line><span class=ln> 3</span><span class=cl>• Body 是长 Base64 字符串（无 XML 标签）
-</span></span><span class=line><span class=ln> 4</span><span class=cl>• 特定 Header 模式
-</span></span><span class=line><span class=ln> 5</span><span class=cl>
-</span></span><span class=line><span class=ln> 6</span><span class=cl>哥斯拉特征：
-</span></span><span class=line><span class=ln> 7</span><span class=cl>• 随机 Header 名称和值
-</span></span><span class=line><span class=ln> 8</span><span class=cl>• Body 结构不稳定（每次不同）
-</span></span><span class=line><span class=ln> 9</span><span class=cl>• 特定参数名（如 _、%40%23 等）
-</span></span><span class=line><span class=ln>10</span><span class=cl>
-</span></span><span class=line><span class=ln>11</span><span class=cl>检测方式：
-</span></span><span class=line><span class=ln>12</span><span class=cl>• 流量特征分析（Content-Type 异常 + 长 Base64）
-</span></span><span class=line><span class=ln>13</span><span class=cl>• EDR 行为检测（异常 PHP 进程 + 外联）
-</span></span><span class=line><span class=ln>14</span><span class=cl>• WAF 行为规则（非 XML 的 text/xml 请求）
-</span></span><span class=line><span class=ln>15</span><span class=cl>• 文件完整性监控（Web 目录新增文件告警）</span></span></code></pre></div></figure><h2 id=七防御>七、防御</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>1. 文件上传限制：只允许上传图片/PDF 等安全类型
+</span></span><span class=line><span class=ln>12</span><span class=cl>└──────────────┴───────────────────┴───────────────────────────┘</span></span></code></pre></div></figure><h2 id=六检测>六、检测</h2><p><strong>协议层的两个硬特征</strong>，比"看流量像不像恶意"可靠得多：</p><p><strong>冰蝎（v4）</strong>：首次请求换密钥，之后所有请求体是 AES 密文的 Base64。</p><ul><li>首次：<code>POST</code> 一个短 body，返回 16 字节的 Base64（AES 密钥）——响应长度固定 24 字符；</li><li>之后：请求体是 Base64，<strong>解码后长度是 16 的整数倍</strong>（AES 块对齐），且请求头 <code>Content-Type</code> 常是 <code>text/xml</code> 或 <code>application/x-www-form-urlencoded</code>，但 body 解出来不是 XML、不是键值对；</li><li>响应体同样 Base64 且 16 字节对齐。</li></ul><p><strong>哥斯拉</strong>：参数名和加密方式在生成 shell 时定死，但 shell 代码里能读出来。</p><ul><li>请求只有一个参数（名字随机但固定），值是 Base64；</li><li>响应没有固定 Content-Type，长度也随命令输出变化；</li><li>哥斯拉的 shell 文件里能找到 <code>base64_decode</code>、<code>openssl_decrypt</code>、<code>gzinflate</code> 这类函数调用链。</li></ul><p><strong>用 tshark 抓这两条</strong>：</p><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=ln> 1</span><span class=cl><span class=c1># 1) text/xml 但 body 不是 XML 的 POST —— 冰蝎的招牌</span>
+</span></span><span class=line><span class=ln> 2</span><span class=cl>tshark -r webshell.pcap -Y <span class=s1>&#39;http.request.method==&#34;POST&#34; &amp;&amp; http.content_type contains &#34;xml&#34;&#39;</span> <span class=se>\
+</span></span></span><span class=line><span class=ln> 3</span><span class=cl>  -T fields -e ip.src -e http.request.uri -e http.content_length -e http.file_data
+</span></span><span class=line><span class=ln> 4</span><span class=cl>
+</span></span><span class=line><span class=ln> 5</span><span class=cl><span class=c1># 2) 请求体解码后按 16 字节对齐的比例</span>
+</span></span><span class=line><span class=ln> 6</span><span class=cl><span class=c1>#    取出 body 后 base64 -d | wc -c，能被 16 整除且非零 = 疑似 AES 密文</span>
+</span></span><span class=line><span class=ln> 7</span><span class=cl>
+</span></span><span class=line><span class=ln> 8</span><span class=cl><span class=c1># 3) 同一 URI 的高频 POST（WebShell 交互）</span>
+</span></span><span class=line><span class=ln> 9</span><span class=cl>tshark -r webshell.pcap -Y <span class=s1>&#39;http.request.method==&#34;POST&#34;&#39;</span> <span class=se>\
+</span></span></span><span class=line><span class=ln>10</span><span class=cl>  -T fields -e http.request.uri <span class=p>|</span> sort <span class=p>|</span> uniq -c <span class=p>|</span> sort -nr <span class=p>|</span> head</span></span></code></pre></div></figure><p><strong>主机侧</strong>（比流量更早发现）：</p><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=ln>1</span><span class=cl><span class=c1># Web 目录新增 PHP 文件（文件完整性监控的核心规则）</span>
+</span></span><span class=line><span class=ln>2</span><span class=cl>find /var/www/html -name <span class=s2>&#34;*.php&#34;</span> -newermt <span class=s2>&#34;-24 hours&#34;</span> -ls
+</span></span><span class=line><span class=ln>3</span><span class=cl>
+</span></span><span class=line><span class=ln>4</span><span class=cl><span class=c1># PHP 进程拉起的子进程（命令执行）</span>
+</span></span><span class=line><span class=ln>5</span><span class=cl>ps -ef --forest <span class=p>|</span> grep -A2 php-fpm
+</span></span><span class=line><span class=ln>6</span><span class=cl>
+</span></span><span class=line><span class=ln>7</span><span class=cl><span class=c1># 冰蝎的&#34;无文件&#34;也会落地临时文件</span>
+</span></span><span class=line><span class=ln>8</span><span class=cl>ls -lat /tmp <span class=p>|</span> head -20</span></span></code></pre></div></figure><p><strong>日志侧</strong>：</p><ul><li>access.log 里同一 URI 的高频 POST，UA 固定且不像浏览器；</li><li>请求体大小稳定在某个值附近（AES 填充后长度对齐）；</li><li>响应码几乎全是 200，没有 4xx/5xx 的探测痕迹——因为 WebShell 自己不报错。</li></ul><h2 id=七防御>七、防御</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>1. 文件上传限制：只允许上传图片/PDF 等安全类型
 </span></span><span class=line><span class=cl>2. WAF 规则：拦截 Content-Type 异常 + 非标准编码请求
 </span></span><span class=line><span class=cl>3. 文件完整性监控：Web 目录监控新增文件
 </span></span><span class=line><span class=cl>4. 禁用 PHP 危险函数：system/exec/passthru/popen
