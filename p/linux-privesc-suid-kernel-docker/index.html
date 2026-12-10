@@ -19,7 +19,7 @@
 <a class=art__tag href=/tags/suid/>SUID</a>
 <a class=art__tag href=/tags/docker%E9%80%83%E9%80%B8/>Docker逃逸</a>
 <a class=art__tag href=/tags/%E5%86%85%E7%BD%91%E6%B8%97%E9%80%8F/>内网渗透</a></div><details class=tocm><summary class=tocm__sum><span>本篇目录</span>
-<span class=tocm__n>7 节</span></summary><nav class=tocm__list><a class=tocm__link href=#%e4%b8%80%e6%8f%90%e6%9d%83%e5%86%b3%e7%ad%96%e6%a0%91><span class=tocm__no>01</span>
+<span class=tocm__n>8 节</span></summary><nav class=tocm__list><a class=tocm__link href=#%e4%b8%80%e6%8f%90%e6%9d%83%e5%86%b3%e7%ad%96%e6%a0%91><span class=tocm__no>01</span>
 <span>一、提权决策树</span>
 </a><a class=tocm__link href=#%e4%ba%8csuid-%e6%8f%90%e6%9d%83><span class=tocm__no>02</span>
 <span>二、SUID 提权</span>
@@ -32,7 +32,9 @@
 </a><a class=tocm__link href=#%e5%85%88%e8%b7%91%e8%bf%99%e4%b8%89%e6%9d%a1><span class=tocm__no>06</span>
 <span>先跑这三条</span>
 </a><a class=tocm__link href=#%e5%ae%9e%e6%b5%8b%e4%b8%80%e5%8f%b0%e6%9c%ba%e5%99%a8%e6%9c%89%e6%b2%a1%e6%9c%89%e6%8f%90%e6%9d%83%e9%9d%a2%e5%85%ad%e6%9d%a1%e5%91%bd%e4%bb%a4%e7%9c%8b%e6%b8%85><span class=tocm__no>07</span>
-<span>实测：一台机器有没有提权面，六条命令看清</span></a></nav></details><div class=prose id=prose><p><strong>只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。</strong></p><h2 id=一提权决策树>一、提权决策树</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>普通用户 → root 的 5 条路径：
+<span>实测：一台机器有没有提权面，六条命令看清</span>
+</a><a class=tocm__link href=#%e5%a4%96%e9%83%a8%e6%a0%b8%e9%aa%8c><span class=tocm__no>08</span>
+<span>外部核验</span></a></nav></details><div class=prose id=prose><p><strong>只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。</strong></p><h2 id=一提权决策树>一、提权决策树</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>普通用户 → root 的 5 条路径：
 </span></span><span class=line><span class=cl>① SUID 文件 → ② SUDO 配置 → ③ 内核漏洞 → ④ 计划任务 → ⑤ Docker 容器</span></span></code></pre></div></figure><h2 id=二suid-提权>二、SUID 提权</h2><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=cl><span class=c1># 查找 SUID 文件</span>
 </span></span><span class=line><span class=cl>find / -perm -4000 -type f 2&gt;/dev/null
 </span></span><span class=line><span class=cl>
@@ -75,7 +77,7 @@
 </span></span><span class=line><span class=cl>（空）</span></span></code></pre></div></figure><p><strong><code>drwxr-xr-x</code> = 只有 root 能写。</strong> 如果是 777 或属于某个普通用户组，<strong>放个脚本进去就等于定时以 root 执行</strong>。</p><p><strong>⑥ 结论：这台机器的提权面是"干净"的</strong></p><div class=table-wrap><table><thead><tr><th>检查项</th><th>结果</th><th>判读</th></tr></thead><tbody><tr><td>内核</td><td>6.12.13-amd64</td><td>无已知本地提权</td></tr><tr><td>免密 sudo</td><td>无</td><td>不能直接 sudo</td></tr><tr><td>SUID</td><td>34 个，全在标准路径</td><td>无异常</td></tr><tr><td>capabilities</td><td>5 个，均为已知程序</td><td>无异常</td></tr><tr><td>docker 组</td><td>不在</td><td>该路不通</td></tr><tr><td>cron/systemd 可写</td><td>无</td><td>无可写点</td></tr></tbody></table></div><p><strong>&ldquo;六项全绿"本身就该写进报告</strong>——因为<strong>基线比单点重要</strong>：下次再查，任何一项由绿转红都是变更信号。</p><p><strong>⑦ 真实排查时，这六条要"反着用&rdquo;</strong></p><p>不是问"有没有洞"，而是问"<strong>有没有变化</strong>"：</p><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=cl>find / -perm -4000 -type f -newermt <span class=s1>&#39;-3 days&#39;</span> 2&gt;/dev/null   <span class=c1># 新增 SUID</span>
 </span></span><span class=line><span class=cl>find /etc/cron* -newermt <span class=s1>&#39;-3 days&#39;</span> -type f 2&gt;/dev/null      <span class=c1># 改过的计划任务</span>
 </span></span><span class=line><span class=cl>getent group sudo docker adm <span class=p>|</span> tr <span class=s1>&#39;,&#39;</span> <span class=s1>&#39;\n&#39;</span>                  <span class=c1># 特权组成员</span></span></span></code></pre></div></figure><p><strong>攻击者留下的提权点几乎都在三类里：SUID、计划任务、特权组。</strong> 这三条比跑一遍漏扫更快出结果。
-延伸阅读：<a class=link href=/p/database-privilege-escalation-mysql-mssql/>数据库提权</a> · <a class=link href=/p/windows-privilege-escalation-misconfig/>Windows 提权</a></p></div><footer class=art__foot><div class=art__meta2><span class=art__meta2-k>难度</span><span class="badge diff-4">进阶</span></div><div class=art__lic><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
+延伸阅读：<a class=link href=/p/database-privilege-escalation-mysql-mssql/>数据库提权</a> · <a class=link href=/p/windows-privilege-escalation-misconfig/>Windows 提权</a></p><h2 id=外部核验>外部核验</h2><ul><li>CVE-2016-5195 的受影响版本与修复版本：<a class=link href=https://nvd.nist.gov/vuln/detail/CVE-2016-5195 target=_blank rel=noopener>NVD 详情页</a></li></ul></div><footer class=art__foot><div class=art__meta2><span class=art__meta2-k>难度</span><span class="badge diff-4">进阶</span></div><div class=art__lic><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
 <span>本站内容仅用于授权测试环境下的安全学习。转载需署名作者并注明出处。</span></div><p class=art__lastmod>最后更新于 2026-08-30 10:00</p><nav class=art__nav aria-label=前后篇><a class=navcard href=/p/linux-incident-response-steps/><span class=navcard__d>前一篇</span>
 <span class=navcard__t>Linux 应急响应：先止损，再取证，最后清理</span>
 </a><a class="navcard navcard--next" href=/p/linux-shell-special-symbols/><span class=navcard__d>后一篇</span>
@@ -90,7 +92,7 @@
 </a><a class=navcard href=/p/dns-tunneling-iodine-dnscat2/><span class=navcard__d>内网渗透</span>
 <span class=navcard__t>DNS 隧道：什么场景能用、iodine 与 dnscat2 怎么选</span>
 </a><a class=navcard href=/p/icmp-tunneling-ptunnel-icmpsh/><span class=navcard__d>内网渗透</span>
-<span class=navcard__t>ICMP 隧道：什么时候能用、ptunnel 与 icmpsh 怎么用</span></a></nav></section></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>7</span></p><nav class=toc__list><a class=toc__link href=#%e4%b8%80%e6%8f%90%e6%9d%83%e5%86%b3%e7%ad%96%e6%a0%91 data-toc-target=一提权决策树 aria-current=true><span class=toc__no>01</span>
+<span class=navcard__t>ICMP 隧道：什么时候能用、ptunnel 与 icmpsh 怎么用</span></a></nav></section></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>8</span></p><nav class=toc__list><a class=toc__link href=#%e4%b8%80%e6%8f%90%e6%9d%83%e5%86%b3%e7%ad%96%e6%a0%91 data-toc-target=一提权决策树 aria-current=true><span class=toc__no>01</span>
 <span class=toc__txt>一、提权决策树</span>
 </a><a class=toc__link href=#%e4%ba%8csuid-%e6%8f%90%e6%9d%83 data-toc-target=二suid-提权><span class=toc__no>02</span>
 <span class=toc__txt>二、SUID 提权</span>
@@ -103,7 +105,9 @@
 </a><a class=toc__link href=#%e5%85%88%e8%b7%91%e8%bf%99%e4%b8%89%e6%9d%a1 data-toc-target=先跑这三条><span class=toc__no>06</span>
 <span class=toc__txt>先跑这三条</span>
 </a><a class=toc__link href=#%e5%ae%9e%e6%b5%8b%e4%b8%80%e5%8f%b0%e6%9c%ba%e5%99%a8%e6%9c%89%e6%b2%a1%e6%9c%89%e6%8f%90%e6%9d%83%e9%9d%a2%e5%85%ad%e6%9d%a1%e5%91%bd%e4%bb%a4%e7%9c%8b%e6%b8%85 data-toc-target=实测一台机器有没有提权面六条命令看清><span class=toc__no>07</span>
-<span class=toc__txt>实测：一台机器有没有提权面，六条命令看清</span></a></nav></aside></div><footer class=foot><div class=foot__flow aria-hidden=true><span class=foot__flow-line></span></div><div class=foot__in><div class=foot__row><div class=foot__brand><img class=foot__av src=/img/avatar_hu_14e84bd5e4565321.jpg width=36 height=36 alt><div class=foot__brandtxt><p class=foot__n>SoulJian</p><p class=foot__quote>人生所有的痛苦，皆来自于我执</p></div></div><nav class=foot__nav aria-label=页脚导航><a class=foot__link href=/notes/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7A2 2 0 005 5v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/></svg>
+<span class=toc__txt>实测：一台机器有没有提权面，六条命令看清</span>
+</a><a class=toc__link href=#%e5%a4%96%e9%83%a8%e6%a0%b8%e9%aa%8c data-toc-target=外部核验><span class=toc__no>08</span>
+<span class=toc__txt>外部核验</span></a></nav></aside></div><footer class=foot><div class=foot__flow aria-hidden=true><span class=foot__flow-line></span></div><div class=foot__in><div class=foot__row><div class=foot__brand><img class=foot__av src=/img/avatar_hu_14e84bd5e4565321.jpg width=36 height=36 alt><div class=foot__brandtxt><p class=foot__n>SoulJian</p><p class=foot__quote>人生所有的痛苦，皆来自于我执</p></div></div><nav class=foot__nav aria-label=页脚导航><a class=foot__link href=/notes/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7A2 2 0 005 5v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/></svg>
 <span>笔记</span>
 </a><a class=foot__link href=/work/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
 <span>作品</span>

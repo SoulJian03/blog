@@ -18,7 +18,7 @@
 <a class=art__tag href=/tags/%E6%9D%83%E9%99%90%E6%8F%90%E5%8D%87/>权限提升</a>
 <a class=art__tag href=/tags/%E5%86%85%E7%BD%91%E6%B8%97%E9%80%8F/>内网渗透</a>
 <a class=art__tag href=/tags/%E9%85%8D%E7%BD%AE%E9%94%99%E8%AF%AF/>配置错误</a></div><details class=tocm><summary class=tocm__sum><span>本篇目录</span>
-<span class=tocm__n>9 节</span></summary><nav class=tocm__list><a class=tocm__link href=#%e9%a1%ba%e5%ba%8f%e5%8f%8d%e4%ba%86%e4%bc%9a%e7%99%bd%e5%b9%b2%e5%8d%8a%e5%a4%a9><span class=tocm__no>01</span>
+<span class=tocm__n>10 节</span></summary><nav class=tocm__list><a class=tocm__link href=#%e9%a1%ba%e5%ba%8f%e5%8f%8d%e4%ba%86%e4%bc%9a%e7%99%bd%e5%b9%b2%e5%8d%8a%e5%a4%a9><span class=tocm__no>01</span>
 <span>顺序反了会白干半天</span>
 </a><a class=tocm__link href=#%e7%ac%ac%e4%b8%80%e6%ad%a5%e7%9c%8b%e6%b8%85%e8%87%aa%e5%b7%b1%e6%9c%89%e4%bb%80%e4%b9%88><span class=tocm__no>02</span>
 <span>第一步：看清自己有什么</span>
@@ -35,7 +35,9 @@
 </a><a class=tocm__link href=#%e5%b8%b8%e8%a7%81%e8%af%af%e8%a7%a3><span class=tocm__no>08</span>
 <span>常见误解</span>
 </a><a class=tocm__link href=#%e5%ae%9e%e6%b5%8b%e5%85%ad%e9%a1%b9%e6%8f%90%e6%9d%83%e9%9d%a2%e6%b8%85%e7%82%b9%e4%ba%94%e9%a1%b9%e5%b9%b2%e5%87%80%e4%b8%80%e9%a1%b9%e6%98%af%e5%81%87%e9%98%b3%e6%80%a7%e9%99%b7%e9%98%b1><span class=tocm__no>09</span>
-<span>实测：六项提权面清点，五项干净、一项是假阳性陷阱</span></a></nav></details><div class=prose id=prose><p><strong>只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。</strong></p><h2 id=顺序反了会白干半天>顺序反了会白干半天</h2><p>很多人一上来找内核 EXP，结果目标早打了补丁。正确顺序是：<strong>配置错误 → 权限令牌 → 最后才是内核漏洞</strong>。</p><p>因为配置错误最常见，也最稳（不依赖版本、不蓝屏）。</p><h2 id=第一步看清自己有什么>第一步：看清自己有什么</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>whoami /priv          # 有没有 SeImpersonate / SeDebug / SeTakeOwnership
+<span>实测：六项提权面清点，五项干净、一项是假阳性陷阱</span>
+</a><a class=tocm__link href=#%e5%a4%96%e9%83%a8%e6%a0%b8%e9%aa%8c><span class=tocm__no>10</span>
+<span>外部核验</span></a></nav></details><div class=prose id=prose><p><strong>只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。</strong></p><h2 id=顺序反了会白干半天>顺序反了会白干半天</h2><p>很多人一上来找内核 EXP，结果目标早打了补丁。正确顺序是：<strong>配置错误 → 权限令牌 → 最后才是内核漏洞</strong>。</p><p>因为配置错误最常见，也最稳（不依赖版本、不蓝屏）。</p><h2 id=第一步看清自己有什么>第一步：看清自己有什么</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>whoami /priv          # 有没有 SeImpersonate / SeDebug / SeTakeOwnership
 </span></span><span class=line><span class=cl>whoami /groups        # 是否在管理员组（但没提权）
 </span></span><span class=line><span class=cl>systeminfo            # 补丁列表、系统版本
 </span></span><span class=line><span class=cl>net user                        # 本机账号列表
@@ -62,7 +64,7 @@
 </span></span><span class=line><span class=cl>SeBackupPrivilege             Enabled
 </span></span><span class=line><span class=cl>SeDebugPrivilege              Enabled
 </span></span><span class=line><span class=cl>SeImpersonatePrivilege        Enabled</span></span></code></pre></div></figure><p><strong>五项全 Enabled，因为我是以管理员（High 完整性）身份运行的。</strong></p><p><strong>这里的判读要分清两件事：</strong></p><div class=table-wrap><table><thead><tr><th>现象</th><th>含义</th></tr></thead><tbody><tr><td>用管理员跑，特权全开</td><td>正常，不代表漏洞</td></tr><tr><td><strong>普通用户</strong>跑，出现 <code>SeImpersonatePrivilege</code></td><td>这才是提权入口（土豆系列）</td></tr></tbody></table></div><p><strong><code>SeImpersonate</code> 是 IIS/SQL Server 服务账号的默认特权</strong>，所以"Web 服务被拿下 → 土豆提权"这条链成立，<strong>不是因为配置错，是因为服务账号本来就有这个权限</strong>。</p><p><strong>⑦ 六项结论</strong></p><div class=table-wrap><table><thead><tr><th>检查项</th><th>结果</th><th>判读</th></tr></thead><tbody><tr><td>UAC 级别</td><td>5（默认）</td><td>正常</td></tr><tr><td>AlwaysInstallElevated</td><td>两处均为空</td><td>不可利用</td></tr><tr><td>未加引号服务路径</td><td><strong>6 条命中全是 svchost</strong></td><td><strong>假阳性，实际为 0</strong></td></tr><tr><td>自动登录</td><td>未配置</td><td>无明文口令</td></tr><tr><td>保存凭据</td><td>无</td><td>无可复用凭据</td></tr><tr><td>令牌特权</td><td>全开（管理员身份下）</td><td>正常，非漏洞</td></tr></tbody></table></div><p><strong>这次最有价值的不是"五项干净"，而是第③项那个假阳性。</strong></p><blockquote><p><strong>工具给出 6 条命中，正确结论是 0 条</strong>——如果你不会拆这三个条件，就会在报告里写"发现 6 个未加引号服务路径漏洞"，然后被客户当场打回来。</p></blockquote><p><strong>判断一个提权项是不是真的，永远要问三件事：路径中间有没有空格、空格前面那个目录谁能写、这个服务以什么身份启动。</strong> 三条缺一条，就不是漏洞。
-延伸阅读：<a class=link href=/p/database-privilege-escalation-mysql-mssql/>数据库提权</a> · <a class=link href=/p/linux-privesc-suid-kernel-docker/>Linux 提权</a></p></div><footer class=art__foot><div class=art__meta2><span class=art__meta2-k>难度</span><span class="badge diff-4">进阶</span></div><div class=art__lic><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
+延伸阅读：<a class=link href=/p/database-privilege-escalation-mysql-mssql/>数据库提权</a> · <a class=link href=/p/linux-privesc-suid-kernel-docker/>Linux 提权</a></p><h2 id=外部核验>外部核验</h2><ul><li>CVE-2019-0841 的受影响版本与修复版本：<a class=link href=https://nvd.nist.gov/vuln/detail/CVE-2019-0841 target=_blank rel=noopener>NVD 详情页</a></li></ul></div><footer class=art__foot><div class=art__meta2><span class=art__meta2-k>难度</span><span class="badge diff-4">进阶</span></div><div class=art__lic><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
 <span>本站内容仅用于授权测试环境下的安全学习。转载需署名作者并注明出处。</span></div><p class=art__lastmod>最后更新于 2026-11-28 23:30</p><nav class=art__nav aria-label=前后篇><a class=navcard href=/p/wireshark-filter-syntax/><span class=navcard__d>前一篇</span>
 <span class=navcard__t>Wireshark 用法与过滤语法速查</span>
 </a><a class="navcard navcard--next" href=/p/whatweb-fingerprint-usage/><span class=navcard__d>后一篇</span>
@@ -77,7 +79,7 @@
 </a><a class=navcard href=/p/dns-tunneling-iodine-dnscat2/><span class=navcard__d>内网渗透</span>
 <span class=navcard__t>DNS 隧道：什么场景能用、iodine 与 dnscat2 怎么选</span>
 </a><a class=navcard href=/p/icmp-tunneling-ptunnel-icmpsh/><span class=navcard__d>内网渗透</span>
-<span class=navcard__t>ICMP 隧道：什么时候能用、ptunnel 与 icmpsh 怎么用</span></a></nav></section></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>9</span></p><nav class=toc__list><a class=toc__link href=#%e9%a1%ba%e5%ba%8f%e5%8f%8d%e4%ba%86%e4%bc%9a%e7%99%bd%e5%b9%b2%e5%8d%8a%e5%a4%a9 data-toc-target=顺序反了会白干半天 aria-current=true><span class=toc__no>01</span>
+<span class=navcard__t>ICMP 隧道：什么时候能用、ptunnel 与 icmpsh 怎么用</span></a></nav></section></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>10</span></p><nav class=toc__list><a class=toc__link href=#%e9%a1%ba%e5%ba%8f%e5%8f%8d%e4%ba%86%e4%bc%9a%e7%99%bd%e5%b9%b2%e5%8d%8a%e5%a4%a9 data-toc-target=顺序反了会白干半天 aria-current=true><span class=toc__no>01</span>
 <span class=toc__txt>顺序反了会白干半天</span>
 </a><a class=toc__link href=#%e7%ac%ac%e4%b8%80%e6%ad%a5%e7%9c%8b%e6%b8%85%e8%87%aa%e5%b7%b1%e6%9c%89%e4%bb%80%e4%b9%88 data-toc-target=第一步看清自己有什么><span class=toc__no>02</span>
 <span class=toc__txt>第一步：看清自己有什么</span>
@@ -94,7 +96,9 @@
 </a><a class=toc__link href=#%e5%b8%b8%e8%a7%81%e8%af%af%e8%a7%a3 data-toc-target=常见误解><span class=toc__no>08</span>
 <span class=toc__txt>常见误解</span>
 </a><a class=toc__link href=#%e5%ae%9e%e6%b5%8b%e5%85%ad%e9%a1%b9%e6%8f%90%e6%9d%83%e9%9d%a2%e6%b8%85%e7%82%b9%e4%ba%94%e9%a1%b9%e5%b9%b2%e5%87%80%e4%b8%80%e9%a1%b9%e6%98%af%e5%81%87%e9%98%b3%e6%80%a7%e9%99%b7%e9%98%b1 data-toc-target=实测六项提权面清点五项干净一项是假阳性陷阱><span class=toc__no>09</span>
-<span class=toc__txt>实测：六项提权面清点，五项干净、一项是假阳性陷阱</span></a></nav></aside></div><footer class=foot><div class=foot__flow aria-hidden=true><span class=foot__flow-line></span></div><div class=foot__in><div class=foot__row><div class=foot__brand><img class=foot__av src=/img/avatar_hu_14e84bd5e4565321.jpg width=36 height=36 alt><div class=foot__brandtxt><p class=foot__n>SoulJian</p><p class=foot__quote>人生所有的痛苦，皆来自于我执</p></div></div><nav class=foot__nav aria-label=页脚导航><a class=foot__link href=/notes/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7A2 2 0 005 5v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/></svg>
+<span class=toc__txt>实测：六项提权面清点，五项干净、一项是假阳性陷阱</span>
+</a><a class=toc__link href=#%e5%a4%96%e9%83%a8%e6%a0%b8%e9%aa%8c data-toc-target=外部核验><span class=toc__no>10</span>
+<span class=toc__txt>外部核验</span></a></nav></aside></div><footer class=foot><div class=foot__flow aria-hidden=true><span class=foot__flow-line></span></div><div class=foot__in><div class=foot__row><div class=foot__brand><img class=foot__av src=/img/avatar_hu_14e84bd5e4565321.jpg width=36 height=36 alt><div class=foot__brandtxt><p class=foot__n>SoulJian</p><p class=foot__quote>人生所有的痛苦，皆来自于我执</p></div></div><nav class=foot__nav aria-label=页脚导航><a class=foot__link href=/notes/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7A2 2 0 005 5v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/></svg>
 <span>笔记</span>
 </a><a class=foot__link href=/work/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
 <span>作品</span>

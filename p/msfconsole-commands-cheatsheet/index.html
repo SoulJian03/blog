@@ -18,7 +18,7 @@
 <a class=art__tag href=/tags/msfconsole/>msfconsole</a>
 <a class=art__tag href=/tags/%E6%B8%97%E9%80%8F%E5%B7%A5%E5%85%B7/>渗透工具</a>
 <a class=art__tag href=/tags/linux/>Linux</a></div><details class=tocm><summary class=tocm__sum><span>本篇目录</span>
-<span class=tocm__n>5 节</span></summary><nav class=tocm__list><a class=tocm__link href=#%e4%b8%80%e6%9d%a1%e5%ae%8c%e6%95%b4%e6%b5%81%e7%a8%8b><span class=tocm__no>01</span>
+<span class=tocm__n>6 节</span></summary><nav class=tocm__list><a class=tocm__link href=#%e4%b8%80%e6%9d%a1%e5%ae%8c%e6%95%b4%e6%b5%81%e7%a8%8b><span class=tocm__no>01</span>
 <span>一条完整流程</span>
 </a><a class=tocm__link href=#%e5%91%bd%e4%bb%a4%e8%a1%a8><span class=tocm__no>02</span>
 <span>命令表</span>
@@ -27,7 +27,9 @@
 </a><a class=tocm__link href=#%e6%95%b0%e6%8d%ae%e5%ba%93%e4%b8%8e%e5%b7%a5%e4%bd%9c%e5%8c%ba><span class=tocm__no>04</span>
 <span>数据库与工作区</span>
 </a><a class=tocm__link href=#%e4%ba%94%e4%b8%aa%e5%9d%91><span class=tocm__no>05</span>
-<span>五个坑</span></a></nav></details><div class=prose id=prose><h2 id=一条完整流程>一条完整流程</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>search → use → show options → set → run → sessions</span></span></code></pre></div></figure><p>这就是 msf 的全部基本操作，剩下的都是变体。</p><h3 id=实测搜索语法踩的两个坑>实测：搜索语法踩的两个坑</h3><p>在一台装着 Metasploit 6.4.69-dev 的机器上实测：</p><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=cl>$ msfconsole -q -x <span class=s2>&#34;search type:exploit platform:linux name:vsftpd; exit&#34;</span>
+<span>五个坑</span>
+</a><a class=tocm__link href=#%e5%a4%96%e9%83%a8%e6%a0%b8%e9%aa%8c><span class=tocm__no>06</span>
+<span>外部核验</span></a></nav></details><div class=prose id=prose><h2 id=一条完整流程>一条完整流程</h2><figure class=codeblock data-lang="终端 / 文本"><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>search → use → show options → set → run → sessions</span></span></code></pre></div></figure><p>这就是 msf 的全部基本操作，剩下的都是变体。</p><h3 id=实测搜索语法踩的两个坑>实测：搜索语法踩的两个坑</h3><p>在一台装着 Metasploit 6.4.69-dev 的机器上实测：</p><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=cl>$ msfconsole -q -x <span class=s2>&#34;search type:exploit platform:linux name:vsftpd; exit&#34;</span>
 </span></span><span class=line><span class=cl><span class=o>[</span>-<span class=o>]</span> No results from search</span></span></code></pre></div></figure><p><strong>四个过滤条件全写在同一行，结果是"没有结果"。</strong> 换成只用一个条件：</p><figure class=codeblock data-lang=Shell><div class=highlight><pre tabindex=0 class=chroma><code class=language-bash data-lang=bash><span class=line><span class=cl>$ msfconsole -q -x <span class=s2>&#34;search name:vsftpd; exit&#34;</span>
 </span></span><span class=line><span class=cl>Matching <span class=nv>Modules</span>
 </span></span><span class=line><span class=cl><span class=o>================</span>
@@ -51,7 +53,7 @@
 </span></span><span class=line><span class=cl>workspace -a proj1          <span class=c1># 建工作区，不同项目分开</span>
 </span></span><span class=line><span class=cl>db_import scan.xml          <span class=c1># 导入 nmap 结果</span>
 </span></span><span class=line><span class=cl>db_nmap -sV 10.0.0.0/24     <span class=c1># 直接在 msf 里扫，结果入库</span>
-</span></span><span class=line><span class=cl>hosts / services / loot     <span class=c1># 看资产、端口、抓到的凭据</span></span></span></code></pre></div></figure><p>不接数据库，扫出来的东西全在内存里，会话一关就没了。</p><h2 id=五个坑>五个坑</h2><ol><li><strong>LHOST 填错</strong>：填了 <code>127.0.0.1</code> 或错了网卡，回连永远不上来，<code>ifconfig</code> 确认出口 IP。</li><li><strong><code>check</code> 当成"没漏洞"</strong>：很多模块不支持 check，直接报错不代表目标安全。</li><li><strong>payload 架构不匹配</strong>：目标 x64 你发 x86 的，会话起不来。</li><li><strong>会话掉线</strong>：meterpreter 默认超时，<code>set SessionCommunicationTimeout 0</code> 或先做持久化。</li><li><strong>打生产环境</strong>：msf 的 exploit 会真的改目标状态（写文件、重启服务），授权范围外的目标一律不发。</li></ol><p>延伸阅读：<a class=link href=/p/metasploit-modules-payload-post/>MSF 深度实战</a> · <a class=link href=/p/yakit-mitm-web-fuzzer/>Yakit 用法</a> · <a class=link href=/p/vshell-c2-modules-evasion/>Vshell 深度实战</a> · <a class=link href=/p/cobalt-strike-plugins-evasion-detection/>CobaltStrike 插件、免杀与检</a></p></div><footer class=art__foot><div class=art__meta2><span class=art__meta2-k>难度</span><span class="badge diff-4">进阶</span></div><div class=art__lic><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
+</span></span><span class=line><span class=cl>hosts / services / loot     <span class=c1># 看资产、端口、抓到的凭据</span></span></span></code></pre></div></figure><p>不接数据库，扫出来的东西全在内存里，会话一关就没了。</p><h2 id=五个坑>五个坑</h2><ol><li><strong>LHOST 填错</strong>：填了 <code>127.0.0.1</code> 或错了网卡，回连永远不上来，<code>ifconfig</code> 确认出口 IP。</li><li><strong><code>check</code> 当成"没漏洞"</strong>：很多模块不支持 check，直接报错不代表目标安全。</li><li><strong>payload 架构不匹配</strong>：目标 x64 你发 x86 的，会话起不来。</li><li><strong>会话掉线</strong>：meterpreter 默认超时，<code>set SessionCommunicationTimeout 0</code> 或先做持久化。</li><li><strong>打生产环境</strong>：msf 的 exploit 会真的改目标状态（写文件、重启服务），授权范围外的目标一律不发。</li></ol><p>延伸阅读：<a class=link href=/p/metasploit-modules-payload-post/>MSF 深度实战</a> · <a class=link href=/p/yakit-mitm-web-fuzzer/>Yakit 用法</a> · <a class=link href=/p/vshell-c2-modules-evasion/>Vshell 深度实战</a> · <a class=link href=/p/cobalt-strike-plugins-evasion-detection/>CobaltStrike 插件、免杀与检</a></p><h2 id=外部核验>外部核验</h2><ul><li>CVE-2011-2523 的受影响版本与修复版本：<a class=link href=https://nvd.nist.gov/vuln/detail/CVE-2011-2523 target=_blank rel=noopener>NVD 详情页</a></li></ul></div><footer class=art__foot><div class=art__meta2><span class=art__meta2-k>难度</span><span class="badge diff-4">进阶</span></div><div class=art__lic><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
 <span>本站内容仅用于授权测试环境下的安全学习。转载需署名作者并注明出处。</span></div><p class=art__lastmod>最后更新于 2026-11-28 22:10</p><nav class=art__nav aria-label=前后篇><a class=navcard href=/p/mysql-dcl-grant-least-privilege/><span class=navcard__d>前一篇</span>
 <span class=navcard__t>MySQL DCL：用户、授权与最小权限</span>
 </a><a class="navcard navcard--next" href=/p/masscan-port-scan-usage/><span class=navcard__d>后一篇</span>
@@ -66,7 +68,7 @@
 </a><a class=navcard href=/p/linux-permissions-suid-filesystem/><span class=navcard__d>linux</span>
 <span class=navcard__t>Linux 权限与文件系统：rwx、SUID 与目录结构</span>
 </a><a class=navcard href=/p/linux-shell-special-symbols/><span class=navcard__d>linux</span>
-<span class=navcard__t>Linux 特殊符号：管道、重定向与通配符速查</span></a></nav></section></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>6</span></p><nav class=toc__list><a class=toc__link href=#%e4%b8%80%e6%9d%a1%e5%ae%8c%e6%95%b4%e6%b5%81%e7%a8%8b data-toc-target=一条完整流程 aria-current=true><span class=toc__no>01</span>
+<span class=navcard__t>Linux 特殊符号：管道、重定向与通配符速查</span></a></nav></section></footer></article><aside class=toc aria-label=本篇目录 data-toc-root><p class=toc__label>本篇目录<span class=toc__n>7</span></p><nav class=toc__list><a class=toc__link href=#%e4%b8%80%e6%9d%a1%e5%ae%8c%e6%95%b4%e6%b5%81%e7%a8%8b data-toc-target=一条完整流程 aria-current=true><span class=toc__no>01</span>
 <span class=toc__txt>一条完整流程</span>
 </a><a class=toc__link href=#%e5%91%bd%e4%bb%a4%e8%a1%a8 data-toc-target=命令表><span class=toc__no>02</span>
 <span class=toc__txt>命令表</span>
@@ -76,7 +78,9 @@
 <span class=toc__txt>数据库与工作区</span>
 </a><a class=toc__link href=#%e4%ba%94%e4%b8%aa%e5%9d%91 data-toc-target=五个坑><span class=toc__no>05</span>
 <span class=toc__txt>五个坑</span>
-</a><a class="toc__link toc__link--h3" href=#%e5%ae%9e%e6%b5%8b%e6%90%9c%e7%b4%a2%e8%af%ad%e6%b3%95%e8%b8%a9%e7%9a%84%e4%b8%a4%e4%b8%aa%e5%9d%91 data-toc-target=实测搜索语法踩的两个坑><span class=toc__no>06</span>
+</a><a class=toc__link href=#%e5%a4%96%e9%83%a8%e6%a0%b8%e9%aa%8c data-toc-target=外部核验><span class=toc__no>06</span>
+<span class=toc__txt>外部核验</span>
+</a><a class="toc__link toc__link--h3" href=#%e5%ae%9e%e6%b5%8b%e6%90%9c%e7%b4%a2%e8%af%ad%e6%b3%95%e8%b8%a9%e7%9a%84%e4%b8%a4%e4%b8%aa%e5%9d%91 data-toc-target=实测搜索语法踩的两个坑><span class=toc__no>07</span>
 <span class=toc__txt>实测：搜索语法踩的两个坑</span></a></nav></aside></div><footer class=foot><div class=foot__flow aria-hidden=true><span class=foot__flow-line></span></div><div class=foot__in><div class=foot__row><div class=foot__brand><img class=foot__av src=/img/avatar_hu_14e84bd5e4565321.jpg width=36 height=36 alt><div class=foot__brandtxt><p class=foot__n>SoulJian</p><p class=foot__quote>人生所有的痛苦，皆来自于我执</p></div></div><nav class=foot__nav aria-label=页脚导航><a class=foot__link href=/notes/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7A2 2 0 005 5v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/></svg>
 <span>笔记</span>
 </a><a class=foot__link href=/work/><svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
