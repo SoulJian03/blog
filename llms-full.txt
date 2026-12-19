@@ -225,6 +225,14 @@ curl -sS -m 5 -o /dev/null -w '%{http_code}\n' -X POST http://TARGET:2379/v3/kv/
 - Kubernetes 静态加密 Secret（k8s:enc: 前缀的由来）：[kubernetes.io](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/)
 
 
+## 常见问题
+### 2379 的 /version 返回 200，能说明它未授权吗？
+不能。/version 和 /health 是公开信息，开了 auth 也照样 200。实测开启认证后 /version 仍 200，只有 /v3/kv/range 变成 400 user name is empty。判断未授权只看 range 的返回。
+### v3 的 range_end 为什么写 /registry0 而不是 /registry？
+range_end 是开区间上界。写成 key 本身时区间为空，实测 count=0，等于没扫；/registry0 是 /registry 之后的最小字符，才能覆盖整个前缀。
+### 判断能读全集群 Secret，最小的验证动作是什么？
+先只数 key 不读 value：对 /registry/secrets 前缀发 /v3/kv/range，取返回的 count。报告里写可读 N 条 Secret 的键名就够证明风险，把 Secret 明文抄进报告是越界。
+
 ----
 <!-- article: https://www.souljian.cn/p/k8s-rbac-default-sa-cluster-admin/ -->
 # K8s RBAC：默认 SA 的三条提权路径
@@ -418,6 +426,14 @@ kubectl auth can-i --list --as=system:serviceaccount:default:default
 - Kubernetes RBAC 官方文档（提权防护、bind 与 escalate 的定义）：[kubernetes.io](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)
 - ServiceAccount 管理（1.24 起 token 不再存 Secret、投影有效期）：[kubernetes.io](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/)
 
+
+## 常见问题
+### 为什么 kubectl auth can-i --list 看到一片 yes，不能判成默认 SA 权限过大？
+因为这条命令查的是你当前 kubeconfig 的凭据，通常是集群管理员。要测默认 SA 必须加 --as=system:serviceaccount:default:default，不加 --as 测出来的全是自己的权限。
+### 有 create clusterrolebindings 权限，为什么还是绑不上 cluster-admin？
+因为 API Server 有提权防护：创建绑定要么你已经拥有被绑角色的全部权限，要么显式拿到 bind 动词。只给 create 不给 bind，绑 cluster-admin 会被拒。
+### 1.24 之后删掉 token Secret 让 SA 失效，为什么不管用了？
+1.24 起 SA 不再自动生成 token Secret，Pod 里的 token 由 kubelet 走 TokenRequest 申请，默认 1 小时有效期、按 80% TTL 自动轮换。吊销要动 SA 本身或它的绑定，删 Secret 无效。
 
 ----
 <!-- article: https://www.souljian.cn/p/kubelet-10250-unauthorized-exec/ -->
@@ -1619,6 +1635,14 @@ $ curl -o /dev/null -w "%{http_code}" http://127.0.0.1:8081/
 
 延伸阅读：[Docker + Vulhub 靶场：一台机器跑起整套练习环境](https://www.souljian.cn/p/docker-vulhub-lab-setup/) · [容器逃逸五条路](https://www.souljian.cn/p/container-escape-five-paths/) · [同一台靶标，四个工具](https://www.souljian.cn/p/four-scanners-one-target/)
 
+
+## 常见问题
+### curl registry 返回 401，是不是说明这个镜像拉不了？
+不是。Registry v2 对未认证请求就返回 401 并要求 token，这个码恰恰说明 TLS 握手和 HTTP 都通了。判断可达性别看 200，要看是不是 401；拿到 200 反而可能打到了错误地址。这点和直觉正好相反。
+### export HTTPS_PROXY 之后 docker pull 为什么还是失败？
+因为真正拉镜像的是守护进程，不是命令行客户端，客户端的环境变量对它无效。正确做法是给守护进程加代理变量，写进 systemd 的 drop-in 文件后重载并重启，验证要看它能否打印出这些变量。
+### 容器显示 Up 但端口连不上，日志有 out of memory，是内存不够吗？
+根因常常是文件描述符数量，不是内存。宿主软限制只有 1024，容器继承了这个值，而 JVM 启动要打开大量 fd，于是报无法分配 fd 表。修法是给容器单独放开 nofile 限制，别急着往内存方向查。
 
 ----
 <!-- article: https://www.souljian.cn/p/apache-cve-2021-41773-traversal/ -->
@@ -4521,6 +4545,14 @@ wevtutil qe Security /q:"*[System[(EventID=4625)]]" /c:20 /f:text
 延伸阅读：[Linux 应急响应：先止损，再取证](https://www.souljian.cn/p/linux-incident-response-steps/) · [时间线分析](https://www.souljian.cn/p/forensic-timeline-analysis/) · [EDR 专项：从告警到攻击链还原](https://www.souljian.cn/p/edr-alert-attack-chain/) · [威胁情报落地](https://www.souljian.cn/p/threat-intelligence-ioc-usage/)
 
 
+## 常见问题
+### Windows 11 24H2 上 wmic 报不是内部或外部命令，是权限问题吗？
+不是，是 wmic.exe 从系统里删掉了，不是被禁用。可以用 Test-Path 查 System32\wbem\wmic.exe，返回 False 就是文件没了；替代品是 Get-CimInstance，但输出结构不同，照抄字段名会拿不到值。
+### Security 日志查不到内容，能说明没被入侵吗？
+不能。普通权限会话执行 Get-WinEvent 会报 unauthorized operation，很多「日志是空的」结论其实是权限不够读不到。要先用 IsInRole 确认在管理员会话，回 True 才有资格查 Security 日志。
+### 4688 没有数据，是不是说明没有进程被创建？
+不是，是压根没记录。4688 进程创建默认不开审计，取不到就说明审核策略没开，后面别指望从日志还原执行链，得靠 Prefetch、Amcache 这些旁证；只有 4624 登录事件有数据是正常现象。
+
 ----
 <!-- article: https://www.souljian.cn/p/activemq-cve-2023-46604-openwire-rce/ -->
 # ActiveMQ CVE-2023-46604：未认证 RCE
@@ -5165,6 +5197,16 @@ ss -tln | awk '$4 ~ /^0\.0\.0\.0/ || $4 ~ /^\*/' | wc -l
 - Kali 官方文档（源与密钥）：[www.kali.org](https://www.kali.org/docs/)
 
 
+## 常见问题
+### 应急响应先止损还是先取证？
+先止损（断网、隔离、禁用账号），但固定证据要按“先易失、后非易失”的顺序做——内存、进程、网络连接这类一断电就没了，隔离动作别把它们毁掉。
+### 溯源要回答哪四个问题？
+怎么进来（入口点）、做了什么（命令/文件/账号/配置变更）、留下了什么（持久化、后门、内存马、计划任务）、影响了谁（横向范围、凭据泄露、数据外传）。方法按“定起点→串时间线→找证据→定影响面”走。
+### 日志里有可疑记录，能不能直接定性为入侵？
+不能。日志只能给出“可疑”，定论要靠服务器文件、流量设备 payload、EDR 告警三方对上，才是完整证据链。
+### 清除和恢复能同时做吗？
+不能，顺序不能反：先清除（清掉持久化与后门）再恢复业务，否则恢复后又被重新打进来。
+
 ----
 <!-- article: https://www.souljian.cn/p/security-device-selection-matrix/ -->
 # 安全设备怎么选：八类设备的边界、预算与验收
@@ -5290,6 +5332,14 @@ IPS 面向网络层和已知攻击特征，覆盖所有协议；WAF 只处理 HT
 
 延伸阅读：[防火墙专项](https://www.souljian.cn/p/firewall-ngfw-special-topic/) · [WAF 原理与绕过](https://www.souljian.cn/p/waf-bypass-principles/) · [IPS 与 IDS](https://www.souljian.cn/p/ids-ips-intrusion-detection/) · [态势感知](https://www.souljian.cn/p/security-situational-awareness-platform/) · [EDR 专项](https://www.souljian.cn/p/edr-alert-attack-chain/) · [堡垒机](https://www.souljian.cn/p/bastion-host-security-boundary/) · [蜜罐](https://www.souljian.cn/p/honeypot-capabilities-limits/)
 
+
+## 常见问题（速查）
+### 新设备为什么要先旁路跑两周再串联？
+直接串联上线，出事就是业务中断。任何新设备先旁路或仅记录跑两周，摸清流量和误报，再决定要不要串联。串联还有单点故障和时延增加的风险。
+### 验收设备时，为什么不能看厂商标称吞吐？
+厂商给的是理想值。要看真实规则下的吞吐，也就是开启全部策略后的值，不是空载标称值；串联时延直接叠加到业务上，超过 1ms 就要评估。
+### 防火墙能替代 WAF 吗？
+不能。防火墙能看五元组和应用识别，但看不懂 HTTP 请求里的 SQL 注入语义。对外 Web 业务两者都需要，IPS 管面、WAF 管点。
 
 ----
 <!-- article: https://www.souljian.cn/p/egress-restricted-target-tunnels/ -->
@@ -5629,6 +5679,14 @@ $ curl -sL -o chisel.gz "https://ghfast.top/https://github.com/jpillora/chisel/r
 - OpenBSD ssh 手册页：[man.openbsd.org](https://man.openbsd.org/ssh.1)
 
 
+## 常见问题（速查）
+### ping 通但 TCP 不通，说明什么？
+说明边界只放了 ICMP，或者中间有设备回 ICMP 但实际丢弃 TCP。应以 TCP 测试为准，别用 ping 判断出网；反过来只放 TCP 不放 ICMP 的环境也存在。
+### DNS 能解析但隧道连不上，怎么验证？
+两种可能：只允许内网递归，外部权威收不到查询；或出口只放 A 记录，TXT/NS 被过滤。在自己控制的权威 DNS 上查随机子域的解析日志，收到查询才算 DNS 真的出网。
+### 目标只能出网、外面连不进来，chisel 该用哪个参数？
+用 R:socks，表示在服务端开一个 SOCKS5 代理，供服务端访问客户端网络。默认的 1080:socks 建在客户端本地。实测同一服务直连返回 000、走隧道返回 200。
+
 ----
 <!-- article: https://www.souljian.cn/p/origin-ip-discovery-behind-cdn/ -->
 # CDN 后面的真实 IP：七条线索与交叉验证
@@ -5903,6 +5961,14 @@ $ dig +short n8n.souljian.cn CNAME
 
 延伸阅读：[信息收集与资产测绘](https://www.souljian.cn/p/subdomain-enumeration-asset-mapping/) · [子域名收集器 subfinder](https://www.souljian.cn/p/subfinder-subdomain-usage/) · [OneForAll](https://www.souljian.cn/p/oneforall-subdomain-collection/) · [一次授权渗透测试的完整流程](https://www.souljian.cn/p/authorized-pentest-workflow/)
 
+
+## 常见问题（速查）
+### 找到候选源站 IP 后，为什么不能直接下结论？
+容易找到别人的机器——CDN 节点、共享云 IP、隔壁公司的服务器都可能被误认。必须做三条交叉验证：Host 绑定访问、比对证书 CN/SAN、比对页面指纹，三条全对才是同一套站点。
+### 候选 IP 访问返回 403，是不是找错了？
+不一定。可能只是源站只允许 Cloudflare 回源，被白名单挡了。先用 --resolve 带正确 Host 试一次，还不行就看证书和页面指纹，别只凭状态码判断。
+### 字典扫子域扫不到，还能用什么补？
+用证书透明日志 crt.sh 补。实测字典 10 个词只中 2 个，CT 日志翻出 n8n、tv 这些字典没有的名字。证书日志给的是域名不是 IP，价值在补全资产面。
 
 ----
 <!-- article: https://www.souljian.cn/p/captcha-bypass-six-failure-modes/ -->
@@ -6248,6 +6314,14 @@ AI 供应链和传统软件供应链没有本质区别，只是多了"权重"这
 - CVE-2026-33017：[NVD](https://nvd.nist.gov/vuln/detail/CVE-2026-33017) · [GitLab Advisory](https://advisories.gitlab.com/pypi/langflow/CVE-2026-33017/) · [趋势科技分析](https://www.trendmicro.com/zh_hk/research/26/f/from-langflow-to-monero.html)
 
 
+## 常见问题
+### 加载 safetensors 格式的模型就一定安全吗？
+不一定。safetensors 只序列化张量、不执行代码，所以格式安全，但来源不安全——配套的 config.json、tokenizer、自定义 modeling 代码一样能跑起来。别把“用了 safetensors”当成安全证明。
+### 从公开仓库下载的 .pt 权重，为什么说“加载就会中招”？
+PyTorch 的 .pt、.bin 默认用 pickle，加载就会执行代码，不需要你调用任何函数。做法是只加载可信来源，用 torch.load(..., weights_only=True)，再用模型扫描工具过一遍，高敏环境离线加载。
+### 2026 年勒索软件为什么开始盯模型权重？
+因为模型是资产，重训成本比赎金高。ENCFORGE 经 Langflow 漏洞打进内网，专门加密模型权重，覆盖 safetensors、GGUF、ONNX 等 180 多种格式。防守要单独备份模型目录、留离线副本，密钥与备份分离存放。
+
 ----
 <!-- article: https://www.souljian.cn/p/prompt-injection-tool-abuse-mcp/ -->
 # 提示注入到工具滥用：Agent 与 MCP 的权限边界
@@ -6494,6 +6568,14 @@ $ python -m pytest -q
 - CVE-2026-33017 的受影响版本与修复版本：[NVD 详情页](https://nvd.nist.gov/vuln/detail/CVE-2026-33017)
 
 
+## 常见问题
+### 判断一个 Agent 系统危不危险，应该先看提示词还是看工具权限？
+应该先看工具权限。没有工具的模型最坏结果是「说错话」，给了工具的模型最坏结果是「做错事」；工具让它能读文件、发请求、执行命令，注入就从内容安全问题变成权限问题。所以评估这类系统别只看提示词写得好不好，要看工具给了多大权限。
+### MCP 服务的「只读」承诺，实测中真正的边界在哪一层？
+会话层才是边界，文本层只是提示。实测 19 条语句里文本白名单放行 4 条，但用服务真实 adapter（mode=ro）执行 WITH ... DELETE 会报 attempt to write a readonly database，数据仍在；唯一不可绕过的是只给 SELECT 权限的数据库账号。
+### 只读会话能挡住删库，为什么提示注入打 MCP 的主要危害还在？
+因为只读挡写、挡不住读。仍可做的高危操作包括 SELECT load_file 读服务器文件、SELECT * FROM users 数据外带、SELECT sleep 或笛卡尔积拖垮数据库。所以提示注入打 MCP 的主危害从来不是删库，而是把数据带走，这在只读场景里反而更突出。
+
 ----
 <!-- article: https://www.souljian.cn/p/ai-service-exposure-ollama-langflow/ -->
 # AI 服务暴露面：Ollama 与 Langflow
@@ -6628,6 +6710,14 @@ $ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:11434/api/tags
 - CVE-2026-33309 的受影响版本与修复版本：[NVD 详情页](https://nvd.nist.gov/vuln/detail/CVE-2026-33309)
 
 
+## 常见问题
+### Ollama 怎么判断是不是对外可达？
+请求 /api/tags，返回 {"models":[...]} 的 JSON 列表就是未授权可达，里面的名字就是这台机器上的全部模型。
+### 只看 11434 端口开着，能断定是 Ollama 吗？
+不能。端口号会骗人——macOS 的 5000 是 AirPlay，Windows 上常是 UPnP。要打特征路径（Ollama 用 /api/tags、Langflow 用 /api/v1/flows/、Gradio 用 /config）再看返回结构。
+### 服务只监听 127.0.0.1 就安全了吗？
+挡得住外部直连，挡不住 SSRF。内网里一个能发起请求的漏洞就能把这些服务当跳板，所以这类资产要和 Redis、Nacos 一起进「未授权服务」清单。
+
 ----
 <!-- article: https://www.souljian.cn/p/silver-fox-endpoint-investigation/ -->
 # 银狐应急：一台疑似中招的终端怎么查
@@ -6743,6 +6833,14 @@ netstat -ano | findstr 7777
 
 - 银狐家族的行为特征与处置建议：[瑞星年度观测报告](https://rayblog.rising.com.cn/2026/01/%E4%BB%BF%E5%86%92%E8%BD%AF%E4%BB%B6%E6%8A%95%E9%80%92%E4%B8%8E%E5%85%8D%E6%9D%80%E5%8D%87%E7%BA%A7%EF%BC%9A%E2%80%9C%E9%93%B6%E7%8B%90%E2%80%9D%E6%9C%A8%E9%A9%AC-FakeApp-2025%E5%B9%B4%E5%BA%A6%E8%A7%82%E6%B5%8B%E6%8A%A5%E5%91%8A/)
 
+
+## 常见问题
+### 判断终端要不要断网，依据是什么？
+依据不是文件看着可疑，是有没有运行痕迹。有人点过可疑文件且终端有异常外联，立即断网保留现场；只是收到文件没运行，送沙箱检测即可；已多台中招先隔离网段再逐台排查。
+### 查到银狐的自启项，为什么不能只删文件？
+只删文件不清注册表，重启就复活。银狐的自启项是持久化的核心，文件只是载荷。清除顺序是停进程/服务 → 删文件 → 清注册表项 → 改口令 → 48 小时观察外联。
+### 名字像系统组件的自启项一定是系统程序吗？
+不一定，这是最容易踩的坑。微软自己的常驻程序基本都在 C:\Windows\System32，若数据指向 AppData\Local\Temp 或 C:\Program Files\Internet Explorer，路径不对就该怀疑。
 
 ----
 <!-- article: https://www.souljian.cn/p/silver-fox-persistence-c2/ -->
@@ -6907,6 +7005,14 @@ CNCERT 在 2026 年 11 月的「金钩（G03）」报告里写得很具体：仿
 - 仿冒软件投递与免杀升级的年度观测：[瑞星“银狐”FakeApp 2025 年度报告](https://rayblog.rising.com.cn/2026/01/%E4%BB%BF%E5%86%92%E8%BD%AF%E4%BB%B6%E6%8A%95%E9%80%92%E4%B8%8E%E5%85%8D%E6%9D%80%E5%8D%87%E7%BA%A7%EF%BC%9A%E2%80%9C%E9%93%B6%E7%8B%90%E2%80%9D%E6%9C%A8%E9%A9%AC-FakeApp-2025%E5%B9%B4%E5%BA%A6%E8%A7%82%E6%B5%8B%E6%8A%A5%E5%91%8A/)
 - 传播链与寄生政府站点的公开分析：[安全客](https://www.anquanke.com/post/id/306068)
 
+
+## 常见问题
+### 银狐木马是靠什么漏洞进来的？
+不靠漏洞。三条投递链没有一条是打漏洞进来的，全靠“用户自己运行”，这也是它比漏洞更难防的地方——补丁管不到人的手。所以防守重点不在补丁管理，在入口管控和人的意识。
+### 收到 .iso、.img、.vhd 文件，为什么可以直接判可疑？
+因为正常业务极少用这些镜像格式传文档。恶意文件塞在镜像里，邮件或网盘传的是镜像本身，终端扫描只看外层，挂载后才看得到内容。收到来源不明的镜像，直接判可疑比分析半天快。
+### IM 工作群里的银狐钓鱼文件，怎么识别？
+看三点：双扩展名（.pdf.exe）、图标与文件类型对不上、发文件的是临时群里刚加进来的号。文件名多集中在人事场景，如 XX季度违纪名单、通报人员信息、裁员名单、补偿方案。
 
 ----
 <!-- article: https://www.souljian.cn/p/php-unserialize-pop-chain/ -->
@@ -7482,6 +7588,14 @@ docker pull alpine:3.20    # 成功
 - Kali 官方文档（源与密钥）：[www.kali.org](https://www.kali.org/docs/)
 
 
+## 常见问题
+### 靶场端口冲突怎么改，只改哪一边？
+改 docker-compose.yml 里的 "8080:8080" 为 "18080:8080"，只改冒号左边。访问不到时先确认是否 0.0.0.0 监听、防火墙是否放通、是否同一网段，用 curl -I 看有没有响应。
+### docker compose up 之后浏览器打不开，第一步查什么？
+先按「访问不到」三件套查，别急着怀疑漏洞环境：确认服务是否监听 0.0.0.0、防火墙有没有放通、你的机器和目标是否同一网段；用 curl -I 看有没有响应，有响应再谈漏洞。
+### 给 Docker daemon 配代理，为什么 export HTTP_PROXY 无效？
+因为 daemon 是 systemd 拉起来的，拿不到 shell 的环境变量。要写 /etc/systemd/system/docker.service.d/http-proxy.conf 这个 drop-in，再 daemon-reload 并重启 docker。
+
 ----
 <!-- article: https://www.souljian.cn/p/iis-short-name-webdav-put/ -->
 # IIS 常见漏洞：短文件名、WebDAV 与 PUT
@@ -7898,6 +8012,14 @@ grep -rn "add_header.*\$arg" /etc/nginx   # 是否把参数写进头
 
 - nginx 官方文档：[nginx.org](https://nginx.org/en/docs/)
 
+
+## 常见问题
+### alias 目录穿越的根因是什么？
+问题出在 location 少写末尾斜杠而 alias 有（或反过来），路径拼接错位就能读到 alias 上级目录。口诀是 location 和 alias 的结尾斜杠必须同时有或同时无。
+### 升级 Nginx 版本能解决 alias 穿越和解析错位吗？
+不能。这几类问题都是配置写法引起的，不是 Nginx 本身的漏洞，所以版本升级解决不了，只能改配置。
+### 不想记斜杠规则，有没有更稳的写法？
+改用 root：它会自动拼上 location 路径（location /static/ { root /var/www; } 的实际路径是 /var/www/static/）。root 与 alias 混用是最常见的错误来源。
 
 ----
 <!-- article: https://www.souljian.cn/p/redis-master-slave-replication-rce/ -->
@@ -8600,6 +8722,14 @@ $ grep -n 'run:.*\${{\s*github\.event' .github/workflows/*.yml
 <img src="/img/cicd-supply-chain.svg" alt="CI/CD 四个环节与各自的信任边界">
 
 
+## 常见问题
+### 第三方 action 写成 @v4 这样的主版本标签，风险是什么？
+标签可以被重新指向。上游仓库把 v3 这个 tag 挪到新提交，你下次跑 CI 拉到的就是另一份代码，这是供应链投毒最省事的方式；正确写法是钉 40 位 commit SHA，而不是主版本标签。
+### 为什么 pull_request_target 是最危险的触发器之一？
+它让 PR 在目标仓库的上下文里运行，能读到 secrets，而代码来自 fork。只要 workflow 里 checkout 了 PR 的代码，就等于把 secrets 交给陌生人。检查命令是 grep pull_request_target、workflow_run、secrets: inherit。
+### 检查一条 CI/CD 流水线时，最容易被忽略的审计项是什么？
+构建日志与制品哈希留存。出事之后，能不能回答「线上这个镜像对应哪次提交、哪台机器构建的」，决定了你能不能定位。这一条最容易被忽略，却直接决定溯源是否可行。
+
 ----
 <!-- article: https://www.souljian.cn/p/frida-hook-basics/ -->
 # Frida hook 入门：hook 什么、怎么绕检测
@@ -8760,6 +8890,14 @@ Linux 侧对应 `linux.pslist`、`linux.bash`（历史命令）、`linux.check_s
 - `windows.pslist` 插件文档：[volatility3.plugins.windows.pslist](https://volatility3.readthedocs.io/en/latest/volatility3.plugins.windows.pslist.html)
 
 
+## 常见问题
+### 应急时为什么先取内存再关机？
+磁盘可以被清理，内存不会。进程列表、网络连接、注入的代码、解密后的配置、内存里的凭据，都只在内存里存在。机器还开着的时候，先取内存，再关机。
+### malfind 命中后，接下来三步怎么做？
+先用 windows.dumpfiles 或 windows.vadinfo 把那段内存 dump 出来；再看有没有 MZ 头（PE），有就说明注入了可执行代码；最后对照 netscan 看该进程连了哪个地址。
+### 分析顺序为什么不能先跑 malfind？
+先跑会得到一堆需要解释的内存段，反而拖慢。正确顺序是 pslist 加 pstree 圈可疑进程，netscan 圈可疑连接，再 malfind 验证注入，最后 cmdline 拿完整命令。
+
 ----
 <!-- article: https://www.souljian.cn/p/disk-imaging-file-recovery/ -->
 # 磁盘镜像与文件恢复：出事之后别急着删
@@ -8905,6 +9043,14 @@ $ find /tmp/ir/evidence -newer /tmp/ir/ref -type f -printf "%T+ %p\n"
 > 工具出处：[TestDisk / PhotoRec](https://www.cgsecurity.org/wiki/TestDisk_Download) · [Autopsy](https://www.autopsy.com/download/)
 
 
+## 常见问题
+### 出事之后为什么第一条纪律是别往那块盘里写东西？
+文件被删通常只是目录项标记可删、数据块释放，能否恢复取决于删除后是否有新写入，覆盖是恢复的最大杀手。很多人一出事就在原机上装恢复工具，等于自己把证据覆盖掉。
+### 怎么判断文件时间被伪造过？
+看 ctime。攻击者常用 touch -r 把 mtime 改成正常文件的时间，但 ctime 改不了，所以「mtime 很早、ctime 很新」是典型的伪造时间痕迹。
+### 分析镜像时为什么尽量不要挂载？
+因为挂载会改 atime，可能污染证据。可以先用 strings 捞关键字，再用 debugfs -R "ls -l /" 直接列出镜像里的目录树，两个都是只读操作，先看再决定要不要挂。
+
 ----
 <!-- article: https://www.souljian.cn/p/object-storage-public-bucket/ -->
 # 对象存储公共桶：读权限是怎么被打开的
@@ -8971,6 +9117,14 @@ $ find /tmp/ir/evidence -newer /tmp/ir/ref -type f -printf "%T+ %p\n"
 - S3 的公共访问阻断（Block Public Access）四项开关：[AWS 文档](https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html)
 - 桶策略与 ACL 的关系：[S3 访问控制](https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-overview.html)
 
+
+## 常见问题
+### 判断一个桶是否公共可读，最小验证怎么做？
+直接构造 https://<bucket>.<endpoint>/<key> 访问，返回 200 就是公共读；也可以看控制台能否 list-objects 列出前缀下所有 key，这比猜文件名有用。授权评估里只做「能否列出、能否读到第一个对象」，不做批量下载。
+### 发现公共桶之后，为什么不能直接改回私有？
+因为要先确认哪些业务在用公共 URL：静态站点图片、CDN 回源、第三方回调，直接改会导致线上图片 404。正确顺序是先统计访问来源，把静态资源迁到 CDN 或专用公共桶，再关掉业务桶的公共读。
+### 公共桶真正危险的地方是什么，发现后该怎么处理？
+不是文件被看到，而是桶里常放着不该放的东西：数据库备份、含内网 IP 与 token 的日志归档、用户证件照、含其他服务密钥的前端源码。所以正确动作是按 key 前缀抽样判断内容类型，而不是下载全量。
 
 ----
 <!-- article: https://www.souljian.cn/p/container-escape-five-paths/ -->
@@ -9113,6 +9267,14 @@ flowsint-celery-prod
 - CVE-2022-0847 的受影响版本与修复版本：[NVD 详情页](https://nvd.nist.gov/vuln/detail/CVE-2022-0847)
 
 
+## 常见问题
+### 五条逃逸路径里，哪两条是纯配置问题？
+一是 --privileged 特权容器加 mount，已验证能读到宿主机分区；二是把 /var/run/docker.sock 挂进容器，容器里能看到宿主机所有容器。挂 socket 和给特权，风险等级是一样的。
+### 非特权容器和特权容器，能力集怎么判断？
+查 /proc/self/status 的 CapEff。非特权默认是 a80425fb，没有 SYS_ADMIN、SYS_MODULE 和 CAP_DAC_READ_SEARCH；--privileged 是 000001ffffffffff，意味着 40 位能力全开。
+### 验证特权逃逸时，怎么做到只看不动数据？
+用 --privileged --pid=host 起容器，再 mount -o ro /dev/vdb1 /mnt/h 只读挂载宿主机分区并 ls 目录。只要 --privileged 加 mount，逃逸就完成了，不需要任何 CVE。
+
 ----
 <!-- article: https://www.souljian.cn/p/forensic-timeline-analysis/ -->
 # 时间线分析：把日志、文件、注册表排成一条线
@@ -9247,6 +9409,14 @@ TimeCreated          Id
 <img src="/img/forensic-timeline.svg" alt="时间线分析：多源事件归一化后读因果">
 
 
+## 常见问题
+### 时间线分析最容易错在哪一步？
+在字段统一。时间格式、时区、主机名、来源类型不统一，排出来的线就读不了；统一到 UTC 或本地时区只能选一个，混着用必然出错；还要靠 NTP，时间不准要先做偏移校准。
+### macOS 上照抄 Linux 的 find -printf 拼时间线，为什么会报错？
+BSD find 没有 -printf，会直接报 find: -printf: unknown primary or operator。macOS 上要拿到同样格式得换写法：find 先用 -newermt 过滤、-print0 输出，再接 xargs -0 stat -f '%Sm %N' -t '%Y-%m-%d %H:%M'。Linux 的命令不能直接搬。
+### 只有系统自带命令、没有取证工具，能拼出第一版时间线吗？
+能，够做粗筛。Linux 用 find -newermt 加 -printf 按修改时间排序、last -aiF 与 auth.log 补登录、bash_history 补命令；Windows 用 Get-WinEvent 取 4624/4688 再按 TimeCreated 排序，文件侧用 Get-ChildItem -Recurse 过滤 LastWriteTime。精度到秒，先定位再上工具。
+
 ----
 <!-- article: https://www.souljian.cn/p/cloud-ak-sk-credential-leak/ -->
 # 云 AK/SK 泄露：一对密钥能撬开多大范围
@@ -9351,6 +9521,14 @@ git log -p --all -S "AKIA" | grep -c "AKIA"
 
 > 工具出处：[gitleaks](https://github.com/gitleaks/gitleaks) · [trufflehog](https://github.com/trufflesecurity/trufflehog)
 
+
+## 常见问题
+### 拿到一对 AK/SK，第一步该做什么只读判断？
+先判断是子账号还是主账号，主账号 AK 往往能管理整个云账号下所有资源；再调 STS 的 GetCallerIdentity 看账号 ID 与身份类型，这一步是只读的；最后找各类资源授权的边界。
+### 发现密钥泄露，为什么不能直接删 AK？
+直接删会让业务中断。应先 Disable 禁用，观察一天确认没有在用的调用，再轮换；同时查云审计日志，看这对 AK 最近 7 天从哪些 IP 调用过，判断是否已被使用。
+### 用正则扫自己的仓库，命中几条就说明泄露了吗？
+不一定。实测三个目录只 3 条命中，全部来自同一测试文件的 Token: "opaque" 占位符，是同一变量在三处重复出现，不是三处泄露。正则只能缩小范围，不能下结论。
 
 ----
 <!-- article: https://www.souljian.cn/p/cloud-metadata-ssrf-169-254/ -->
@@ -9462,6 +9640,14 @@ Content-Length: 78
 
 - Redis 官方文档：[redis.io](https://redis.io/docs/latest/)
 
+
+## 常见问题
+### 为什么很多 SSRF 打 metadata 的 exp 在 IMDSv2 环境失效？
+不是思路错，是版本不同。IMDSv1 一个 GET 就够，IMDSv2 要求先 PUT 取 token，再带 header 请求。多数 SSRF 无法控制请求方法和 header，所以在 IMDSv2 环境里打不通。
+### 在容器里手工把地址加到 169.254.169.254 为什么失败？
+默认容器没有 NET_ADMIN 能力，ip addr add 会报 RTNETLINK answers: Operation not permitted，要加 --cap-add=NET_ADMIN。这也说明容器默认不能改网络配置，云上这个地址是平台给的。
+### 判断目标有没有 metadata SSRF 风险，看哪三件事？
+看 SSRF 能不能控制 URL、出站有没有限制、云厂商是不是强制 IMDSv2。前两条有一个不成立就打不到，第三条是唯一能从根本上堵住的缓解措施。
 
 ----
 <!-- article: https://www.souljian.cn/p/poc-exp-payload-webshell-terms/ -->
@@ -9628,6 +9814,14 @@ $ ls -l /usr/local/tomcat/webapps/ROOT/2.jsp
 
 延伸阅读：[银狐木马的三条投递链](https://www.souljian.cn/p/silver-fox-malware-delivery-chain/) · [文件上传：绕过手法与落地方式](https://www.souljian.cn/p/file-upload-bypass-webshell/) · [冰蝎与哥斯拉：WebShell 管理](https://www.souljian.cn/p/behinder-godzilla-webshell-manager/)
 
+
+## 常见问题
+### PoC 和 Exp 的界线在哪？
+PoC 只干一件事：证明漏洞确实存在，要带适用版本或前置条件、一个能复现的请求、写死的成功判据；Exp 是从证明存在走到拿到效果，读到文件、拿到 shell、提权成功才算利用。
+### Payload 就是木马吗？
+不是。Payload 是漏洞被利用成功后落到目标上被执行的那段东西，可能是半条命令、一段脚本、shellcode 或完整可执行文件；木马只是 payload 的一种形态。
+### 怎么判断一个东西是 WebShell 还是 Payload？
+问两个问题：它是不是跑一次就完的执行动作，是则属 PoC/EXP；它是不是留在目标上的文件或代码，是则属 WebShell。PoC/EXP 是一次性动作，WebShell 是持久化资产。
 
 ----
 <!-- article: https://www.souljian.cn/p/elk-log-platform-setup/ -->
@@ -9871,6 +10065,14 @@ Up 2 minutes
 - Sysmon 官方下载与事件参考：[learn.microsoft.com](https://learn.microsoft.com/en-us/sysinternals/downloads/sysmon)
 
 
+## 常见问题
+### 小团队做应急，必须上 ELK 吗？
+不一定。日志量不大、只想按标签排查时 Loki + Grafana 往往更省事；只有涉及多源关联、字段聚合、留存取证，ELK 的结构化优势才显出来。
+### ELK 落地最容易卡在哪三处？
+时间不同步（所有源必须走 NTP，差 8 小时后面关联全错）、字段不统一（Windows 的 TargetUserName 和 Linux 的 user 要映射成同一字段）、索引爆炸（不分片不设 ILM，两周写满磁盘）。
+### 哪条检索最能抓出 C2？
+「内网机器连了非内网地址」：destination.ip:* and not destination.ip:(10.0.0.0/8 or 192.168.0.0/16)。几乎所有 C2 都会在这条查询里露头。
+
 ----
 <!-- article: https://www.souljian.cn/p/hfish-honeypot-docker-setup/ -->
 # HFish 蜜罐搭建：从一条 docker 命令到第一条告警
@@ -9975,6 +10177,14 @@ telnet <蜜罐IP> 22
 
 - HFish 官方仓库与部署说明：[github.com/hacklcx/HFish](https://github.com/hacklcx/HFish)
 
+
+## 常见问题
+### HFish 用 Docker 部署时，为什么不要同时加 -p？
+因为已经用了 --network host，蜜罐服务要直接用宿主机端口（22、21、3306 这些），再加 -p 两者会冲突，容器起不来或端口被占。
+### 管理端只放通 4433 会怎样？
+节点会一直离线。4433 是管理端 Web，4434 是节点与管理端通信，两个端口都必须放通，只开 4433 节点就通不了。
+### 蜜罐装好后，怎么验证采集链路真的通了？
+不用等攻击者，自己制造一次命中：telnet 蜜罐 IP 的 22。后台「攻击实体」出现一条来自你 IP 的记录就说明通了；不出现，先查 4434 和安全组。
 
 ----
 <!-- article: https://www.souljian.cn/p/suricata-zeek-rule-writing/ -->
@@ -10206,6 +10416,14 @@ event signature_match(state: signature_state, msg: string, data: string) {
 - Suricata 官方文档（规则语法）：[docs.suricata.io](https://docs.suricata.io/)
 
 
+## 常见问题
+### 规则里写 content:"script" 为什么会误报？
+因为它会匹配到 javascript:void(0) 这类良性请求。实测同一份 pcap 里宽规则命中 2 次，精确规则 content:"<script>" 只命中 1 次。content 写得太宽泛，一上线就是几千条告警，最后整条规则被关掉。
+### 规则里写明文 <script>，为什么能匹配到编码后的 %3Cscript%3E？
+因为 http.uri 是规范化后的缓冲区，百分号解码已经完成。要匹配原始编码字节得用 http.uri.raw；所以用 http.uri 写明文，只有要抓攻击者用了哪种编码时，才用 .raw。
+### 离线用 -r 读 pcap 跑规则，为什么必须加 -k none？
+因为离线读 pcap 时校验和常常是坏的，网卡卸载会导致这种情况，不关校验和会静默丢包。另外 tcpdump -c 40 会在包数到时提前停，后面的请求不进文件，告警计数就会比请求数少。
+
 ----
 <!-- article: https://www.souljian.cn/p/alert-noise-reduction-false-positive/ -->
 # 告警降噪与误报处置：让告警量降到能看的程度
@@ -10339,6 +10557,14 @@ $ nuclei -u https://www.souljian.cn/ -severity low,medium,high -silent
 
 - Suricata 官方文档（规则语法）：[docs.suricata.io](https://docs.suricata.io/)
 
+
+## 常见问题
+### 降噪的四种手段，应该按什么顺序做？
+先白名单、再阈值、再聚合、最后分级。顺序反了就会把真问题也压掉。白名单排除已知业务，阈值让同源同规则 N 分钟内只报一次，聚合把多条合成一条事件，分级只把高危且已确认的推到值班。
+### 一条可用的告警至少要带哪些信息？
+至少四点：谁（源 IP、账号、主机名及资产重要性）、做了什么（原始请求或命令行，不要只给规则名）、上下文（同源 IP 前 24 小时还打了什么）、建议动作（封 IP、隔离、加白、继续观察四选一）。
+### 漏扫返回“零告警”，是不是说明目标没问题？
+不是。“零告警”也是一种噪声，它让人误以为测过了没问题，实际可能是这个目标没有可测的服务面。漏扫类必须带阳性对照：同一批模板打一个已知有洞的靶标，靶标不报说明模板或网络有问题。
 
 ----
 <!-- article: https://www.souljian.cn/p/safe-line-waf-setup/ -->
@@ -10516,6 +10742,14 @@ curl -H "Host: 你的域名" http://<WAF_IP>:<监听端口>
 - STIX/TAXII 是威胁情报交换的标准格式与传输协议，字段定义见 OASIS 规范
 
 
+## 常见问题
+### 拿到一个恶意 IP，第一件事应该做什么？
+先在 ELK 里查过去 30 天有没有内网主机连过它，这一步经常直接发现问题主机；然后再把 IOC 喂给 Suricata 的 reputation 列表或防火墙黑名单做实时阻断；最后留档，IOC 要带来源、时间和置信度。
+### 只收集 IOC 为什么不够？
+因为 IOC 三天就过期，而没有 TTP 就无法回答「他们还会怎么来」。情报分三层：IOC 生命周期几小时到几周，TTP 几个月到几年，组织背景长期；只收 IOC 是最常见的误区。
+### 为什么三个月前的 C2 IP 不能继续封？
+因为 IP 早换了主人，继续封会误伤。另外只封不查等于关掉烟雾报警器——封了 IP 却不排查已经中招的机器；情报还要落库，在聊天群里传会导致复盘时找不到来源。
+
 ----
 <!-- article: https://www.souljian.cn/p/malware-sample-triage-first-look/ -->
 # 样本初判：拿到一个可疑文件，先看这六项
@@ -10578,6 +10812,14 @@ curl -H "Host: 你的域名" http://<WAF_IP>:<监听端口>
 - 文件哈希与多引擎查杀：VirusTotal API 文档 [docs.virustotal.com](https://docs.virustotal.com/reference/overview)
 - PE 结构与导入表可用 `pefile` / `dumpbin /imports` 查看，字段含义见 Microsoft PE 格式文档
 
+
+## 常见问题
+### 判断可疑文件的真实类型，为什么不能看扩展名？
+因为 .jpg 实际是 PE 的情况非常常见，包括双扩展名 invoice.pdf.exe 或改文件头；正确做法是用 file 命令或查文件头。这是三个最容易看错的地方之一，另外两个是认为签名代表安全、沙箱没行为就当干净。
+### 样本有合法数字签名，能说明它安全吗？
+不能。签名只能说明「谁签的」，不能说明「没被利用」；被滥用的合法签名，比如窃取的证书，是绕过白名单的常用手段。判断还要结合字符串、导入表、编译时间与是否加壳等其它几项。
+### 沙箱里跑不出行为，是不是样本干净？
+不是。样本会检测虚拟环境，查 CPU 核数、内存、用户名、是否在 VMware 里，发现沙箱就休眠；这种情况要做的是换环境再跑，不是下结论。所以应先静态后动态，动态在隔离环境里做。
 
 ----
 <!-- article: https://www.souljian.cn/p/mumu-emulator-burp-system-cert/ -->
@@ -10912,6 +11154,14 @@ description: pwned-by-zsong-GenericAll-2026
 <img src="/img/acl-abuse-paths.svg" alt="五类可滥用 ACL 权限对应的接管路径">
 
 
+## 常见问题
+### BloodHound 里看到 WriteDacl 和 WriteOwner，为什么等于看到 GenericAll？
+因为它们是「元权限」：本身不给数据访问，但能换来 GenericAll。WriteDacl 能给自己加一条 GenericAll，WriteOwner 能把自己设为 Owner 再改 DACL，所以看到这两条边就等于看到完全控制。
+### 检测 ACL 滥用看哪个事件，核心判据是什么？
+看 5136，目录对象被修改时改 ACL 一定留痕；4662 里重点看 Properties 是否出现 DCSync 相关权限 GUID。简单判据是普通账号对高权限对象发起写操作，且操作时间不在变更窗口。
+### 为什么说 ACL 滥用比口令破解更难发现？
+口令破解有噪音，4769、4625 都会留痕，ACL 滥用没有。它用的是合法 LDAP 写操作，日志里就是一条普通的 5136，除非你有基线，否则根本看不出来。实测普通员工拿到一条 GenericAll 就改掉了别人的账号属性。
+
 ----
 <!-- article: https://www.souljian.cn/p/active-directory-basics-ou-gpo/ -->
 # AD 域基础：域、OU、GPO 与一次登录到底发生了什么
@@ -11067,6 +11317,14 @@ DC=souljian,DC=com                    ← 域根
 
 <img src="/img/ad-domain-structure.svg" alt="AD 域结构：域控、OU、成员服务器与客户端的关系">
 
+
+## 常见问题
+### New-ADUser 的 -Path 写错会有什么后果？
+用户会落到默认的用户容器里，GPO 也就跟着不生效，这是很常见的策略没下发原因。路径要写组织单位的完整可分辨名称，从左到右由细到粗，漏写一层就会跑偏。
+### 建了 GPO 但策略没生效，第一步该查什么？
+先查有没有建链接。只新建策略对象而不做链接，就是建了但没人执行，这是策略最常见的哑火原因。用继承查询看链接列表，启用状态为真才算真的链上。
+### 域策略明明配了却不生效，可能是什么原因？
+因为策略作用顺序是本地、站点、域、组织单位，后应用的覆盖先应用的，组织单位上的策略优先级最高。所以很可能不是没配，而是上层有条更强的策略把它盖住了。
 
 ----
 <!-- article: https://www.souljian.cn/p/adcs-esc1-esc8-certificate-attack/ -->
@@ -11242,6 +11500,14 @@ $ certipy auth -pfx administrator.pfx -dc-ip 192.168.31.83
 <img src="/img/adcs-esc-chain.svg" alt="ADCS 证书攻击链：从模板错误配置到域控票据">
 
 
+## 常见问题
+### certipy find 报 socket ssl wrapping error 怎么办？
+加 -scheme ldap。它默认走 LDAPS(636)，而刚装的 CA 还没给 DC 签证书，636 根本不通，会报 Connection reset by peer，走 LDAP 才能枚举到 CA 和模板。
+### ESC1 成立的两个必要条件是什么？
+模板开启 CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT（申请者自己填 UPN/SAN），且模板 ACL 对普通用户开放注册（如 Domain Users）。两条合起来就是可以申请任何人的证书。
+### 拿到写着 administrator 的证书，为什么 certipy auth 报 KDC_ERR_PADATA_TYPE_NOSUPP？
+不是证书有问题，是 DC 自己没有 Kerberos 认证证书。PKINIT 需要客户端和 DC 双向出示证书，这个域先升 DC 后装 CA，DC 从未申请 KerberosAuthentication 模板的证书。
+
 ----
 <!-- article: https://www.souljian.cn/p/domain-lateral-smb-wmi-winrm/ -->
 # 域内横向三种通道：SMB、WMI、WinRM 怎么选
@@ -11370,6 +11636,14 @@ RPC  192.168.31.83  135  WIN-U2IU9721JIU  [+] souljian.com\zsong:***
 
 - NetExec 官方文档：[www.netexec.wiki](https://www.netexec.wiki/)
 
+
+## 常见问题
+### 域内横向三条通道，选择顺序是什么？
+445 通就优先 SMB，445 被封试 WinRM，135 通常最后考虑，因为动态端口容易被防火墙挡住。WinRM 只对 Remote Management Users 组和本地管理员开放。
+### 只回 [+] 没有 Pwn3d!，和回 [-] 有什么区别？
+[-] 是身份或权限的门就没开，组没加、服务没开；[+] 但没有 Pwn3d! 是门开了人进去了，只能在大厅站着，能读共享元数据，但写不了 C$、起不了服务、执行不了命令。
+### WMI 认证通过却没有命令输出，是什么原因？
+是 Remote UAC 过滤。本地账号，尤其非 RID 500 的账号远程访问时拿到的是过滤后的令牌，管理员组权限被剥掉，所以 DCOM 调用被拒，[+] 之后没有输出。
 
 ----
 <!-- article: https://www.souljian.cn/p/domain-entry-points-exchange-print/ -->
@@ -11578,6 +11852,14 @@ Get-Service Spooler
 - CVE-2021-34527 的受影响版本与修复版本：[NVD 详情页](https://nvd.nist.gov/vuln/detail/CVE-2021-34527)
 
 
+## 常见问题
+### 域控上 Spooler 在跑，就能打 PrinterBug 吗？
+不一定。Spooler=Running 只是前提不是充分条件，还要 RPC 接口真的暴露。服务在跑但远程端点被 RegisterSpoolerRemoteRpcEndPoint=2 禁用照样不通，要查 MS-RPRN 的 UUID。
+### PrinterBug 有补丁吗？
+没有。它不是漏洞，是 MS-RPRN 协议的设计，唯一修法是关掉 Spooler，或设置 RegisterSpoolerRemoteRpcEndPoint = 2。域控不需要打印服务，关掉它这条链直接消失。
+### 响应头里的 X-OWA-Version 有什么用？
+它把 Exchange 的 build 号直接告诉你。拿 build 号去对微软的补丁表，就知道这台机器缺哪个 KB，比盲打漏洞省时间得多，是信息收集里最有价值的响应头。
+
 ----
 <!-- article: https://www.souljian.cn/p/domain-recon-normal-user/ -->
 # 域内信息收集：一个普通域账号能查出多少东西
@@ -11772,6 +12054,14 @@ servicePrincipalName: GC/WIN-U2IU9721JIU.souljian.com/souljian.com
 
 <img src="/img/ad-recon-layers.svg" alt="域内信息收集的三个层次：从无凭据到域管各能查到什么">
 
+
+## 常见问题
+### 在未加域机器上跑 net group "domain admins" /domain 报 1355，是权限不够吗？
+不是。这个错误码的准确含义是找不到或连不上域控制器。判据看当前身份：域名部分等于机器名就是本地账号，说明这台没加域；加域的机器会显示公司域名加用户名这种格式。
+### 密码策略里 lockoutThreshold=0 意味着什么？
+账户锁定未启用，密码可以无限次试而不会被锁。这是普通域用户就能读到的属性，也是整条链上最关键的发现：它等于 0，意味着在线爆破不会触发锁定，离线爆破也没有时间压力。
+### 怎么快速找出 AS-REP Roasting 的目标账号？
+找账户控制标志位里带不需要 Kerberos 预认证那一位的账号，它对应十六进制的 0x400000。用 LDAP 按这一位过滤扫一遍，比猜哪些账号可打快得多，扫出来就是候选清单。
 
 ----
 <!-- article: https://www.souljian.cn/p/tomcat-ajp-file-read/ -->
@@ -12072,6 +12362,14 @@ ERROR 1044 (42000): Access denied for user 'probe'@'%' to database 'labdb'
 延伸阅读：[MySQL DCL](https://www.souljian.cn/p/mysql-dcl-grant-least-privilege/) · [数据库提权](https://www.souljian.cn/p/database-privilege-escalation-mysql-mssql/)
 
 
+## 常见问题
+### GRANT USAGE ON *.* 是不是给了账号权限？
+不是。USAGE 是建号时自动加上的占位符，意思是「这个账号能连上来，但在全局层面什么都不能做」，一行实际权限都没给。
+### 给库级授了 SELECT，原来的表级授权会消失吗？
+不会。库级和表级是叠加关系，不是覆盖，SHOW GRANTS 里会两条并存。
+### 老客户端连 MySQL 8 报 caching_sha2_password 加载失败，是密码错了吗？
+不是密码错，是协议不认。MySQL 8 默认认证插件已从 mysql_native_password 换成 caching_sha2_password，老版本 Navicat、旧 JDBC 驱动、部分 PHP 扩展不认这个插件。
+
 ----
 <!-- article: https://www.souljian.cn/p/tls-handshake-certificate-reading/ -->
 # TLS 握手与证书：抓到一个 HTTPS 连接后看什么
@@ -12285,6 +12583,14 @@ net.ipv4.tcp_tw_reuse = 2
 
 - nginx 官方文档：[nginx.org](https://nginx.org/en/docs/)
 
+
+## 常见问题
+### ss 和 lsof 有什么区别，排障该先看哪个？
+ss 回答的是「连接现在处在哪一步」，lsof 回答的是「这个端口被哪个进程打开」。顺序是先 ss 看连接状态，再 lsof -p 定位到具体进程。
+### 端口对外连不上但服务本身是正常的，应该先查什么？
+先看 ss -lntp 输出里的 Local Address 列。实测一台机器上四个业务端口全绑 127.0.0.1、只有 22 绑 0.0.0.0，这就是「端口对外连不上但服务正常」的典型形态——不是防火墙拦了，是压根没对外听，别先去改安全组。
+### 看到大量 CLOSE-WAIT 说明什么？
+对端已经关了、本机没关，几乎一定是应用没 close 的 bug，堆积会耗尽句柄。它不是网络问题而是代码问题，重启服务只是把泄漏藏起来一次。
 
 ----
 <!-- article: https://www.souljian.cn/p/curl-command-usage/ -->
@@ -12746,6 +13052,14 @@ SSH 隧道是内网渗透**最轻量、最隐蔽**的代理方案：`-L` 做端�
 
 - OpenBSD ssh 手册页：[man.openbsd.org](https://man.openbsd.org/ssh.1)
 
+
+## 常见问题
+### 为什么 ssh -L 一定要加 -o ExitOnForwardFailure=yes？
+不加的话，端口被占用时 ssh 会连上但不建立转发，你以为隧道通了，其实 curl 打的是本地别的服务。加上它，转发失败就直接退出，避免这种假通。
+### 验证 SSH 隧道是否真的生效，应该打哪个地址？
+要打“只有跳板机能访问的地址”。文中用跳板机上的 127.0.0.1:8000 验证，它从本机直连打不通；拿一个公网地址去测，测到的可能是直连而不是隧道，等于没验。
+### -f 和 -N 分别是什么作用，为什么常一起用？
+前者让 ssh 转入后台，后者表示不执行远程命令，两者合起来才是只转发不开 shell。少了后者会开一个交互式 shell，放在脚本里就会挂住不返回。脚本里尤其要注意这点。
 
 ----
 <!-- article: https://www.souljian.cn/p/metasploit-modules-payload-post/ -->
@@ -13266,6 +13580,14 @@ CobaltStrike 的价值不在“上线”，在**上线之后能不能稳住、�
 - 下载执行后续载荷：[MITRE ATT&CK T1105](https://attack.mitre.org/techniques/T1105/)
 
 
+## 常见问题
+### Cobalt Strike 上线失败，最常见的原因是什么？
+绝大多数卡在前两步（Teamserver 没起或客户端没连上）和 Listener 名对不上，不是免杀不够。
+### 50050 端口和 Listener 的 80/443 是一回事吗？
+不是。50050 是 Teamserver 的管理口，客户端靠它连进来；80/443 是 Beacon 回连口，由 Listener 配置决定。
+### Staged 和 Stageless Payload 该选哪个？
+靶场练习优先 Stageless（带 (S)）：Beacon 全在文件里，运行即回连；Staged 运行时还要回来拉一次载荷，更容易被拦。
+
 ----
 <!-- article: https://www.souljian.cn/p/vshell-c2-modules-evasion/ -->
 # Vshell C2 实战：功能模块与免杀
@@ -13420,6 +13742,16 @@ Vshell 让“单点失陷 → 集群控制”变得很轻量。用它会**生成
 
 延伸阅读：[CobaltStrike 插件、免杀与检](https://www.souljian.cn/p/cobalt-strike-plugins-evasion-detection/) · [MSF 深度实战](https://www.souljian.cn/p/metasploit-modules-payload-post/) · [CobaltStrike 部署与 Bea](https://www.souljian.cn/p/cobalt-strike-deployment-beacon-online/) · [Yakit 用法](https://www.souljian.cn/p/yakit-mitm-web-fuzzer/)
 
+
+## 常见问题
+### Vshell C2 是什么？
+Vshell 是国产轻量级 C2/后渗透平台：一个服务端管理多台主机，覆盖 Agent 上线、命令执行、文件管理、隧道与横向，上手比 Cobalt Strike 轻。
+### Vshell 和 Cobalt Strike 的主要区别是什么？
+相同点是服务端 + Agent、上线、隧道、横向；区别是 Vshell 更轻、国产、上手快，CS 的生态和插件更成熟。选型看场景与团队习惯。
+### 目标只能进不能出（边界环境）时该生成哪种 Agent？
+正向（Bind）：目标开端口、服务端连过去。反向是目标主动连回服务端，适用于目标可出网的情况。
+### 防守方从流量侧怎么判断 Vshell 回连？
+抓一段流量看回连是否呈固定周期、HTTP 层的 URI/UA 是否与业务不符、TLS 层的 JA3 指纹是否同一。判据是回连间隔抖动小于 10%、URI 固定不变、UA 是默认值，三者中两个成立就可疑。
 
 ----
 <!-- article: https://www.souljian.cn/p/incident-response-forensics-practice/ -->
@@ -13631,6 +13963,14 @@ $ sudo grep -c "Failed password" /var/log/auth.log
 
 - Kali 官方文档（源与密钥）：[www.kali.org](https://www.kali.org/docs/)
 
+
+## 常见问题
+### 应急响应第一反应该做什么，为什么不能先重启？
+先留证据再动现场。内存、进程、连接这三样重启就没了，正确顺序是先内存取证、再磁盘快照、然后隔离主机，断外联但不关机。先重装或重启会让根因查不出来，勒索软件重装完入口还在，第二次加密照样来。
+### 溯源时入口优先级怎么排，为什么不从最后一次告警倒推？
+入口优先级是 Web 漏洞、弱口令、钓鱼、供应链，要从最早的可疑时间往前推；从最后一次告警倒着猜容易把结果当原因。溯源围绕四个问题：怎么进来、做了什么、留下什么、影响了谁。
+### last 和 lastb 都没有输出，能说明没有登录吗？
+不能，没有记录不等于没有问题。wtmp 可能被清、日志可能轮转，也可能这台系统根本没用密码登录。取证时要先确认日志机制在工作，再去解读内容，顺序反了就会把「没采集到」当成「没发生」。
 
 ----
 <!-- article: https://www.souljian.cn/p/av-evasion-basics-shellcode-amsi/ -->
@@ -13934,6 +14274,14 @@ EDR：终端取证、隔离处置
 延伸阅读：[IPS / IDS 专项](https://www.souljian.cn/p/ids-ips-intrusion-detection/) · [蜜罐](https://www.souljian.cn/p/honeypot-capabilities-limits/) · [堡垒机](https://www.souljian.cn/p/bastion-host-security-boundary/) · [EDR 专项](https://www.souljian.cn/p/edr-alert-attack-chain/)
 
 
+## 常见问题
+### 态势感知的上限由什么决定？
+由接入质量决定。接入的设备少、日志字段缺、时间不同步，平台再贵也只会出漂亮的大屏和一堆没人看的告警。没有接入的资产对它就是盲区。
+### 态势感知和 SIEM 是什么关系？
+约等于 SIEM + 情报 + UEBA + SOAR + 运营闭环。SIEM 偏日志收集、聚合、关联和合规报表；态势感知更广，还整合威胁情报、UEBA、自动化编排和大屏可视化。
+### 态势感知能自动处置告警吗？
+大部分平台做不到，只到“告警 + 工单”，落地还要人。它是看板不是闭环，没有处置流程就是摆设；关联规则还会产生大量误报，最后仍要人研判。
+
 ----
 <!-- article: https://www.souljian.cn/p/ids-ips-intrusion-detection/ -->
 # IPS / IDS 专项：入侵检测与防御
@@ -14074,6 +14422,14 @@ IDS 管“发现”，IPS 管“拦截”。部署上 IDS 旁路、IPS 串接；
 
 - Snort 规则与 IPS 模式：[snort.org/docs](https://www.snort.org/documents)
 
+
+## 常见问题
+### IDS 到底能不能阻断攻击？
+不能。IDS 是旁路镜像流量，只发现、只告警，永远不能阻断；要阻断必须串接成 IPS。而串接意味着它挂了业务就挂，这是部署时最需要权衡的地方，也是最容易被误解的一条。
+### IPS 上线为什么不能直接开阻断？
+因为 IPS 串接在链路里，误杀会断业务，风险和旁路完全不同。运维要点要求 IPS 上线先以观察模式运行，确认无误再开阻断，同时规则分级，避免告警淹没。这一步不能省。
+### IDS / IPS 有哪些拦不住的东西？
+加密流量里的攻击、0day 与变形 payload、业务逻辑漏洞、只部署在边界所以看不到的东西向横向，以及高负载下进入 bypass 等于没开。所以要“特征 + 异常 + 情报”一起看。单靠特征库不够用。
 
 ----
 <!-- article: https://www.souljian.cn/p/lateral-movement-techniques-overview/ -->
@@ -14331,6 +14687,14 @@ DCSync → krbtgt 的 NT/AES 密钥
 - OpenBSD ssh 手册页：[man.openbsd.org](https://man.openbsd.org/ssh.1)
 - mimikatz 官方仓库：[github.com](https://github.com/gentilkiwi/mimikatz)
 
+
+## 常见问题
+### NetExec 输出里的 [+] 和 Pwn3d! 差在哪？
+[+] 只代表认证成功，Pwn3d! 才代表有管理员权限。出现 Pwn3d! 才可以 --sam/--lsa/-x 执行命令；只有 [+] 表示能列共享，但不能写 C$、不能起服务、不能执行命令。
+### 同一个机器，普通用户和域管打三种协议各是什么结果？
+普通用户 SMB 得 [+] 但无 Pwn3d，WinRM 直接 401 被拒，WMI 得 [+] 却没有回显；换成域管，SMB 出现 Pwn3d!。三种协议三种失败形态，所以横向不能只试一种。
+### 判断 SMB Relay 能不能打，看哪条配置最省时间？
+看签名和 SMBv1。本次签名 True、SMBv1 False，所以 SMB Relay 那条路直接断了。这条判据比「试着中继一下看看」省时间得多。
 
 ----
 <!-- article: https://www.souljian.cn/p/behinder-godzilla-webshell-manager/ -->
@@ -14974,6 +15338,16 @@ access.log 的价值不在“能不能 grep”，在**有没有基线、会不�
 - sqlmap 官方 Wiki（参数与用法）：[github.com](https://github.com/sqlmapproject/sqlmap/wiki/Usage)
 
 
+## 常见问题
+### access.log 里最该看哪几个字段？
+六个维度：状态码、请求路径、User-Agent、请求长度、访问频率、时间分布。判断不能看绝对值，要和历史同期比——没有基线的“异常”很容易误判。
+### 怎么从 access.log 快速定位攻击 IP？
+按 IP 聚合（谁最活跃、谁 404 最多、谁 POST 最多）→ 看时间窗 → 看路径序列是否成链（扫描→探测→上传→访问新文件）→ 再和服务器文件、流量设备、EDR 交叉验证。
+### 404 很多就说明正在被扫描吗？
+不一定。404 占比低于 5% 是常见基线；要同时看是否集中到少数 IP、是否伴随 ../ union ${ 这类异常路径、UA 是否为 sqlmap/nikto，以及频率是否异常。
+### 日志里没看到攻击特征，是不是就没事？
+先确认日志格式有没有那个字段。比如 Python http.server 的日志没有 User-Agent，grep sqlmap 永远是 0——那是缺字段，不是没人扫。
+
 ----
 <!-- article: https://www.souljian.cn/p/api-security-testing-swagger-idor/ -->
 # API 安全测试：从 Swagger 泄露到越权批量
@@ -15442,6 +15816,14 @@ ARP 欺骗是**二层攻击**，只在"同网段"范围内成立。"拿到公网
 延伸阅读：[fping 用法](https://www.souljian.cn/p/fping-batch-ping-subnet/) · [nc 用法与参数速查](https://www.souljian.cn/p/netcat-nc-commands-cheatsheet/) · [nmap 用法与参数速查](https://www.souljian.cn/p/nmap-scan-commands-cheatsheet/) · [ss 与 netstat](https://www.souljian.cn/p/ss-netstat-connection-troubleshooting/)
 
 
+## 常见问题
+### arpspoof -t 目标 -r 网关 是单向还是双向欺骗？
+是双向。文中专门纠正了这个常见写法：-r 表示同时骗两个方向，不是单向；真要做单向，去掉 -r 只发一个方向。另外 -i 一定写对网卡，写错会静默无效。
+### 判断内网是否被 ARP 欺骗，最关键的判据是什么？
+一个 MAC 对应多个 IP，尤其在网关身上，基本就是被欺骗了。先看邻居表里网关的 MAC 有没有变化，再统计同一 MAC 是否对应多个地址，重复次数最多的那条最可疑。
+### 只做 ARP 欺骗不开 IP 转发会怎样？
+目标会直接断网，变成能断网但抓不到包。前提三条里明确要求先开 IP 转发，否则包到你这里就死了；转发开关就是那个 ip_forward 文件，改完再发欺骗包。否则只能断网。
+
 ----
 <!-- article: https://www.souljian.cn/p/bloodhound-ad-attack-path/ -->
 # BloodHound：把域里的权限关系画成图
@@ -15575,6 +15957,14 @@ Container   组织单位
 
 延伸阅读：[域内信息收集](https://www.souljian.cn/p/domain-recon-normal-user/) · [AD 域基础](https://www.souljian.cn/p/active-directory-basics-ou-gpo/) · [域内五个常见入口](https://www.souljian.cn/p/domain-entry-points-exchange-print/)
 
+
+## 常见问题
+### 普通用户跑一遍 BloodHound 收集器，图是完整的吗？
+不是，是缺边的。普通用户能拿到用户、组、OU、计算机和 ACL；Session 只能拿到一部分，LocalAdmin 必须读目标注册表拿不到，这两类边缺失会让攻击路径断在中间。
+### 采集本身会不会被发现，蓝队看什么信号？
+会留痕。一次 -c All 会在 DC 上产生大量 LDAP 查询，还有 SMB 会话枚举。安全设备看的是短时间内大量 LDAP 枚举加异常源 IP，不是看某个特定查询。
+### 用 BloodHound 做权限治理，最该先看哪两条？
+Find Principals with DCSync Rights 和 Find Kerberoastable Users，这类关系本该极少。另外可定期存下「到域管的最短路径」做 diff，新增一条就是新风险。
 
 ----
 <!-- article: https://www.souljian.cn/p/burp-suite-modules-practice/ -->
@@ -15841,6 +16231,14 @@ rm /etc/systemd/system/x.service   → 删文件
 
 - OpenBSD ssh 手册页：[man.openbsd.org](https://man.openbsd.org/ssh.1)
 
+
+## 常见问题
+### Windows 上六种驻留位置里，哪一种最容易在日志里被发现？
+服务（sc create）。装服务几乎必然留下 7045 事件（新服务安装），所以高级一点的攻击者更爱用 WMI 订阅和计划任务。
+### 正常 systemd 服务的符号链接应该指向哪里？
+指向 /lib/systemd/system/。如果 multi-user.target.wants 里的链接指向 /etc/systemd/system/，就要去看那个文件的内容。
+### 防守方的现实目标应该定成什么？
+不是完全防住落地，而是落地后 24 小时内能发现。基线 + 日志 + 时间线这三样，比任何一个高级检测引擎都实用。
 
 ----
 <!-- article: https://www.souljian.cn/p/confluence-ognl-rce/ -->
@@ -16941,6 +17339,14 @@ $ curl -s http://127.0.0.1:2375/images/json
 延伸阅读：[代码审计入门](https://www.souljian.cn/p/code-audit-entry-point-dataflow/)
 
 
+## 常见问题
+### 判断 2375 是否未授权，看到什么才算通？
+判断要点是能拿到 JSON，不是能拿到容器。版本接口回 200 且带接口版本号，就说明这个守护进程对匿名开放；容器列表返回空数组也算成功，因为接口通了且没有任何认证。
+### docker:dind 直接 -p 2375:2375 为什么连不上？
+因为官方 dind 镜像默认起在 2376 并强制 TLS，直接映射 2375 自然连不上，必须把证书目录变量置空才是明文 2375。扫描时 2376 也要试，它可能是有 TLS 但没客户端证书校验。别只扫一个端口。
+### 上了镜像扫描器是不是就安全了？
+不是。镜像扫描器只查已知 CVE，配置错误和硬编码密钥它不管。另外容器不等于虚拟机，共享内核逃逸门槛低；--privileged、挂 docker.sock、挂宿主目录，任一条就等于没隔离。
+
 ----
 <!-- article: https://www.souljian.cn/p/ebpf-basics-packet-filter/ -->
 # eBPF 是什么：从抓包过滤到内核可编程
@@ -17055,6 +17461,14 @@ bpftrace -e 'tracepoint:raw_syscalls:sys_enter { @[comm] = count(); }'
 
 - tcpdump 官方手册（过滤表达式语法）：[www.tcpdump.org](https://www.tcpdump.org/manpages/tcpdump.1.html)
 
+
+## 常见问题
+### tcpdump -d 打出的 BPF 指令里，偏移为什么是 12、20、23 这类常数？
+因为 BPF 不解析协议，只按固定偏移取字节。以太网类型字段在偏移 12，IPv4 协议字段在 23，IPv6 固定头 40 加以太网 14 得 54 就是端口位置。变长的 IP 选项会让偏移不可靠，所以有 ldxb 4*([14]&0xf) 在算 IHL。
+### eBPF 能把系统搞崩吗？内核设了哪几道闸？
+有三道闸：加载前验证器逐条检查指令，禁止越界访问和无限循环；只能用受限的 64 位固定指令集；程序只有 512 字节栈，跨调用传数据靠 map。所谓能搞坏内核，通常是写错 map 操作或递归过深。
+### 过滤器没生效时，怎么定位它到底检查了哪些字节？
+用 tcpdump -d 把过滤表达式反汇编成 BPF 指令，逐条看它的偏移和判断条件，-ddd 还能打出每条指令的原始机器码。这比猜表达式的优先级靠谱，因为写错优先级不会报错，只会静默少抓或多抓。
 
 ----
 <!-- article: https://www.souljian.cn/p/edr-alert-attack-chain/ -->
@@ -17216,6 +17630,14 @@ EDR 的用法可以总结成一句话：**看到告警先追进程树，看到�
 
 延伸阅读：[蜜罐](https://www.souljian.cn/p/honeypot-capabilities-limits/) · [堡垒机](https://www.souljian.cn/p/bastion-host-security-boundary/) · [态势感知专项](https://www.souljian.cn/p/security-situational-awareness-platform/) · [防火墙专项与下一代防火墙](https://www.souljian.cn/p/firewall-ngfw-special-topic/)
 
+
+## 常见问题（速查）
+### 看到一条可疑外联告警，EDR 研判第一步做什么？
+追进程树，不要只看那条告警。往上追父进程、往下追子进程；典型特征是 w3wp.exe、java.exe、tomcat 拉起 cmd.exe 或 powershell.exe，说明 Web 中间件被 getshell，再看命令行里有没有长 base64 或 certutil 下载。
+### EDR 覆盖率检查里，在线率低于多少要查，常见漏装在哪？
+在线率低于 95% 就要查，可能是有一批机器装不上或被别的软件冲突掉。常见漏装点是服务器区尤其 Linux 生产机、容器与云主机、K8s 节点；很多单位只装了办公终端，而真正的攻击目标是服务器。
+### EDR 报「可疑进程注入」就一定是攻击吗？
+不一定。部分安全软件、输入法、录屏、远程协助工具都会做跨进程操作。判定要看注入源：系统目录里的签名程序多为正常，用户目录里的未签名程序要提高优先级。
 
 ----
 <!-- article: https://www.souljian.cn/p/fastjson-deserialization-rce/ -->
@@ -17569,6 +17991,14 @@ Nmap scan report for wangdun_centos (192.168.31.248)
 - nmap 官方手册（选项与输出字段）：[nmap.org](https://nmap.org/book/man.html)
 
 
+## 常见问题
+### 只想拿一份干净的主机清单喂给脚本，参数怎么配？
+用 fping -a -q -g 192.168.1.0/24。-a 只打印活的，-q 不打印统计，两个加起来才适合喂给下一段脚本；只想看不可达就换成 -u。
+### fping 一定比 nmap 快吗？
+不一定。同一台 Kali、同一个 /24，fping -r 1 -t 200 耗时 4940 ms，nmap -sn 只用 2288 ms，fping 反而慢了 2 到 4 倍，而两种工具找到的存活数都是 15 个。
+### 整个网段全都不回，能直接判定主机都不在线吗？
+不能。可能是路由或网关 ACL 挡了 ICMP，别误判成都不在线，应换 TCP 探测，比如 nmap -Pn -p 445；目标禁 ICMP 时 fping 会全部超时，结论是错的。
+
 ----
 <!-- article: https://www.souljian.cn/p/frp-tunnel-proxy-setup/ -->
 # frp 内网穿透：配置、三种代理模式与检测
@@ -17786,6 +18216,14 @@ With loginFailExit enabled, no additional retries will be attempted
 
 - OpenBSD ssh 手册页：[man.openbsd.org](https://man.openbsd.org/ssh.1)
 
+
+## 常见问题
+### frps 连上了，访问 remotePort 却超时，最可能是什么原因？
+服务端防火墙或安全组没放开 remotePort。对外端口开在服务端，不是客户端；frps 连上不代表能访问。另外 remotePort 被占用会报 port already used，7000 不通则是 i/o timeout。
+### 用 frp 0.58 套网上的 .ini 教程会报什么错，怎么判断？
+会报 parse config error。0.51 及之前是 .ini 配置加 [common] 段，0.52 及之后改为 .toml/.yaml 加顶层字段。日志里出现 unknown field 这类报错，就先看版本对不对。
+### 防守方检测 frp，为什么不能只看 7000 端口或进程名？
+因为改个 bindPort 就能绕过 7000，进程名也能改。应关注「内网主机主动外连外加高位端口映射」这个组合，以及固定 30 秒心跳、payload 大小稳定的流量特征；优先级是先看谁在往外连非常见端口。
 
 ----
 <!-- article: https://www.souljian.cn/p/vsftpd-2-3-4-backdoor/ -->
@@ -18543,6 +18981,14 @@ Hydra (https://github.com/vanhauser-thc/thc-hydra) finished at 2026-12-04 10:52:
 - OpenBSD ssh 手册页：[man.openbsd.org](https://man.openbsd.org/ssh.1)
 
 
+## 常见问题
+### hydra 输出里哪一行才算命中？
+只有带 host: / login: / password: 三行的那一条。password: 后面为空表示空口令命中，在内网设备上很常见；[ATTEMPT] 之类的行都只是尝试记录。
+### 打 SSH 为什么要把 -t 调低？
+默认 16 线程对 SSH 这种有连接数限制的服务反而更慢，还容易触发防护。SSH 建议 -t 4，HTTP 表单可以到 16~32。
+### 日志里怎么判定一次访问是爆破？
+看频率：实测 5 次尝试在 1 秒内完成。单个 IP 在 1 秒内对同一账号试 5 次以上就是爆破无疑——正常用户不会这样打字。
+
 ----
 <!-- article: https://www.souljian.cn/p/icmp-tunneling-ptunnel-icmpsh/ -->
 # ICMP 隧道：ptunnel 与 icmpsh 怎么用
@@ -19089,6 +19535,14 @@ Signed-By: /usr/share/keyrings/kali-archive-keyring.gpg
 延伸阅读：[Kali 密钥环过期怎么办](https://www.souljian.cn/p/kali-keyring-expired-fix/) · [scp 用法与参数速查](https://www.souljian.cn/p/scp-command-usage/) · [Linux 服务器加固清单](https://www.souljian.cn/p/linux-server-hardening-checklist/) · [Prometheus + Grafana](https://www.souljian.cn/p/prometheus-grafana-monitoring-setup/)
 
 
+## 常见问题
+### 换源后怎么判断源真的生效了？
+看三处：下载域名是否为你换的镜像域名，仍是 http.kali.org 说明没生效；速度是否几 MB/s，几十 kB/s 说明走的是国外源；结尾是否为「正在读取软件包列表...」且无 GPG error 或 404。
+### 2024 年后的 Kali 上跑 apt-key adv 报命令不存在，是什么原因？
+不是环境坏了，是教程过期了。2024 年之后 Kali 里 apt-key 被彻底移除，密钥改成独立的 .asc 文件放在 /etc/apt/trusted.gpg.d/ 里，不再用 apt-key add。
+### 换源后报 Hash Sum mismatch 怎么修？
+原因是镜像同步中或本地缓存脏，修法是 sudo apt clean && sudo apt update。若是 404 Not Found，则是镜像没同步该组件，删掉该组件或换镜像；若是 NO_PUBKEY，则重装 kali-archive-keyring。
+
 ----
 <!-- article: https://www.souljian.cn/p/kali-keyring-expired-fix/ -->
 # Kali 密钥环过期怎么办：三种修法与排查顺序
@@ -19246,6 +19700,14 @@ sudo apt-get -o Acquire::AllowInsecureRepositories=true update
 apt-cache policy metasploit-framework | head -3
 ```
 
+
+## 常见问题
+### apt update 报密钥错误时，为什么第一步不该直接 wget 新密钥？
+因为要先分清是哪个仓库、哪把 key。实测中源已被换成阿里云（注释状态）加第三方源 debian.griffo.io，签名校验用的是镜像站密钥，根本没有复现过期；网上教程第一步就让人 wget 新密钥，那个顺序是错的。
+### 排查顺序里最关键的是哪一步，为什么？
+第二步 ls /etc/apt/sources.list.d/，看有没有第三方源。多数「过期」来自第三方源，比如 debian.griffo.io、packages.microsoft.com，症状和 Kali 官方一模一样，但解法完全不同——是改源，不是换 key。
+### EXPKEYSIG、NO_PUBKEY、404 三种报错分别怎么处理？
+EXPKEYSIG 是密钥过期，重装或重新拉取 keyring；NO_PUBKEY 是缺这把密钥，导入对应 key；404 Not Found 是源地址失效，应换源。三种报错长得像但修法完全不同，要先看报错原文，别直接照抄教程。
 
 ----
 <!-- article: https://www.souljian.cn/p/kerberoasting-as-rep-roasting/ -->
@@ -19407,6 +19869,14 @@ ldapsearch ... "(&(objectClass=user)(userAccountControl:1.2.840.113556.1.4.803:=
 
 延伸阅读：[黄金票据、白银票据与 DCSync](https://www.souljian.cn/p/golden-ticket-silver-ticket-dcsync/)
 
+
+## 常见问题
+### 打 Kerberoasting 时 KDC 被解析到公网 IP，是什么原因？
+域名和公网域名撞了，客户端用公网 DNS 就打到网上去了，不是 Kerberos 坏了。修法是加 --dns-server 指向 DC，或在 impacket 里用 -dc-ip，不动系统 DNS。
+### 拿到 $krb5tgs$23$ 和 $krb5tgs$18$ 有什么区别？
+23 表示 RC4-HMAC，18 表示 AES256。RC4 用 hashcat -m 13100，AES 用 -m 19600/19700；如果输出是 18，爆破速度会掉两三个数量级。账号没设 msDS-SupportedEncryptionTypes 时默认允许 RC4。
+### AS-REP Roasting 为什么连凭据都不需要，前提是什么？
+只要域里有账号设了不要求 Kerberos 预认证，任何人用 -no-pass 就能要回一段用它密码加密的票据，离线破解。前提是该账号 userAccountControl 带 4194304，即 DONT_REQ_PREAUTH，默认关闭，只有历史遗留账号才会开。
 
 ----
 <!-- article: https://www.souljian.cn/p/linux-server-hardening-checklist/ -->
@@ -19616,6 +20086,14 @@ tcp  127.0.0.1:60004   ← 只本机
 - OpenBSD ssh 手册页：[man.openbsd.org](https://man.openbsd.org/ssh.1)
 
 
+## 常见问题
+### 检查 SSH 加固时，为什么不能只 grep sshd_config？
+配置里没写的项实际可能是开着的。实测 sshd_config 只写了一行 PasswordAuthentication yes，但 sshd -T 显示 permitrootlogin yes。sshd -T 把 include 和编译默认值都算进去，只 grep 文件会误判成没配＝安全。
+### 用 awk 找可登录账号时，最容易误报的是哪一类？
+sync、shutdown、halt 三个内置账号。它们的 shell 不是 nologin，会被筛出来，但不能真正交互登录。写报告时要么按白名单排除，要么注明「内置账号」；真正要盯的是业务账号该不该有 shell。
+### SUID 文件数是 65 个，怎么判断是否异常？
+绝对值没有意义，要看变化。Kali 装了太多工具，65 个属正常；正确做法是先建立基线，把 find -perm -4000 的结果排序存入文件，之后定期 diff 对比，多出来的那一个往往就是攻击者放的提权后门。
+
 ----
 <!-- article: https://www.souljian.cn/p/linux-permissions-suid-filesystem/ -->
 # Linux 权限与文件系统：rwx、SUID 与目录结构
@@ -19737,6 +20215,14 @@ find / -xdev -perm -4000 -type f -not -path "/var/lib/docker/*" 2>/dev/null
 
 延伸阅读：[Linux 特殊符号](https://www.souljian.cn/p/linux-shell-special-symbols/) · [Linux 装软件](https://www.souljian.cn/p/linux-package-install-apt-yum/) · [eBPF 是什么](https://www.souljian.cn/p/ebpf-basics-packet-filter/)
 
+
+## 常见问题
+### 目录有 w 没 x，能删掉里面的文件吗？
+不能，进不去就删不掉。目录的 w 才是删除权，但还得有 x 才能进入；这也是 /tmp 谁都能写、却删不掉别人文件的原因——靠粘滞位。
+### SUID 在 ls -l 里长什么样？
+属主那一位从 x 变成 s（如 -rwsr-xr-x）。粘滞位是其他人那一位从 x 变成 t（如 drwxrwxrwt）。
+### find / -perm -4000 在装了 Docker 的机器上为什么结果没意义？
+会被容器镜像里的文件淹没（前六条全在 /var/lib/docker/overlay2/ 下）。要加 -xdev 不跨文件系统，再加 -not -path "/var/lib/docker/*" 排掉容器层。
 
 ----
 <!-- article: https://www.souljian.cn/p/linux-shell-special-symbols/ -->
@@ -19877,6 +20363,14 @@ pipe rc=0
 
 延伸阅读：[Linux 权限与文件系统](https://www.souljian.cn/p/linux-permissions-suid-filesystem/) · [Linux 装软件](https://www.souljian.cn/p/linux-package-install-apt-yum/) · [eBPF 是什么](https://www.souljian.cn/p/ebpf-basics-packet-filter/)
 
+
+## 常见问题
+### cmd 2>&1 > log 为什么错误还是打在屏幕上？
+顺序错了。它先把错误指向当前屏幕，再改标准输出，结果错误仍打在屏幕上。正确写法是 cmd > log 2>&1，也就是 2>&1 必须放在 > 之后。
+### $DIR 带空格时 rm $DIR/* 会出什么问题？
+$DIR 带空格时，不加引号 bash 会做词分割，路径被拆成多个参数，rm 时等于删两个路径。要用 "$DIR"/* 才安全。同一个变量加不加引号输出不一样，多个空格会被压成一个。
+### 管道命令跑完，$? 反映的是哪条命令的退出码？
+是管道最后一条命令的退出码。实测 echo -e "b\na\nc" | sort | head -2 之后，$? 为 0，那是 head 的退出码。要看每一条的退出码，用 set -o pipefail 或 PIPESTATUS。
 
 ----
 <!-- article: https://www.souljian.cn/p/linux-privesc-suid-kernel-docker/ -->
@@ -20070,6 +20564,14 @@ getent group sudo docker adm | tr ',' '\n'                  # 特权组成员
 - CVE-2016-5195 的受影响版本与修复版本：[NVD 详情页](https://nvd.nist.gov/vuln/detail/CVE-2016-5195)
 
 
+## 常见问题
+### 当前账号在 sudo 组里，就等于能提权吗？
+不一定。实测组里有 27(sudo)，但 sudo -n -l 无输出，说明没有免密规则，还要输自己的密码，那只是合法使用不算提权。要看输出里有没有 NOPASSWD 以及程序是否能被利用。
+### SUID 文件很多时，怎么判断哪些可疑？
+不看数量，看路径和归属。34 个全在 /bin、/usr/bin 等标准路径就正常；只要有一个落在 /home、/opt、/tmp，基本就是后门。还可查非 root 所有的、最近 7 天改过的 SUID。
+### getcap 输出里 =ep 和 =p 有什么差别？
+=ep 或 =eip 表示 Effective 已置，进程启动就带这个能力；=p 只有 Permitted，要程序自己提升才生效。可疑的是业务程序被赋予 cap_dac_read_search 或 cap_setuid。
+
 ----
 <!-- article: https://www.souljian.cn/p/linux-incident-response-steps/ -->
 # Linux 应急响应：先止损，再取证，最后清理
@@ -20227,6 +20729,14 @@ maxauthtries 6
 延伸阅读：[应急响应总览](https://www.souljian.cn/p/incident-response-overview/) · [应急响应处置与事件溯源实战](https://www.souljian.cn/p/incident-response-forensics-practice/) · [Linux/Windows 入侵排查指南](https://www.souljian.cn/p/host-intrusion-investigation-guide/) · [银狐应急](https://www.souljian.cn/p/silver-fox-endpoint-investigation/) · [WebShell 流量特征](https://www.souljian.cn/p/webshell-traffic-detection/) · [grep 正则表达式速查](https://www.souljian.cn/p/regexp-grep-syntax-basics/)
 
 
+## 常见问题
+### 主机应急的第一步该做什么？
+止损：网络层隔离，把机器从业务网段摘出来或只封攻击源 IP。不要立刻关机或重启——内存里的马、进程链、网络连接全在里面，重启后什么都查不出来。
+### 取证为什么要优先看内存态？
+ps、ss 这类信息进程一重启就没了，而文件可以事后再看。必须断网又要留现场时，先做内存镜像。
+### 清理后门时先删还是先堵入口？
+先堵入口、再删后门。不修入口点，删完马上会被重新上传；删 webshell 前先备份样本、算哈希留证。
+
 ----
 <!-- article: https://www.souljian.cn/p/linux-package-install-apt-yum/ -->
 # Linux 装软件：apt、yum、编译与二进制
@@ -20322,6 +20832,14 @@ nginx:
 
 - nginx 官方文档：[nginx.org](https://nginx.org/en/docs/)
 
+
+## 常见问题
+### apt-cache policy 显示 Installed: (none) 但又有 Candidate，说明什么？
+说明可装未装。它直接告诉你装没装、能装哪个版本、从哪个源来。但它依赖本地元数据缓存，机器久未联网会显示旧版本甚至空结果，看着像源里没这个包，应先 apt-get update 再判断。
+### 编译安装时 --prefix 不写会有什么后果？
+会默认装到 /usr/local，和包管理器管理的文件混在一起，以后没法干净卸载。这是编译安装三个坑之一，另外两个是缺 build-essential、gcc、-dev 包报找不到头文件，以及装了新版但 PATH 里还是旧版。
+### 遇到 Could not get lock /var/lib/dpkg/lock 该怎么处理？
+说明另一个 apt 在跑，可能是后台自动更新。正确做法是等它结束，或者先确认系统中确实没有 apt 进程，再删掉这个锁文件；顺序反了容易把正在安装的包弄坏。
 
 ----
 <!-- article: https://www.souljian.cn/p/log4j2-rce-reproduction-mitigation/ -->
@@ -20659,6 +21177,14 @@ cp /proc/<PID>/exe /tmp/evidence.bin   # 5. 杀之前先留证
 - tcpdump 官方手册（过滤表达式语法）：[www.tcpdump.org](https://www.tcpdump.org/manpages/tcpdump.1.html)
 
 
+## 常见问题
+### 为什么 lsof 一定要加 -n -P？
+不加就会做主机名反解和端口转服务名。这台机器反解一次主机名要几秒，扫全表更久，还可能因为 DNS 不通直接挂住，所以 -nP 是习惯动作，不是可选项。
+### df 显示磁盘满了、du 却找不到大文件，用 lsof 怎么查？
+用 lsof +L1 列出 link count 小于 1 的文件，或 lsof | grep -i deleted。文件删掉了句柄还开着，两个进程拿着同一个 inode，所以删文件不等于释放磁盘。
+### 怀疑木马删除了自身文件，lsof 哪一步最容易漏？
+lsof +L1 那一步。木马跑起来后把自身文件删掉，ls 看不到，lsof +L1 却能看到它占着一个 (deleted) 的句柄；杀之前先 cp /proc/<PID>/exe 留证。
+
 ----
 <!-- article: https://www.souljian.cn/p/masscan-port-scan-usage/ -->
 # masscan 用法与参数速查：全网段端口扫描
@@ -20883,6 +21409,14 @@ hosts / services / loot     # 看资产、端口、抓到的凭据
 
 - CVE-2011-2523 的受影响版本与修复版本：[NVD 详情页](https://nvd.nist.gov/vuln/detail/CVE-2011-2523)
 
+
+## 常见问题
+### 用 search 时四个过滤条件写在同一行为什么搜不到结果？
+因为多个「键:值」之间是「与」关系，条件叠太严就会全灭。实测四个条件一起写返回 No results，只留 search name:vsftpd 就出来了；platform:linux 这类字段在部分模块上没填，一加就筛空。
+### 为什么用 search cve:2011-2523 搜不到 vsftpd 后门模块？
+因为 cve 字段没有覆盖所有模块。这个编号确实对应 vsftpd 2.3.4 后门，但用 cve: 搜出来是空的；用 name: 或模块路径搜更可靠，CVE 号适合去官网或 searchsploit 查。
+### 看到 No payload configured, defaulting to cmd/unix/interact 说明什么？
+说明这个模块自带交互式 shell，不需要另选 payload，可以省一步。反之用 eternalblue 那类模块时它一定会让你先 set payload。另外必填项只有 RHOSTS 和 RPORT，RPORT 已默认 21，不必重设。
 
 ----
 <!-- article: https://www.souljian.cn/p/mysql-dcl-grant-least-privilege/ -->
@@ -22065,6 +22599,14 @@ Ncat: Connection refused.
 - nmap 官方手册（选项与输出字段）：[nmap.org](https://nmap.org/book/man.html)
 
 
+## 常见问题
+### nc 扫描时只加 -z 不加 -v 会怎样？
+什么也看不到。扫描模式必须和 -v 一起用才看得到结果。方括号里的服务名是 /etc/services 反查的，映射经常不准，8100 会被映射成 xprint-server 这类，只看端口数字。
+### Connection refused 和超时有什么区别？
+refused 说明有主机但端口没监听；超时才是被防火墙丢包或主机不可达。两者是两回事，判读时不能混，否则会把防火墙拦截误当成端口关闭。
+### 用 nc 传大文件后大小对得上，还要校验吗？
+要。nc 不知道对方什么时候传完，发送端写完就关连接，接收端可能还没刷盘，大文件常静默截断。发送端加 -q 1，接收端用 nc -l 9000 | tar -x 明确边界，传完用 sha256sum 对比。
+
 ----
 <!-- article: https://www.souljian.cn/p/nmap-scan-commands-cheatsheet/ -->
 # nmap 用法与参数速查：扫内网该从哪一步下手
@@ -22212,6 +22754,16 @@ nmap -sT -Pn -sV --version-light -p 80,443,8080,8443 --open assets.txt
 
 - nmap 官方手册（选项与输出字段）：[nmap.org](https://nmap.org/book/man.html)
 
+
+## 常见问题
+### nmap 扫出来端口全是 filtered，是主机下线了吗？
+不一定。filtered 只说明没拿到明确回应。加 -Pn 跳过主机发现（不依赖 ICMP）后重扫，常见结果是大批端口变 open——说明对方拦了 ICMP 和 RST。判断方法就是把 -Pn 前后的结果对比一次。
+### 只想知道内网哪些主机在线，用哪条命令？
+nmap -sn 10.0.0.0/24，/24 网段大约 5–10 秒扫完，不扫端口。
+### 快速看一台机器有没有服务在跑，命令是什么？
+nmap -Pn --top-ports 100 --open <ip>，单机 10 秒内出结果，只列开放端口。
+### 单机全端口扫描怎么跑、要多久？
+nmap -sS -Pn -p- --min-rate 1000 -oA full <ip>；同网段 1–2 分钟，跨网段 3–8 分钟。
 
 ----
 <!-- article: https://www.souljian.cn/p/oauth2-authorization-code-pkce/ -->
@@ -22843,6 +23395,14 @@ NTLM 认证只用哈希证明"我知道口令"，不发口令本身。所以**�
 - Pass the Hash 技术定义与缓解措施：[MITRE ATT&CK T1550.002](https://attack.mitre.org/techniques/T1550/002/)
 
 
+## 常见问题
+### 拿到 NTLM 哈希，为什么不用明文口令就能登录？
+因为 NTLM 认证只用哈希证明“我知道口令”，不发口令本身，所以拿到哈希就能冒充这个账号登录。这也是为什么改口令不一定能踢掉攻击者：Kerberos 票据和哈希都还在有效期内。
+### 哪几条日志的组合才算 Pass-the-Hash 的证据？
+单条日志都不算证据。要看“同一账号 + 短时间 + 多主机 + 管理共享”这个组合：4624 是 Logon Type 3 网络登录且同账号短时间登多台，4776 是 NTLM 校验，5140/5145 是短时间访问多个主机的 C$、ADMIN$。四者缺一不可。
+### 三个前提里，哪一条最容易被忽略？
+目标要开了 SMB、WMI、WinRM 中的至少一个，否则没有入口来“用”这个哈希。另外两条是目标没禁用 NTLM，以及拿到的是目标机器本地管理员或域账号的哈希，普通用户哈希登不上管理共享。
+
 ----
 <!-- article: https://www.souljian.cn/p/prometheus-grafana-monitoring-setup/ -->
 # Prometheus + Grafana：四组件搭建
@@ -23080,6 +23640,14 @@ curl -s -u admin:admin http://127.0.0.1:3000/api/datasources
 - Prometheus 官方文档：[prometheus.io](https://prometheus.io/docs/)
 - Grafana 官方文档：[grafana.com](https://grafana.com/docs/)
 
+
+## 常见问题
+### Prometheus 跑在容器里抓宿主机 exporter，为什么 up 全是 0？
+多半是 targets 写了 127.0.0.1，那指向容器自己。容器里抓宿主机上的 exporter，必须用 172.17.0.1（docker0 网关）或 host.docker.internal，这条是最实战的一条。
+### Grafana 查询返回 404 Data source not found，是数据源没建吗？
+不一定，通常是 uid 错了。Grafana 的 /api/ds/query 只认服务端分配的 uid，不认 name，也不认自己编的 ID。建完数据源先 GET /api/datasources 把 uid 读出来。
+### 直接拿 node_cpu_seconds_total 算使用率为什么不对？
+它是 Counter 类型（累计秒数），直接读原值只会得到一条单调上升的线。计数器类指标（_total 结尾）一律先 rate() 或 increase()，再对空闲占比取反才是使用率。
 
 ----
 <!-- article: https://www.souljian.cn/p/redis-unauthorized-shell-hardening/ -->
@@ -23337,6 +23905,16 @@ $ ssh root@101.201.221.73 'sha256sum /tmp/scptest.bin'
 - OpenBSD ssh 手册页：[man.openbsd.org](https://man.openbsd.org/ssh.1)
 
 
+## 常见问题
+### 怎么用 scp 传文件？
+最常用的是 scp 本地文件 user@主机:/目标目录/，下载反过来写 scp user@主机:/路径/文件 ./，传整个目录加 -r。换 SSH 端口用大写 -P，走跳板机用 -o ProxyJump=跳板机。传完两边各跑一次 sha256sum 比对，不要只看进度条 100%。
+### -P 和 -p 有什么区别？
+大写 -P 是端口，小写 -p 是保留修改时间与权限。两个写反症状完全不同，是 scp 最常见的坑。
+### 怎么判断 scp 用的是新协议还是老协议？
+看 -v 输出：Sending subsystem: sftp 是新协议（OpenSSH 9.0 之后默认），Sending command: scp -t 是老协议。不用记版本号，看这一行就够。
+### 进度条 100% 就说明文件传完了吗？
+不一定。老 scp 在连接异常时也显示完成，所以传完一律两边各跑一次 sha256sum 比对。
+
 ----
 <!-- article: https://www.souljian.cn/p/shiro-rememberme-deserialization-rce/ -->
 # Shiro-rememberMe反序列化漏洞复现
@@ -23580,6 +24158,14 @@ $ curl -X POST http://127.0.0.1:8080/actuator/gateway/refresh
 延伸阅读：[Spring家族漏洞速览](https://www.souljian.cn/p/spring-family-vulnerability-overview/) · [Spring Cloud Gateway](https://www.souljian.cn/p/spring-cloud-gateway-spel-rce/) · [Spring4Shell-CVE-202](https://www.souljian.cn/p/spring4shell-cve-2022-22965/)
 
 
+## 常见问题
+### 访问 /actuator 返回 404，是不是说明 Actuator 没开？
+不是。Spring Boot 的 Actuator 是按端点逐个暴露的，根路径本来就没有内容。实测场景里访问根路径返回 404，但具体端点照样可读，路由端点甚至返回全部路由定义。要确认必须直接打 env、health、heapdump 这些具体端点，别拿根路径下结论。
+### 只把 env 和 heapdump 从 exposure.include 里去掉，够不够？
+不够。文中明确说只改 include 不够：env、heapdump 关了，mappings 仍能泄露全部接口清单，gateway/routes 更是把后端路由表交出来，还能走到写路由。修法要么只留 health，要么加认证并只监听内网。别只盯一个端点。
+### 怎么判断 Actuator 算不算“真未授权”？
+三条判据：不带任何 Cookie/Token 能访问，就是未授权；带上普通账号的 Token 也能访问，属于权限过宽，一样是问题；只有管理网能访问，不算未授权，降级为“暴露面过大”。别漏了后两条。
+
 ----
 <!-- article: https://www.souljian.cn/p/spring-cloud-gateway-spel-rce/ -->
 # Spring Cloud Gateway：SpEL 注入 RCE
@@ -23699,6 +24285,14 @@ $ docker exec cve-2022-22947-spring-1 ls -l /tmp/spel_proof
 - CVE-2022-22947 的受影响版本与修复版本：[NVD 详情页](https://nvd.nist.gov/vuln/detail/CVE-2022-22947)
 
 
+## 常见问题
+### 版本对得上却打不通，最常被忽略的前提是什么？
+必须同时满足 Actuator 开了 Gateway 端点，即 management.endpoint.gateway.enabled=true，这项默认是 false。很多环境版本对，但 Actuator 没开，打不了，别以为是 payload 写错了。
+### 用无害表达式验证 SpEL 是否被求值，看什么现象？
+提交带 #{2*3} 的路由后调用 refresh 刷新，再访问该路由，若响应头出现 X-Test: 6，就证明 SpEL 被求值，这一步已经是能执行表达式的铁证，不需要再往下打命令。
+### POST 返回 201、refresh 也返回 200，访问路由却 404，先查什么？
+先确认是否忘记 refresh 让路由生效，或环境必须带 spring.cloud.gateway.actuator.verbose.enabled=true 才会暴露路由操作；任何一步 404 也应先怀疑路径拼错，而不是判定漏洞不存在。
+
 ----
 <!-- article: https://www.souljian.cn/p/spring-family-vulnerability-overview/ -->
 # Spring 家族漏洞速览：SpEL 与 Actuator
@@ -23813,6 +24407,14 @@ PATCH /customers/1  (SpEL 塞进 path)  → 400，但 /tmp/success 被创建
 - CVE-2022-22947 的受影响版本与修复版本：[NVD 详情页](https://nvd.nist.gov/vuln/detail/CVE-2022-22947)
 - CVE-2019-3799 的受影响版本与修复版本：[NVD 详情页](https://nvd.nist.gov/vuln/detail/CVE-2019-3799)
 
+
+## 常见问题
+### 打 Spring4Shell 时，响应 200 或 500 能当判据吗？
+都不能。它通过改 Tomcat 的 AccessLogValve 写文件，响应正常不代表没打进去。判据是“文件被创建”，不是“返回什么”；文件先 0 字节，要再发几次请求才写入，回显还带一长串 NUL。
+### Gateway SpEL 的回显读不到，怎么确认命令执行了？
+不能只看回显。/actuator 根路径 404 不代表没开，AddResponseHeader 的回显也可能被代理链路挡住。最后靠 #{T(java.lang.Runtime)...exec("touch /tmp/spel_proof")} 写文件，才拿到硬证据。
+### Spring Data REST 返回 400，是打失败了吗？
+不是。SpEL 塞进 path 时返回 400，但 /tmp/success 可能已被创建，响应里带 EL1010E 和 UNIXProcess 报错——报错来自被执行的命令对象，这本身就是“已经执行了”的铁证。
 
 ----
 <!-- article: https://www.souljian.cn/p/spring4shell-cve-2022-22965/ -->
@@ -23946,6 +24548,14 @@ curl -sS -o /dev/null -w '%{http_code}\n' --max-time 5 http://<target>:8080/tomc
 
 - CVE-2022-22965 的受影响版本与修复版本：[NVD 详情页](https://nvd.nist.gov/vuln/detail/CVE-2022-22965)
 
+
+## 常见问题
+### 判断目标是否真的受 Spring4Shell 影响，三个前提里最容易被忽略的是哪个？
+部署方式。除了 Spring 版本落在 5.3.0–5.3.17、5.2.0–5.2.19、JDK 9 及以上，还必须是用 war 包部署在 Tomcat 上；用内嵌 Tomcat 打 fat jar 的默认不受影响，因为没有独立的 accessLogValve 可改，链断在第一步。
+### 注入完成后访问 webshell，文件大小是 0 字节说明什么？
+不是失败，是还差一次请求。Tomcat 日志写入有缓冲，文件已经被创建但第一条日志还没落盘；再发几次普通请求后文件才变成 249 字节，内容是一段完整 JSP。很多人在这步就放弃，误判成打不通。
+### 利用之后为什么必须把 pattern 清空，清空就够了吗？
+因为 pattern 还挂在 accessLogValve 上，每个请求都会往日志文件追加一行，文件会一直长。但清 pattern 不等于清文件，payload 写完的 JSP 会留在磁盘上，必须单独删除，并排查 webapps 下的非发布物文件。
 
 ----
 <!-- article: https://www.souljian.cn/p/sql-injection-types-defense/ -->
@@ -24236,6 +24846,16 @@ sqlmap -r req.txt --batch --fresh-queries    # 忽略缓存重测，怀疑结果
 
 - sqlmap 官方 Wiki（参数与用法）：[github.com](https://github.com/sqlmapproject/sqlmap/wiki/Usage)
 
+
+## 常见问题
+### 目标站有 Cookie 或 Token，sqlmap 怎么跑？
+把请求从 Burp 存成文件（req.txt），用 sqlmap -r req.txt。这比手拼 --cookie/--headers 更接近真实请求，也不会漏掉自定义头。
+### sqlmap 拖库的标准顺序是什么？
+--dbs 列库 → -D 库名 --tables 列表 → -T 表名 --columns 列字段 → --dump 取数；只要某几个字段就加 -C user,pass。
+### sqlmap 的结果文件在哪？
+默认在 ~/.local/share/sqlmap/output/<主机>/ 下，CSV 格式；终端滚过去的内容就找不回来了，记得去目录里取。
+### 参数很多但只想测其中一个，怎么限定？
+用 -p 指定参数名，例如 sqlmap -u "http://t/?id=1&lang=zh" -p id。
 
 ----
 <!-- article: https://www.souljian.cn/p/sqlmap-injection-dump-workflow/ -->
@@ -25119,6 +25739,14 @@ subfinder -d example.com -silent | httpx -silent -mc 200,301,302,401,403 -title
 - OneForAll 官方仓库：[github.com](https://github.com/shmilylty/OneForAll)
 
 
+## 常见问题
+### subfinder 结果很少，先查什么？
+四件事：没配 API key（价值一半来自付费源）、没加 -all、泛解析污染（要加 -nW）、域名本身确实没子域。
+### subfinder 列出的子域能直接当资产表用吗？
+不能。被动源给的是「曾经存在过」的名字。实测 7 条里只有 3 条能解析，其余是历史残留。必须再走一步 httpx 拿状态码和标题，才算资产表。
+### -nW 参数为什么强烈建议加？
+去掉泛解析结果。当 *.example.com 全部返回同一个 IP 时，结果里会塞满随机子域，不加就会得到大量假资产。
+
 ----
 <!-- article: https://www.souljian.cn/p/tcp-three-way-handshake-four-way-close/ -->
 # TCP 三次握手与四次挥手：为什么要三次、四次
@@ -25478,6 +26106,14 @@ $ tcpdump -r /tmp/lo.pcap -nn 'tcp port 22' | wc -l    → 0
 - OpenBSD ssh 手册页：[man.openbsd.org](https://man.openbsd.org/ssh.1)
 
 
+## 常见问题
+### 本机访问本机 127.0.0.1 的服务，为什么在 eth0 上抓到 0 个包？
+因为本机访问本机走的是回环口，根本不经过物理网卡，所以物理网卡上一个包都抓不到。改用 any 这个虚拟接口就能看到三次握手和第一个数据包，排查本机服务时它比指定网卡可靠。
+### tcpdump -w 存下的 pcap 只有 24 字节，是文件坏了吗？
+不一定。24 字节等于只有一个 pcap 文件头，抓不到包时 -w 仍会写出合法文件，-r 读出来就是空。所以“读出来是空”先看你当时抓的是不是对的网卡，别急着怀疑文件损坏。
+### 过滤条件里 and 和 or 的优先级怎么算？
+遵循与高于或，和 C 语言一致。所以端口 80 或端口 443 再与主机地址组合时，实际先算后面那一组。条件一复杂就加括号，写错不会报错，只会静默少抓或多抓，很难发现。
+
 ----
 <!-- article: https://www.souljian.cn/p/thinkphp-5x-rce/ -->
 # ThinkPHP 5.x RCE：版本边界与两条 payload
@@ -25770,6 +26406,14 @@ WAF 是**基于规则的 HTTP 流量过滤器**：解析请求、匹配规则、
 延伸阅读：[堡垒机](https://www.souljian.cn/p/bastion-host-security-boundary/) · [态势感知专项](https://www.souljian.cn/p/security-situational-awareness-platform/) · [雷池 WAF 搭建](https://www.souljian.cn/p/safe-line-waf-setup/) · [IPS / IDS 专项](https://www.souljian.cn/p/ids-ips-intrusion-detection/)
 
 
+## 常见问题
+### 把 union select 改成大写，就能绕过 WAF 吗？
+不能。文中自建 WAF 实测 UNION SELECT 仍返回 403，因为它把查询串解码并转成小写后做子串匹配。“改成大写就能绕”是老经验，现在的 WAF 基本都归一化大小写了。别在这上面浪费时间。
+### 用注释把 SQL 关键字拆开，为什么能绕过？
+因为注释在 SQL 解析器眼里等于空白，拆开的关键字仍会被拼回一个词；但在字符串匹配眼里它就是三段分开的字符，匹配不到。同理 MySQL 的可执行注释也只对解析器有效。
+### 怎么判断一个 WAF 的实现层次？
+先发明文看拦不拦，再发一条变形看它归不归一化，从“归一化到什么程度”反推：只做字符串匹配，注释、编码、大小写全都能绕；做了归一化这些全失效；做了语义解析就只能靠逻辑绕过。
+
 ----
 <!-- article: https://www.souljian.cn/p/weblogic-cve-2020-14882-rce/ -->
 # WebLogic-CVE-2020-14882未授权RCE复现
@@ -26012,6 +26656,14 @@ $ docker exec v-weblogic ls -l /tmp/wl_pwned
 - CVE-2017-10271 的受影响版本与修复版本：[NVD 详情页](https://nvd.nist.gov/vuln/detail/CVE-2017-10271)
 
 
+## 常见问题
+### WebLogic 控制台直连返回 302，是不是就没洞？
+不是。302 只说明被踢去登录页，要看的是编码后路径的响应：/console/console.portal 是 302，加上 %252e%252e%252f 穿越后变 200，这才是未授权绕过成立的判据。
+### CVE-2020-14882 和 CVE-2020-14883 是什么关系？
+14882 是控制台的未授权路径穿越；14883 是配套的 handle 参数命令执行。两个组合起来才能从进控制台走到执行命令。
+### 验证 RCE 为什么推荐 touch 而不是反弹 shell？
+一个文件生成即可证明命令执行，风险最小。实测在容器里 touch /tmp/success1，再 docker exec 看到文件属主是 oracle，就是硬证据。
+
 ----
 <!-- article: https://www.souljian.cn/p/webshell-traffic-detection/ -->
 # WebShell 流量特征：从请求体到响应体怎么认
@@ -26235,6 +26887,14 @@ POST 且 (body 含 base64_decode 或 @ini_set) 且 状态码 200
 
 - nginx 官方文档：[nginx.org](https://nginx.org/en/docs/)
 
+
+## 常见问题
+### 加密马的 body 看不到，流量上还能认出来吗？
+能。行为特征比内容特征更稳定：请求体密文、响应体也密文、长度接近，表现为 POST 一个不存在的 .php 路径、body 是随机字节。内容看不到，但行为藏不住。
+### nginx 日志里 POST 返回 405，说明什么？
+405 不是 404。nginx 对静态文件不处理 POST，直接回 405，说明请求打到了 nginx 但没到 PHP；如果目标是 PHP 应用，405 反而说明这个路径不是入口。
+### 统计 docker logs 里的 UA，为什么会出现一堆空行？
+因为 docker logs 混了 error log，error log 没有引号会切出空字段，实测 27 行是空的。必须先用 grep 'HTTP/1.1' 过滤，再按引号切分统计。
 
 ----
 <!-- article: https://www.souljian.cn/p/websocket-security-boundary/ -->
@@ -26642,6 +27302,14 @@ SeImpersonatePrivilege        Enabled
 - CVE-2019-0841 的受影响版本与修复版本：[NVD 详情页](https://nvd.nist.gov/vuln/detail/CVE-2019-0841)
 
 
+## 常见问题
+### 提权的正确顺序是什么，为什么不能一上来打内核 EXP？
+顺序是配置错误 → 权限令牌 → 最后才是内核漏洞。配置错误最常见也最稳，不依赖版本、不蓝屏；内核 EXP 风险很高，打错了直接蓝屏，客户的业务就断在这。
+### AlwaysInstallElevated 只查一个注册表位置为什么是错的？
+必须 HKLM 和 HKCU 两处都为 1 才算可利用。只开 HKLM 不开 HKCU 没用，因为 MSI 以当前用户身份安装；很多文章只查其中一个就下结论，是错的。
+### 工具报出 6 条「未加引号服务路径」就一定可利用吗？
+不一定，实测 6 条全是 svchost，是假阳性。该漏洞要求路径无引号、路径中间含空格、空格前的目录普通用户可写，三条同时成立；svchost 的空格在其后，问题不存在。
+
 ----
 <!-- article: https://www.souljian.cn/p/wireshark-filter-syntax/ -->
 # Wireshark 用法与过滤语法速查
@@ -26766,6 +27434,14 @@ $ tshark -r /tmp/wl.pcap -Y "tcp.analysis.flags" -T fields -e frame.number -e tc
 - Wireshark 官方显示过滤器参考：[www.wireshark.org](https://www.wireshark.org/docs/dfref/)
 - tcpdump 官方手册（过滤表达式语法）：[www.tcpdump.org](https://www.tcpdump.org/manpages/tcpdump.1.html)
 
+
+## 常见问题
+### 纯 HTTPS 抓包里 http.request 过滤器为什么永远是空的？
+因为流量里没有明文 HTTP。这不是过滤器写错；想确认有没有 HTTP，先看 tcp.port==443 有没有包。
+### 怎么区分 DNS 查询和应答？
+dns.flags.response==0 是查询，等于 1 是应答。只写 dns 会把两者都算进来，数量翻倍。
+### tcp.analysis.flags 命中就说明丢包吗？
+不一定。它是「垃圾桶」过滤器，重传、乱序、重复 ACK、零窗口都会命中。要先粗筛，再用 tcp.analysis.retransmission / out_of_order 细分。
 
 ----
 <!-- article: https://www.souljian.cn/p/xss-to-csrf-account-takeover/ -->
@@ -27368,6 +28044,14 @@ $ curl -x http://127.0.0.1:8888 https://www.souljian.cn/（不加 -k）→ 200
 - 云堡垒机的等保落地实践：[华为云最佳实践](https://support.huaweicloud.com/bestpractice-cbh/cbh_08_1011.html)
 
 
+## 常见问题
+### 堡垒机最容易被绕过、漏掉的部分是什么？
+它只覆盖经过它的流量。本地直连、带外管理口 iDRAC/iLO、跳板机套跳板全在视野之外；加密协议只能看连接元数据，SSH 里的命令内容看不到，除非在目标端装 Agent。
+### 堡垒机能阻止有权限的人做坏事吗？
+不能。对「合法账号做坏事」它只能留证，除非配了阻断策略，否则一个有权限的人照样能删库，只是留下了证据。它的价值不在拦住人，在留下证据。
+### 运维上最容易出哪四个问题？
+只做认证不做授权，所有人都能连所有机器；录像只存 30 天，等出事已经滚掉；密码同步失败，运维绕开堡垒机直连；单点故障，堡垒机挂了运维停摆且没有旁路预案。
+
 ----
 <!-- article: https://www.souljian.cn/p/common-ports-default-services/ -->
 # 常见端口与默认服务一览：按用途分类
@@ -27678,6 +28362,14 @@ semgrep scan --config auto /src
 
 - Redis 官方文档：[redis.io](https://redis.io/docs/latest/)
 
+
+## 常见问题
+### “只在前端过滤”为什么不算有效过滤？
+抓包就能绕。文中列的三种假过滤是：前端过滤、黑名单永远列不全、过滤一次但解码两次（urldecode 后再用等于没过滤）。判断标准是过滤之后是否还有可执行的形态。
+### 普通 pattern 规则一条都没报，是不是没漏洞？
+不是。实测源码是 $page = $_GET['page'] ?? 'home'; include($page);，空合并运算符 ?? 让 $X = $_GET[...] 的形状匹配不上，静态规则就失效。要么用 taint 模式，要么把 ?? 写进 pattern。
+### 为什么 IDOR、XSS、CSRF 工具一条都报不出来？
+静态分析擅长“污点从 A 流到 B”，不擅长“该有的检查没写”。IDOR 缺的是授权判断，XSS 缺的是输出编码约定，CSRF 缺的是 token 这个设计，语法本身都合法。
 
 ----
 <!-- article: https://www.souljian.cn/p/rce-code-execution-vs-command-execution/ -->
@@ -28126,6 +28818,14 @@ printf '%s' 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9' \
 延伸阅读：[验证码绕过六种失效方式](https://www.souljian.cn/p/captcha-bypass-six-failure-modes/) · [业务逻辑漏洞实战](https://www.souljian.cn/p/business-logic-vulnerabilities/) · [输入框怎么测](https://www.souljian.cn/p/input-field-security-testing/) · [一次授权渗透测试的完整流程](https://www.souljian.cn/p/authorized-pentest-workflow/)
 
 
+## 常见问题（速查）
+### 登录接口把错误文案统一了，用户名枚举就修好了吗？
+没有。时间侧信道还在：实测存在的用户返回 0.051s、不存在的 0.000649s，差 78 倍。彻底修的办法是不存在的用户也走一遍同样的哈希计算（拿假密码去比）。
+### 撞登录框最容易浪费时间的坑是什么？
+hydra 的 F= 必须填登录失败页里独有的字符串。两种失败文案不同（用户不存在 / 密码错误）时没有一条能同时匹配，就会把失败当成功，一屏全是假命中。
+### 登录框按投入产出比，该先测哪几项？
+先摸清认证方式（Session/JWT/SSO/双因素），再按十个检查点走：默认口令、账号枚举、万能密码、参数注入、验证码、爆破锁定、记住我、跳转、越权、密码重置。
+
 ----
 <!-- article: https://www.souljian.cn/p/classified-protection-2-0-basics/ -->
 # 等保 2.0：五个级别、十个控制项与实际过审要点
@@ -28192,6 +28892,14 @@ printf '%s' 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9' \
 - 等级保护 2.0 的核心标准是 GB/T 22239-2019《信息安全技术 网络安全等级保护基本要求》（2019-05-10 发布，2019-12-01 实施）；配套 GB/T 25070-2019（安全设计技术要求）、GB/T 28448-2019（测评要求）
 - 五个级别与十个控制项的划分以上述标准原文为准
 
+
+## 常见问题
+### 等保测评最常扣分的硬指标是哪一条？
+日志留存不足 6 个月。这是硬指标，很多单位只留 30 天。其余常扣分处包括账号权限没梳理，比如默认口令、长期不用、超权限；漏洞修复无记录，缺发现到修复到复测的闭环；备份没做恢复演练。
+### 三级比二级多出来的核心控制项是什么？
+安全管理中心，也就是集中管控、集中审计、集中告警。这是很多单位第一次做三级时最吃力的一块；不过三级的安全管理中心可以复用现有 SOC 或态势感知，不必新建。
+### 想过等保，应该先做差距分析还是先买设备？
+先做差距分析，别一上来买设备，设备是结果，不是起点。把日志集中、账号治理、漏洞闭环做实，能覆盖一半以上扣分项；管理制度要按本单位实际流程写，别抄模板。
 
 ----
 <!-- article: https://www.souljian.cn/p/port-socket-five-tuple-timewait/ -->
@@ -28871,6 +29579,14 @@ T-1   封禁/关停动作的审批流程确认（谁批、多久批、怎么回�
 延伸阅读：[等保 2.0](https://www.souljian.cn/p/classified-protection-2-0-basics/)
 
 
+## 常见问题（速查）
+### 备战期最容易漏掉的是哪一步？
+T-7 的日志与告警链路联调。很多单位设备都买了，告警通道却没打通，真出事时告警躺在没人看的控制台里。要在设备、态势、值班群之间端到端跑通一次真实告警。
+### 护网值守里，处置台账为什么必须写回滚方式？
+因为最尴尬的事故是封错了把业务封了，还说不清谁封的。每一次封禁、隔离、下线都要进处置台账，写明操作人、时间和回滚方式，出事能立刻还原，复盘也能对上。
+### 上通报里，每条要能回答哪两个问题？
+“你怎么发现的”和“你怎么确认没事的”。模板按时间、资产、现象、研判、处置、后续写；甲方要的不是技术细节，而是有没有事、影响多大、处理到哪一步。说清这两点才算闭环。
+
 ----
 <!-- article: https://www.souljian.cn/p/golden-ticket-silver-ticket-dcsync/ -->
 # 黄金票据、白银票据与 DCSync：区别与检测
@@ -29025,6 +29741,14 @@ $ KRB5CCNAME=/tmp/administrator.ccache nxc wmi 192.168.31.83 -k --use-kcache -x 
 
 延伸阅读：[Kerberoasting 与 AS-R](https://www.souljian.cn/p/kerberoasting-as-rep-roasting/)
 
+
+## 常见问题
+### 黄金票据生成成功但访问 DC 被拒，三个原因怎么区分？
+KDC_ERR_PREAUTH_FAILED 是客户端没用上 ccache，退回了密码认证，用 klist 确认；KRB_AP_ERR_MODIFIED 是票据用错密钥，kvno 不匹配；STATUS_MORE_PROCESSING_REQUIRED 是 SPN 与目标服务不匹配。
+### 伪造票据前为什么要先确认 krbtgt 的 kvno？
+因为 kvno 必须与 DC 当前值一致，否则 KDC 会用错密钥解密，直接拒绝。实测查到 msDS-KeyVersionNumber 为 2，说明这个域已经轮换过一次 krbtgt，初始值是 1，ticketer 要用 -kvno 对齐。
+### 为什么只改一次 krbtgt 口令废不掉黄金票据？
+因为 krbtgt 是域里唯一改密码要改两次的账号，历史密钥保留两代；只要没轮换两次，旧哈希照样能造票。所以必须定期轮换两次、间隔超过最大票据寿命，这是废掉黄金票据的唯一方式。
 
 ----
 <!-- article: https://www.souljian.cn/p/vulnerability-scanners-nuclei-awvs-nessus/ -->
@@ -29279,6 +30003,14 @@ $ cat honeypot.log
 
 - OpenBSD ssh 手册页：[man.openbsd.org](https://man.openbsd.org/ssh.1)
 
+
+## 常见问题
+### 蜜罐能当边界防护，挡住攻击吗？
+不能。它不拦流量，只记录；也挡不住定向攻击，知道蜜罐存在的攻击者会绕开；还替代不了日志和 EDR，蜜罐只在“被碰到”时有数据，没被碰到就没有任何数据。
+### 为什么说内网蜜罐响一次就该查到底？
+因为内网蜜罐一旦告警，说明攻击者已经进来了，这是最高优先级的信号，应当一直查到攻击者进来的路径为止。公网蜜罐天天响，价值不在抓到多少，而在什么时候告警。
+### 自己写的简易 SSH 蜜罐，为什么“一眼假”？
+真正的 sshd 不会在收到 banner 后立刻回“Permission denied”，会先做密钥交换。改进方式是用 Paramiko 做像真的 SSH 服务，或用 HFish/T-Pot 这类成熟蜜罐，并定期更新 banner。
 
 ----
 <!-- article: https://www.souljian.cn/p/command-injection-principles-defense/ -->
@@ -29564,6 +30296,14 @@ $ curl -o /dev/null -w "%{http_code}\n" 'http://127.0.0.1:8080/cgi-bin/'
 - CVE-2021-42013 的受影响版本与修复版本：[NVD 详情页](https://nvd.nist.gov/vuln/detail/CVE-2021-42013)
 
 
+## 常见问题
+### 穿越后返回 404，是不是说明漏洞不存在？
+不是。404 通常说明路径层级算错了（不够或多了一层），要继续调整 ../ 数量；403 才说明文件存在但被拒，该换目标（比如 /etc/shadow）。
+### Apache 2.4.49 的穿越为什么用 .%2e 而不是 ..？
+因为 Apache 会先做一次解码：%2e%2e 在解码后变成 ..，而路径规范化在此之前已经完成，所以能绕过。单次编码对应 CVE-2021-41773，补丁后的 CVE-2021-42013 要用双层编码。
+### 为什么穿越到 cgi-bin 就能执行命令？
+cgi-bin 目录下任何文件都会被当 CGI 脚本执行，穿越到 /bin/sh 后它就成了一个「CGI 脚本」，POST body 变成它的 stdin。对照组是不带穿越符访问 cgi-bin 返回 403。
+
 ----
 <!-- article: https://www.souljian.cn/p/intranet-host-discovery-arp-icmp-tcp/ -->
 # 内网存活探测：ARP/ICMP/TCP 三种扫描怎么选
@@ -29731,6 +30471,14 @@ $ ip neigh | awk '$1 ~ /^192\.168/ {print $1, $5}'
 
 - nmap 官方手册（选项与输出字段）：[nmap.org](https://nmap.org/book/man.html)
 
+
+## 常见问题
+### arp-scan 扫同网段返回 0 条，是网段里没人吗？
+多半是接口名错了。Kali 在 VMware 里网卡可能叫 eth0，也可能叫 ens160，写死接口名是这类脚本最常见的失败原因。先用 ip -o link show 看接口名再扫。
+### 目标禁 ICMP，nmap 存活扫描全判 down 怎么办？
+加 -Pn，它的意思是“不 ping，直接当它活着”，禁 ICMP 的环境必须加。再用 nmap -Pn -p 80,443,22,3389 --open 做 TCP 探活，否则会全判 down。
+### 想一个包都不发就找出同网段主机，用什么方法？
+读本机 ARP 缓存，ip neigh 能列出最近通信过的地址。实测 8 条里有两条在 ICMP 扫描中没出现。这是被动方式，靠历史，但最隐蔽。
 
 ----
 <!-- article: https://www.souljian.cn/p/multi-hop-proxy-pivoting/ -->
@@ -29915,6 +30663,14 @@ root@192.168.31.248: Permission denied (publickey,gssapi-keyex,gssapi-with-mic,p
 
 - OpenBSD ssh 手册页：[man.openbsd.org](https://man.openbsd.org/ssh.1)
 
+
+## 常见问题
+### 怎么判断一条 SOCKS 隧道到底有没有用？
+只看一件事：目标侧看到的是谁。文中在目标上架服务记录源地址，直连时是攻击机，走动态转发后变成跳板机的地址。目标上查连接表或看 Web 日志第一列，就能确认出口换没换。
+### proxychains 里内网域名解析不到，是什么原因？
+因为 proxychains 默认关闭 proxy_dns，域名解析走本机，内网域名自然解析不到。这是代理链断掉的常见原因之一，其余断点还有跳板机重启或会话超时、工具不读 http_proxy、MTU 与延迟累积、代理进程被 EDR 杀掉。
+### ssh -D 1080 里的 -D 到底做了什么？
+是动态转发：不指定目标，由客户端告诉它要连谁，它替你连，于是本地 1080 就成了一个 SOCKS5 代理。文中实测走代理后，目标看到的源 IP 从攻击机变成了跳板机。这就是它的全部含义。
 
 ----
 <!-- article: https://www.souljian.cn/p/persistence-windows-linux-backdoor/ -->
@@ -30132,6 +30888,14 @@ rm -f /etc/systemd/system/multi-user.target.wants/lab-persist.service
 - OpenBSD ssh 手册页：[man.openbsd.org](https://man.openbsd.org/ssh.1)
 
 
+## 常见问题
+### 检测 Linux 计划任务，为什么不能只跑 crontab -l？
+因为 /etc/cron.d 下的文件不需要 crontab -e，写进去就生效。还要查三个 cron 目录的最近改动：find /etc/cron.d /etc/cron.daily /var/spool/cron -type f -mtime -1。
+### 怎么快速找出 systemd 里可疑的后门服务？
+看 .wants 目录里的符号链接：find /etc/systemd/system -type l -name "*.service" -exec ls -l {} \;。正常服务指向 /lib/systemd/system/，后门常指向 /tmp，这条最有效。
+### 清理 systemd 后门时，只跑 systemctl disable 够吗？
+不够。systemctl disable 只删 .wants 链接，unit 文件还在，要单独删。这条和安装时的对称性，很多清理脚本会漏。
+
 ----
 <!-- article: https://www.souljian.cn/p/upload-vulnerability-testing-approach/ -->
 # 渗透思路：一个站从入口到后台的检查顺序
@@ -30315,6 +31079,14 @@ GIF89aPWNED
 
 延伸阅读：[输入框怎么测](https://www.souljian.cn/p/input-field-security-testing/) · [登录窗口怎么测](https://www.souljian.cn/p/login-page-security-testing/) · [小程序渗透测试实战](https://www.souljian.cn/p/wechat-miniprogram-pentest/) · [一次授权渗透测试的完整流程](https://www.souljian.cn/p/authorized-pentest-workflow/)
 
+
+## 常见问题
+### 上传点只拦住 .php，测到这里就结束为什么是漏报开始？
+因为黑名单永远补不完。实测 .phtml、.php.jpg、GIF89a 图片马三种全部落地，只挡住了最原始的 .php。同类的 .pht、.phar、.php7、.inc 也常被漏掉。
+### 图片马前面加 GIF89a，为什么还能执行？
+PHP 解释器只找 <?php 标签，标签之前的字节一律当普通文本输出，所以“是图片”和“能执行”完全不冲突。file 命令判定为 GIF，后面的代码照样被解释。
+### 上传漏洞的正确修复方向是什么？
+白名单 + 重命名 + 移出 Web 目录 + 禁止执行。只要“用户能决定文件名”或“上传目录能执行脚本”这两条里有一条成立，就还有绕过空间。
 
 ----
 <!-- article: https://www.souljian.cn/p/mobile-app-traffic-capture-cert/ -->
@@ -30538,6 +31310,14 @@ TOP-SECRET
 
 延伸阅读：[渗透思路](https://www.souljian.cn/p/upload-vulnerability-testing-approach/) · [登录窗口怎么测](https://www.souljian.cn/p/login-page-security-testing/) · [小程序渗透测试实战](https://www.souljian.cn/p/wechat-miniprogram-pentest/) · [一次授权渗透测试的完整流程](https://www.souljian.cn/p/authorized-pentest-workflow/)
 
+
+## 常见问题
+### 测一个输入框，第一步应该做什么？
+不是发 payload，而是先观察回显与报错。输入 aaa'bbb 这类特殊字符，看页面报什么错、回显成什么样；报错里出现 SQL syntax、Path、stack trace，方向就定了。测什么取决于输入最终被送到哪里。别急着丢测试语句。
+### 怎么证明 SQL 注入真的存在？
+用数据变化证明，而不是用报错。文中 id=1 返回 1 行 alice，id=1' OR '1'='1 返回 2 行 alice 和 bob；从 1 行变成 2 行就是最干净的判据，不看报错、不看状态码，只看返回的数据量变了没有。报错只能算线索。
+### 测 SSRF 时请求服务自己得到超时，是 SSRF 不存在吗？
+不是。这通常是服务端并发模型导致的：单线程服务正在处理这个请求，没法再接受自己的新请求，直接死锁。这个假阴性非常常见，换成同网段的另一个服务或用 file:// 才能验证。
 
 ----
 <!-- article: https://www.souljian.cn/p/packet-encapsulation-process/ -->
@@ -30926,6 +31706,14 @@ NULL
 
 - SQL Server 官方文档：[learn.microsoft.com](https://learn.microsoft.com/en-us/sql/sql-server/)
 
+
+## 常见问题
+### MySQL 的 load_file 返回 NULL，是不是说明没有文件读写权限？
+不是。实测 root 有 FILE 权限，但 secure_file_priv 为 NULL 时 load_file 返回 NULL、outfile 报 1290；放开成 /tmp 后 /tmp 能读、/etc 仍读不到——不是权限问题，是目录限制。看到 NULL 就写「无权限」是错的。
+### 错误码 1142 和 1290 有什么区别，为什么报告里要分清？
+1142 是权限不足，比如 DELETE command denied，修复方向是授权；1290 是配置禁止，由 secure_file_priv 引起，修复方向是改配置。写报告时把这两个混了，给出的建议就是错的。
+### 数据库提权在什么情况下从一开始就走不通？
+账号权限不够时。如果只是普通业务账号，只能增删改查，这条路从一开始就不存在；RDS 类云数据库基本不给 FILE 权限，也直接关闭。所以第一步不是找 payload，而是用 show grants 判断当前账号有什么权限。
 
 ----
 <!-- article: https://www.souljian.cn/p/wechat-miniprogram-traffic-capture/ -->
@@ -31395,6 +32183,14 @@ curl -sS "https://api.target.com/user/list?page=1&pageSize=1000" \
 - Frida 官方文档：[frida.re](https://frida.re/docs/home/)
 - Burp Suite 官方文档：[portswigger.net](https://portswigger.net/burp/documentation)
 
+
+## 常见问题
+### Android 7 之后，为什么必须把 Burp 证书装成系统证书？
+因为从 Android 7 起，用户安装的证书不再被应用信任，必须放进系统信任区。做法是算出证书哈希并改成对应文件名，推进系统的证书目录、改好权限再重启，重启后在系统凭据里能看到才算成功。
+### 抓包只看到 connection reset，怎么绕证书固定？
+走 Frida 路线：手机端先起 frida-server，再用 objection 执行一条禁用证书固定的命令即可。前提是手机已 root 且工具能列出微信进程，判据是代理里能看到明文请求，而不是连接被重置。
+### 小程序接口越权，怎么判断真的成立？
+水平越权用 A 的 token 请求 B 的资源，返回 B 的订单信息即成立；返回 200 但 data 为空，可能做了归属校验，换个 ID 再确认。垂直越权是普通用户直接调管理接口，返回用户列表即成立。
 
 ----
 <!-- article: https://www.souljian.cn/p/subdomain-enumeration-asset-mapping/ -->
@@ -31993,6 +32789,14 @@ $ curl -s -o /dev/null -w "%{http_code}" -X OPTIONS https://www.souljian.cn/
 延伸阅读：[渗透思路](https://www.souljian.cn/p/full-site-penetration-attack-chain/) · [小程序渗透测试实战](https://www.souljian.cn/p/wechat-miniprogram-pentest/) · [输入框怎么测](https://www.souljian.cn/p/input-field-security-testing/) · [登录窗口怎么测](https://www.souljian.cn/p/login-page-security-testing/)
 
 
+## 常见问题
+### 授权书里最容易被漏掉、但必须写清的是什么？
+禁止动作（不社工、不物理、不拒绝服务、不碰生产数据）。没有这一条，后面所有争议都说不清。
+### 报告里写「未验证」项有必要吗？
+有必要，它是专业度的分界线。只写「没找到洞」容易被质疑；写清哪些没测、为什么没测，结论才是可复核的。
+### 复测要覆盖什么范围？
+只复测报告里的发现，逐条给已修复/未修复/部分修复并注明复测时间——这是闭环的证据，不复测等于没交付。
+
 ----
 <!-- article: https://www.souljian.cn/p/ms17-010-eternalblue-reproduction/ -->
 # 永恒之蓝 MS17-010：SMB 利用与检测防御
@@ -32207,6 +33011,14 @@ BshServlet 被封时，走 UAP 的 SOAP 接口：请求体里是序列化数据�
 - CNVD-2021-30167：用友 NC BeanShell 远程命令执行（`/servlet/~ic/bsh.servlet.BshServlet`）
 - NCFindWeb 任意文件读取：见厂商补丁说明与公开复现记录
 
+
+## 常见问题
+### 用友 NC 该先找 CVE 还是先找入口？
+先找入口。NC 的问题更多是接口天生没鉴权，而不是某个编号漏洞：BeanShell 控制台、NCFindWeb 任意文件读取、UAP 的 SOAP 接口，按路径试命中率最高。
+### 最小验证怎么做才算无害？
+文件读取先读 WEB-INF/web.xml；bsh 先 print(System.getProperty("java.version")) 打印版本。不要在客户生产上跑 id/whoami 之外的命令，也不要写文件。
+### BshServlet 打不通（404）是什么原因？
+要么路径错，要么版本新。NCCloud 新版多数已下掉 BshServlet，这时先试 NCFindWeb 文件读取，再去 /nccloud/ 判断版本与部署形态。
 
 ----
 <!-- article: https://www.souljian.cn/p/idor-access-control-vulnerability/ -->
@@ -32519,4 +33331,12 @@ C:\Users\J>reg query "HKLM\Software\Microsoft\Windows\CurrentVersion\Run"
 
 延伸阅读：[access.log 找攻击痕迹](https://www.souljian.cn/p/access-log-attack-trace-analysis/) · [Linux 应急响应](https://www.souljian.cn/p/linux-incident-response-steps/) · [应急响应处置与事件溯源实战](https://www.souljian.cn/p/incident-response-forensics-practice/) · [银狐应急](https://www.souljian.cn/p/silver-fox-endpoint-investigation/)
 
+
+## 常见问题
+### Linux 排查为什么还要检查 root 的系统邮箱？
+/var/spool/mail/root 是日志被删时的补充线索。入侵者常清 /var/log 下的 secure 和 cron，但 cron 执行、登录失败这类系统通知还会投进 root 邮箱，日志空了它往往还在。它不替代日志，是日志被清后少数还能对上的来源。
+### net user 结尾提示 The command completed with one or more errors，是查询失败吗？
+不是。这是系统账号，如 WDAGUtilityAccount 的属性读不到导致的，账号列表照常输出了。看到这句别以为被对方动了手脚。
+### Windows 应急的取证与隔离顺序是什么？
+先取证、再隔离：内存 → 磁盘 → 隔离 → 分析。内存里有进程、连接、解密后的密码，断电断网即丢，先用 DumpIt 或 FTK Imager 抓内存，取证完成后再禁用网卡。
 
