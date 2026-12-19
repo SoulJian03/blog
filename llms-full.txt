@@ -2,9 +2,865 @@
 
 > 站点：https://www.souljian.cn
 > 作者：SoulJian
-> 内容：全站 211 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
+> 内容：全站 215 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
 > 引用时请保留每篇的 URL 与作者署名。
 > 使用边界：文中命令仅用于自有环境或已获授权的系统。
+
+
+----
+<!-- article: https://www.souljian.cn/p/etcd-2379-unauthorized-secret-read/ -->
+# etcd 2379 未授权：读全集群 Secret 的最小验证
+
+- URL: https://www.souljian.cn/p/etcd-2379-unauthorized-secret-read/
+- 分类: 内网渗透
+- 标签: Kubernetes、云安全、未授权
+- 发布: 2026-12-17 / 更新: 2026-12-20
+- 摘要: 2379 返回 JSON 不等于未授权：etcd 开了认证，/version 和 /health 照样是 200。用 /v3/kv/range 的 count 做判据，先只数 /registry 下的 key，再决定要不要读 value；附 v3.5.17 实测与修复清单。
+
+
+**只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。**
+
+2379 是 etcd 的 client 端口。K8s 的 API Server 把 Namespace、Pod、Secret、ConfigMap 全部写进 etcd，所以这个口没有认证时，读到的不是"配置"，而是整个集群的凭据。
+
+端口总览见[Docker 与 K8s 暴露面](https://www.souljian.cn/p/docker-k8s-exposure-2375-10250/)。这篇只解决一个判断问题：怎么用最小动作确认 2379 真的能读数据，而不是被 `/version` 的 200 骗了。
+
+## 一、先确认跑的是 etcd，不是别的服务
+
+先发两条只读请求，http 和 https 都试：
+
+```bash
+curl -sS -m 5 -w '\n[HTTP %{http_code}]\n' http://TARGET:2379/version
+curl -k -sS -m 5 -w '\n[HTTP %{http_code}]\n' https://TARGET:2379/version
+```
+
+在本地 etcd 3.5.17 容器上实测，返回是：
+
+```text
+{"etcdserver":"3.5.17","etcdcluster":"3.5.0"}
+[HTTP 200]
+```
+
+看到 `etcdserver` 字段就能确认是 etcd 的 client 口。但 **HTTP 200 只说明服务可达，不说明可以读数据**。这一点和 6443 的 `/version` 是同一个坑，下面会给出真正的判据。
+
+按响应码分类：
+
+- `200` + `etcdserver`：端口对，服务在，认证状态还要继续测。
+- `400` + `{"error":"etcdserver: user name is empty"}`：etcd 开了 auth，这是正常基线。
+- `000` 或连接被拒：2379 没监听，或只绑了 `127.0.0.1`。
+- `404 page not found`：路径不对，也可能是前置代理；先别下结论。
+- TLS 握手失败：开了客户端证书校验，问题在 curl 层，不在 HTTP 层。
+
+顺手确认健康状态：
+
+```bash
+curl -sS -m 5 http://TARGET:2379/health
+```
+
+实测返回 `{"health":"true","reason":""}`。`/health` 和 `/version` 一样属于公开信息，开了认证也不会被拦。
+
+TLS 场景下 `-k` 只用于自有靶场跳过自签证书；正式授权项目要用 `--cacert` 校验证书链，别把跳过校验的习惯带进生产。
+
+## 二、v2 与 v3 两套 API，判据不一样
+
+老集群可能还开着 v2，一条 GET 就能列出整棵键树：
+
+```bash
+curl -sS -m 5 -w '\n[HTTP %{http_code}]\n' 'http://TARGET:2379/v2/keys/?recursive=true'
+```
+
+实测在 etcd 3.5.17 上这条返回 `404 page not found`——v2 在 3.5 里默认关闭。所以 **v2 返回 404 不能当成"这不是 etcd"**，要改走 v3。
+
+v3 的读接口是 `POST /v3/kv/range`，`key` 和 `range_end` 都是 base64。先算出前缀的 base64：
+
+```bash
+printf '/registry' | base64        # L3JlZ2lzdHJ5
+printf '/registry0' | base64       # L3JlZ2lzdHJ5MA==
+```
+
+`range_end` 是开区间上界，规则是"前缀之后的最小字符"，所以 `/registry` 的上界写成 `/registry0`（`0` 是 `/` 之后可用的最小 ASCII 字符）。如果把 `range_end` 也写成 `/registry` 本身，区间是空的——实测返回 `count=0`，等于没扫（`/registry` 这个键本身并不存在）。
+
+然后发请求：
+
+```bash
+curl -sS -X POST http://TARGET:2379/v3/kv/range \
+  -H 'Content-Type: application/json' \
+  -d '{"key":"L3JlZ2lzdHJ5","range_end":"L3JlZ2lzdHJ5MA=="}' \
+  | jq -r '.count'
+```
+
+实测这条能返回 `count=2`，`kvs` 里的 key 解码后是 `/registry/configmaps/default/demo` 和 `/registry/secrets/default/demo`。到这一步才是"能读"。
+
+**关键判据**：我在同一个容器上执行 `etcdctl auth enable` 之后再测，`/version` 和 `/health` 仍然返回 200，但 `range` 变成：
+
+```text
+{"error":"etcdserver: user name is empty","code":3,"message":"etcdserver: user name is empty"}
+[HTTP 400]
+```
+
+也就是说，200 的 `/version` 与 400 的 `range` 同时存在。判断有没有未授权，只看第五条那种 `range` 的返回，不看 `/version`。
+
+## 三、最小验证：只数 key，不读 value
+
+授权测试里最容易越界的一步，是把 Secret 明文抄进报告。正确做法是先只数数量，把"能读"这件事证明掉。
+
+数 Secret 有多少条：
+
+```bash
+printf '/registry/secrets' | base64    # L3JlZ2lzdHJ5L3NlY3JldHM=
+printf '/registry/secrets0' | base64   # L3JlZ2lzdHJ5L3NlY3JldHMw
+
+curl -sS -X POST http://TARGET:2379/v3/kv/range \
+  -H 'Content-Type: application/json' \
+  -d '{"key":"L3JlZ2lzdHJ5L3NlY3JldHM=","range_end":"L3JlZ2lzdHJ5L3NlY3JldHMw"}' \
+  | jq -r '.count'
+```
+
+实测返回 `count=1`，对应一条测试键。真实集群这个数字通常等于各命名空间 Secret 的总数，报"可读 N 条 Secret 的键名"就足够证明风险，不必逐条取值。
+
+报告里只写三个要素：`count` 数字、请求时间、请求体原文。键名本身也可能带敏感信息（比如叫 `prod-db-root` 的 Secret），命名空间可以留，对象名按客户口径脱敏后再贴。
+
+要列键名而不是值，只取 `key` 字段再解码：
+
+```bash
+curl -sS -X POST http://TARGET:2379/v3/kv/range \
+  -H 'Content-Type: application/json' \
+  -d '{"key":"L3JlZ2lzdHJ5L3NlY3JldHM=","range_end":"L3JlZ2lzdHJ5L3NlY3JldHMw"}' \
+  | python3 -c 'import json,sys,base64; d=json.load(sys.stdin); [print(base64.b64decode(k["key"]).decode()) for k in d.get("kvs",[])]'
+```
+
+用 python 解码是为了绕开 `base64 -d` 的参数差异：GNU coreutils 用 `-d`，老版本 macOS 的 BSD base64 只认 `-D`（实测 macOS 26.x 两个都认，但写进报告的命令要能在客户机器上跑）。
+
+只有在客户明确要求、且指定了范围时，才读单条 value。真实 K8s 的 Secret 在 etcd 里是 protobuf，不是明文，`base64 -d` 之后要先过一遍可打印字符：
+
+```bash
+curl -sS -X POST http://TARGET:2379/v3/kv/range \
+  -H 'Content-Type: application/json' \
+  -d '{"key":"<单条 key 的 base64>","range_end":"<该 key 加 0 的 base64>"}' \
+  | jq -r '.kvs[0].value' | base64 -d | strings | head -n 20
+```
+
+两个必须写进报告的前提：
+
+- 解出来开头有 `k8s:enc:` 前缀，说明集群开了 EncryptionConfiguration 静态加密，没有 KMS 密钥读不出明文，风险要降级描述。
+- 解出来是 `secret`、`data` 这类字段名加 base64，才是未加密的 Secret。精确解析 protobuf 需要 `protoc --decode_raw`，很多生产机没装 protobuf 工具，这条需实测确认后再写进步骤。
+
+写权限也要测，但只测"能不能写"，别改已有对象。实测同一条匿名请求：
+
+```bash
+curl -sS -w '[HTTP %{http_code}]\n' -X POST http://TARGET:2379/v3/kv/put \
+  -H 'Content-Type: application/json' \
+  -d '{"key":"L3JlZ2lzdHJ5L3NlY3JldHMvZGVmYXVsdC9kZWNoZWNr","value":"eA=="}'
+```
+
+返回 `[HTTP 200]`，再用 `etcdctl get` 确认写进去了，最后把这把测试键删掉。能读能写意味着可以篡改 ConfigMap 和 Secret 影响业务，这个结论比"泄露配置"重得多，但验证动作必须停在"写一条自己造的键"。
+
+授权边界和报告写法参考[一次完整授权渗透测试流程](https://www.souljian.cn/p/authorized-pentest-workflow/)。如果同一台机器上 6443 也开着，两件事要分开测：[K8s API Server 6443 未授权](https://www.souljian.cn/p/k8s-apiserver-6443-unauthorized/) 讲的是 RBAC，2379 讲的是 etcd 自己的 auth，两套认证互不相干。
+
+## 四、修复与自查
+
+etcd 的暴露面基本只有一个来源：`--listen-client-urls` 写成了 `0.0.0.0`。
+
+kubeadm 的 stacked etcd 默认只监听本机，先看这一行：
+
+```bash
+sudo grep -n 'listen-client-urls\|advertise-client-urls\|client-cert-auth\|encryption-provider-config' \
+  /etc/kubernetes/manifests/etcd.yaml
+```
+
+期望看到 `--listen-client-urls=https://127.0.0.1:2379`。如果出现 `0.0.0.0:2379` 或节点内网 IP，就是暴露面。再核对实际监听：
+
+```bash
+ss -lntp | grep -E '2379|2380'
+```
+
+修复按三层做，缺一层都不算完成：
+
+1. 监听地址收回到 `127.0.0.1`（stacked）或只监听控制面内网网段；云上用安全组把 2379 限制到控制面与备份机。
+2. 开 TLS 并要求客户端证书：`--cert-file`、`--key-file`、`--client-cert-auth=true`、`--trusted-ca-file`。只开 auth 不开 TLS，凭据在网络上是明文的。
+3. 开静态加密：`--encryption-provider-config`，否则拿到 etcd 目录或快照就等于拿到全部 Secret 明文。
+
+2380 是 peer 口，比 2379 更危险：`member add` 能把一个假成员塞进集群，进而影响 raft。它同样只能对控制面开放，不能因为"2379 已经收了"就默认 2380 也安全。
+
+还有两个常被忽略的点：
+
+- etcd 快照文件（`etcdctl snapshot save` 产物）里同样有 Secret，别放在共享目录、对象存储公共桶或个人网盘里——拿到一份快照，等于拿到一份全量 Secret。
+- 托管集群（EKS、ACK、TKE 等）一般不暴露 2379，扫描不到不代表安全：集群内的 Pod 仍然可能访问到控制面网段，节点侧和网络策略都要查。
+
+改完复测一条就够：
+
+```bash
+curl -sS -m 5 -o /dev/null -w '%{http_code}\n' -X POST http://TARGET:2379/v3/kv/range \
+  -H 'Content-Type: application/json' -d '{"key":"Lw==","range_end":"MA=="}'
+```
+
+期望是连接被拒或 `400`（user name is empty），不是 `200` 加一个非零的 `count`。
+
+把 2379 的判断压成五步检查表：
+
+```bash
+# 1. 是不是 etcd
+curl -sS -m 5 -w '\n%{http_code}\n' http://TARGET:2379/version
+
+# 2. 健康端点（公开信息，仅用于确认服务形态）
+curl -sS -m 5 http://TARGET:2379/health
+
+# 3. v3 全量 count（真正的判据）
+curl -sS -X POST http://TARGET:2379/v3/kv/range -d '{"key":"Lw==","range_end":"MA=="}' | jq -r '.count'
+
+# 4. 只数 Secret，不读值
+curl -sS -X POST http://TARGET:2379/v3/kv/range -d '{"key":"L3JlZ2lzdHJ5L3NlY3JldHM=","range_end":"L3JlZ2lzdHJ5L3NlY3JldHMw"}' | jq -r '.count'
+
+# 5. 修复后复测
+curl -sS -m 5 -o /dev/null -w '%{http_code}\n' -X POST http://TARGET:2379/v3/kv/range -d '{"key":"Lw==","range_end":"MA=="}'
+```
+
+第 1 步 200 只证明端口对；第 3 步返回非零 `count` 才是未授权；第 4 步的 `count` 是报告里唯一需要写的数字。把这三层分开，"2379 开着"和"能读全集群 Secret"才不会被写成同一句话。
+
+最后提醒一句：etcd 的 auth 和 K8s 的 RBAC 是两套独立的东西。6443 返回 401/403 只能说明 API Server 在拦，2379 可能完全没有认证；反过来，2379 开了 auth 也不代表 API Server 就安全。两个端口、两套凭据、两套日志，分开测、分开写。
+
+## 外部核验
+
+- etcd v3 gRPC gateway（range / put 的请求体与 base64 编码规则）：[etcd.io](https://etcd.io/docs/v3.5/dev-guide/api_grpc_gateway/)
+- etcd 安全配置（auth 与 TLS、client-cert-auth）：[etcd.io](https://etcd.io/docs/v3.5/op-guide/security/)
+- Kubernetes 静态加密 Secret（k8s:enc: 前缀的由来）：[kubernetes.io](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/)
+
+
+----
+<!-- article: https://www.souljian.cn/p/k8s-rbac-default-sa-cluster-admin/ -->
+# K8s RBAC：默认 SA 的三条提权路径
+
+- URL: https://www.souljian.cn/p/k8s-rbac-default-sa-cluster-admin/
+- 分类: 内网渗透
+- 标签: Kubernetes、云安全、提权
+- 发布: 2026-12-14 / 更新: 2026-12-20
+- 摘要: 默认 ServiceAccount 能不能变成 cluster-admin，取决于三件事：被绑到了哪个角色、有没有 bind 或 escalate、能不能从 Pod 走到节点 root。这篇给只读审计命令、三条路径的判定顺序和一页修复清单。
+
+
+**只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。**
+
+RBAC 是 K8s 里唯一管"谁能动什么"的一层。拿到 ServiceAccount 的 token 只是拿到了一个身份，能不能读 Secret、能不能建 Pod，要另外看这个身份被绑到了什么角色。
+
+前置两篇：[K8s API Server 6443 未授权](https://www.souljian.cn/p/k8s-apiserver-6443-unauthorized/) 讲控制面入口怎么判，[kubelet 10250 未授权](https://www.souljian.cn/p/kubelet-10250-unauthorized-exec/) 讲节点入口怎么判。这篇只处理 RBAC 这一段：从默认 SA 出发，走到 cluster-admin 的路径有哪几条、每条怎么用只读命令证实。
+
+## 一、先分清"有 token"和"有权限"
+
+Pod 里的默认 SA token 固定在这个路径：
+
+```bash
+kubectl -n NAMESPACE exec POD -- \
+  ls -l /var/run/secrets/kubernetes.io/serviceaccount/
+```
+
+目录里是 `ca.crt`、`namespace`、`token` 三个文件。`automountServiceAccountToken` 默认是 `true`，所以只要能在 Pod 里执行命令，就能读到 token——这也是为什么"能 exec 进任意 Pod"本身就是高危权限。
+
+拿到 token 后不要急着去打接口，先在管理员上下文里查它的权限清单：
+
+```bash
+kubectl auth can-i --list --as=system:serviceaccount:default:default
+```
+
+输出是四列：`Resources`、`Non-Resource URLs`、`Resource Names`、`Verbs`。**这一列动词就是判据**：
+
+- 只有 `/api`、`/apis`、`/version` 这类非资源 URL：这是默认 SA 的正常基线，属于 `system:discovery`，不等于能读业务对象。
+- 出现 `secrets` 加 `get`、`pods` 加 `create`/`delete`、`pods/exec` 加 `create`：权限已经超出默认范围。
+- 出现 `verbs: ["*"]` 或 `resources: ["*"]`：要分清作用域。ClusterRole 上出现是集群管理员；名字空间级的 Role 上出现只在该命名空间内等价 admin，不能按集群接管定级。
+- 出现 `clusterrolebindings` 加 `create`、`roles` 加 `escalate` 或 `bind`：这才是提权链路的起点，见第三节。
+
+一个常见误判：直接跑 `kubectl auth can-i --list`，看到一大片 `yes` 就写成"默认 SA 权限过大"。那条命令查的是**你当前 kubeconfig 的凭据**，通常是集群管理员。不加 `--as`，测出来的就是自己的权限。
+
+## 二、默认 ServiceAccount 到底是什么身份
+
+三个事实决定了它能被推到哪一步，值得先记住：
+
+1. **它靠 TokenRequest 投影，不靠 Secret。** Kubernetes 1.24 之后 SA 不再自动生成 token Secret，Pod 里的 token 由 kubelet 向 API Server 申请、默认 1 小时有效期，剩余 80% TTL 时开始轮换。所以"删掉某个 Secret 让 token 失效"这条路在 1.24+ 不成立，吊销要动 SA 本身或绑定。
+2. **所有 SA 都在 `system:serviceaccounts` 组里。** 任何绑到这个组、或绑到 `system:authenticated` 的 ClusterRoleBinding，都等于对所有命名空间的所有 SA 生效。这是"给组授权"最容易被低估的地方。
+3. **`system:masters` 组绕过 RBAC。** 它被硬编码为超级用户，绑到 cluster-admin 只是表象；任何身份只要进了这个组，RBAC 就不再拦它。审计时看到 `kind: Group`、`name: system:masters` 的绑定，风险等级直接顶格。
+
+用一条命令生成"把 default SA 绑成 cluster-admin"的对象骨架，只看不写：
+
+```bash
+kubectl create clusterrolebinding demo-bind \
+  --clusterrole=cluster-admin \
+  --serviceaccount=default:default \
+  --dry-run=client -o yaml
+```
+
+`kubectl` v1.33.9 实际输出（`--dry-run=client` 只在本地生成对象，不会提交给 API Server）：
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  creationTimestamp: null
+  name: demo-bind
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+- kind: ServiceAccount
+  name: default
+  namespace: default
+```
+
+把 `--serviceaccount` 换成 `--group=system:masters`，`subjects` 就变成 `kind: Group`。现场审计时反着用：先读现有绑定的 `subjects` 字段，看有没有 SA 或 `system:masters` 组，再判断风险。
+
+之所以强调"只看不写"，是因为这条命令去掉 `--dry-run=client` 就会真的创建绑定。授权测试里没有任何理由去创建它——证明"能创建"和"已经创建"是两个结论，后者会直接改变客户集群的权限状态。
+
+## 三、三条从 SA 到 cluster-admin 的路径
+
+### 路径一：被直接绑到 cluster-admin
+
+这是现实中最常见的发现，通常来自"先让它跑起来"的临时授权，后来没人回收。审计命令：
+
+```bash
+kubectl get clusterrolebindings -o json \
+  | jq -r '.items[] | select(.roleRef.name=="cluster-admin")
+      | .metadata.name as $b
+      | (.subjects // [])[]
+      | "\($b) -> \(.kind)/\(.namespace // "-")/\(.name)"'
+```
+
+输出里出现 `-> ServiceAccount/default/default`，就是默认 SA 拿到了集群管理员。这一步已经足够写进报告，不需要再执行任何写操作。
+
+顺带查自定义角色有没有被写成通配符：
+
+```bash
+kubectl get clusterroles -o json \
+  | jq -r '.items[] | select(any(.rules[]?; (.verbs // []) | index("*")))
+      | .metadata.name'
+```
+
+`cluster-admin`、`admin`、`edit` 出现在结果里是正常的（内置角色本来就宽），多出来的自定义角色才是问题。
+
+### 路径二：bind 与 escalate
+
+很多人以为"有 `create clusterrolebindings` 权限就能绑 cluster-admin"。**这条在现代 K8s 上不成立**：API Server 会校验请求者有没有 `bind` 权限，或者本身是否拥有被绑定角色的全部权限。只有 `create clusterrolebindings`、没有 `bind`，绑 cluster-admin 会被拒。
+
+所以这条路要查两个动词：
+
+```bash
+kubectl auth can-i bind clusterroles/cluster-admin --as=system:serviceaccount:NS:SA
+kubectl auth can-i escalate clusterroles --as=system:serviceaccount:NS:SA
+```
+
+- `bind ... cluster-admin` 返回 `yes`：可以直接把任何身份绑成集群管理员，最高危。
+- `escalate` 返回 `yes`：可以修改一个自己本来无权修改的角色，把权限加进去，再借它提权。`escalate` 比 `bind` 更隐蔽，因为它不产生新的绑定对象。
+
+这两条的版本行为需要实测确认：不同版本对 `bind` 校验的严格程度、以及 `escalate` 是否同时要求 `update`，会随版本变化，写报告前应在与客户同版本的集群上复核。
+
+### 路径三：Pod 权限绕到节点，再拿 admin.conf
+
+这条不经过 RBAC，属于"跳出授权层"。前提是 SA 有 `create pods`，且能起一个挂载宿主目录或 `privileged` 的 Pod：
+
+```bash
+kubectl auth can-i create pods --as=system:serviceaccount:NS:SA
+kubectl auth can-i create pods/exec --as=system:serviceaccount:NS:SA
+```
+
+有 `create pods` 就够起一个挂 `hostPath: /` 的 Pod，读到节点上的 `/etc/kubernetes/admin.conf`（kubeadm 集群默认位置），从此就是集群管理员。具体挂载与逃逸手法见[容器逃逸五条路](https://www.souljian.cn/p/container-escape-five-paths/)，这篇不重复。
+
+这条只做权限判定，不做落地：`auth can-i create pods` 返回 `yes` 就是证据，起 Pod 挂宿主目录已经越过了多数授权书的边界。
+
+还有一条容易被漏掉的：`impersonate`。SA 如果有 `impersonate` 权限，可以伪装成别的用户或组，包括 `system:masters`：
+
+```bash
+kubectl auth can-i impersonate groups --as=system:serviceaccount:NS:SA
+```
+
+返回 `yes` 意味着它可以借任何身份说话，审计时要和 `bind` 一起列为最高危动词。
+
+## 四、只读审计、修复与复测
+
+审计用四条命令就够，全部只读：
+
+```bash
+# 1. 谁被绑成了 cluster-admin
+kubectl get clusterrolebindings -o json | jq -r '.items[] | select(.roleRef.name=="cluster-admin") | .metadata.name'
+
+# 2. 默认 SA 的实际权限清单
+kubectl auth can-i --list --as=system:serviceaccount:default:default
+
+# 3. 高危动词
+kubectl auth can-i bind clusterroles/cluster-admin --as=system:serviceaccount:default:default
+kubectl auth can-i create pods --as=system:serviceaccount:default:default
+
+# 4. 哪些 SA 开了自动挂载
+kubectl get sa -A -o json | jq -r '.items[] | select(.automountServiceAccountToken != false) | .metadata.namespace + "/" + .metadata.name'
+```
+
+第 4 条的意义在于：`automountServiceAccountToken` 没被显式关掉的 SA，只要能 exec 进 Pod 就能被读走 token。
+
+修复按四条走：
+
+1. **默认 SA 不绑任何写权限。** 业务需要 API 访问时，建专用 SA，用 Role + RoleBinding 限到具体命名空间和 `resourceNames`，不要复用 `default`。
+2. **不给 SA 绑 cluster-admin。** 确需集群级操作时用短期凭据或人工审批，长期绑定一律回收。
+3. **按需关闭自动挂载。** 不需要访问 API 的工作负载，在 Pod 模板或 SA 上设 `automountServiceAccountToken: false`。
+4. **开审计日志。** 没有 `--audit-policy-file`，事后只能看到"谁调了 API"，看不到"动了哪个对象"：
+
+```bash
+kubectl -n kube-system get pod -l component=kube-apiserver -o yaml \
+  | grep -n -- '--audit-policy-file'
+```
+
+复测只要一条，改完绑定后重跑：
+
+```bash
+kubectl auth can-i --list --as=system:serviceaccount:default:default
+```
+
+期望结果里不再出现 `secrets`、`pods`、`*` 这类条目，只剩 discovery 相关。看到 `yes` 变 `no` 才算修完，别只看绑定对象被删就收工——RoleBinding 可能还挂在 `system:serviceaccounts` 组上。
+
+最后提醒一句：RBAC 结论一定要带上下文。`auth can-i` 返回 `yes` 只代表授权层放行，准入控制（admission webhook）、Pod 安全上下文、网络策略都还可能拦；反过来，`can-i` 返回 `no` 也不代表这条路走不通，节点侧和 kubelet 侧是另一套判定。报告里写清"哪个身份、对哪个资源、什么动词、在哪个命名空间"，比写一句"存在 RBAC 配置不当"有用得多。
+
+## 外部核验
+
+- Kubernetes RBAC 官方文档（提权防护、bind 与 escalate 的定义）：[kubernetes.io](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)
+- ServiceAccount 管理（1.24 起 token 不再存 Secret、投影有效期）：[kubernetes.io](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/)
+
+
+----
+<!-- article: https://www.souljian.cn/p/kubelet-10250-unauthorized-exec/ -->
+# kubelet 10250 未授权：从 Pod 列表到容器命令执行
+
+- URL: https://www.souljian.cn/p/kubelet-10250-unauthorized-exec/
+- 分类: 内网渗透
+- 标签: Kubernetes、云安全、未授权
+- 发布: 2026-12-10 / 更新: 2026-12-20
+- 摘要: 10250 匿名可读不只是泄露 Pod 列表：kubelet 的 /exec 还能直接进容器。先看 401、403 还是 200，再判断是否值得继续验证。
+
+
+**只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。**
+
+10250 是 kubelet 的 HTTPS API，不是 kube-apiserver 的代理口。直接访问它，流量不经过 API Server 的 admission 和 audit，所以“能读 Pod 列表”只是第一层，真正要判断的是：匿名能不能读、能不能读日志、能不能执行命令。
+
+端口总览和 2375、6443 的关系见[Docker 与 K8s 暴露面](https://www.souljian.cn/p/docker-k8s-exposure-2375-10250/)。这篇只把 10250 从“可读”走到“可执行”的判定顺序讲清楚。
+
+## 一、先看 401、403 还是 200
+
+先跑三条只读请求：
+
+```bash
+curl -k -sS -o /dev/null -w 'healthz %{http_code}\n' https://NODE:10250/healthz
+curl -k -sS -o /dev/null -w 'pods %{http_code}\n' https://NODE:10250/pods
+curl -k -sS -o /dev/null -w 'metrics %{http_code}\n' https://NODE:10250/metrics
+```
+
+三个结果的含义完全不同：
+
+- `401`：kubelet 的匿名认证关闭，或请求没有带凭据。端口仍然开着，但不能据此说“没问题”。
+- `403`：匿名身份被识别了，但 `authorization-mode=Webhook` 拒绝了这次请求。说明认证开着、鉴权在工作。
+- `200`：匿名请求通过认证，并且鉴权允许。先别急着高兴，继续看返回内容是不是 PodList。
+
+我在本机 kind v1.33.1 的默认配置上实测：
+
+```text
+healthz 401
+pods 401
+metrics 401
+```
+
+kind 默认把 kubelet 的 `authentication.anonymous.enabled` 设为 `false`，`authorization.mode` 设为 `Webhook`。这组 401 是正常基线，不是“10250 没开”。
+
+上游 kubelet 的默认值并不等于发行版的默认值：`--anonymous-auth` 默认是 `true`，`--authorization-mode` 默认是 `AlwaysAllow`，但 kind、kubeadm 和多数托管集群会改成关闭匿名加 Webhook。多节点环境要逐台测，不能拿一台 401 推断整个集群：
+
+```bash
+kubectl get nodes -o jsonpath='{range .items[*]}{.status.addresses[?(@.type=="InternalIP")].address}{"\n"}{end}' \
+  | while read -r ip; do
+      printf '%s ' "$ip"
+      curl -k -sS -o /dev/null -w '%{http_code}\n' --max-time 5 "https://$ip:10250/pods"
+    done
+```
+
+还要看旧的 10255 只读口是否被打开：
+
+```bash
+curl -k -sS -o /dev/null -w '10255 %{http_code}\n' --max-time 5 https://NODE:10255/pods
+```
+
+10255 返回 200 说明节点还开着只读端口，能直接列 Pod；返回连接拒绝或超时说明没开。它不提供 exec，但同样是信息泄露，别只盯 10250。
+
+## 二、匿名可读时，/pods 能拿到什么
+
+当 `/pods` 返回 200，先落盘再解析，避免把大 JSON 直接刷屏：
+
+```bash
+curl -k -sS https://NODE:10250/pods -o pods.json
+jq -r '.items[] | [.metadata.namespace,.metadata.name,.spec.nodeName] | @tsv' pods.json | head -n 20
+```
+
+统计数量：
+
+```bash
+jq -r '.items[] | .metadata.namespace + "/" + .metadata.name' pods.json | wc -l
+```
+
+PodList 里不只有名字，还能看到容器名、镜像、挂载卷、环境变量和 `hostPath`。先看四类高价值字段：
+
+```bash
+# 容器与镜像
+jq -r '.items[] | .metadata.namespace + "/" + .metadata.name as $p | .spec.containers[]? | [$p,.name,.image] | @tsv' pods.json
+
+# hostNetwork
+jq -r '.items[] | select(.spec.hostNetwork == true) | .metadata.namespace + "/" + .metadata.name' pods.json
+
+# hostPath 挂载
+jq -r '.items[] | .metadata.namespace + "/" + .metadata.name as $p | .spec.volumes[]? | select(.hostPath != null) | [$p,.name,.hostPath.path] | @tsv' pods.json
+```
+
+再按命名空间统计，先看哪个业务区最值得关注：
+
+```bash
+jq -r '.items[].metadata.namespace' pods.json | sort | uniq -c | sort -nr
+```
+
+这些信息足够判断哪个 Pod 值得继续看，但不要把环境变量里的敏感值原样贴进报告；需要引用时只写字段名和脱敏后的值。
+
+我在临时 kind 节点上把 kubelet 改成 `anonymous.enabled: true`、`authorization.mode: AlwaysAllow` 后，`/pods` 从 401 变成 200，返回 9 个 Pod。这个实验只用于验证“配置错误会长什么样”，不要照搬到任何真实集群。
+
+如果 Pod 列表里出现挂载了宿主目录、跑了高权限容器、或带 `hostNetwork: true` 的 Pod，先记下来，不要直接执行。容器逃逸的常见前提见[容器逃逸五条路](https://www.souljian.cn/p/container-escape-five-paths/)。
+
+## 三、从列表到命令执行：/exec 的 WebSocket 门槛
+
+kubelet 的 `/exec` 不是普通 HTTP 接口，它要求 WebSocket 升级。用 `curl` 直接请求会失败，这一步很容易被误判成“不能执行”。
+
+先看错误长什么样：
+
+```bash
+curl -k -i 'https://NODE:10250/exec/NAMESPACE/POD/CONTAINER?output=1&error=1&command=id'
+```
+
+本机实测返回：
+
+```text
+HTTP/2 500
+content-type: text/plain; charset=utf-8
+
+Upgrade request required
+```
+
+这个 500 不是“接口不存在”，而是“你没有升级 WebSocket”。要真正验证，使用 WebSocket 客户端。先确认 Pod 和容器名：
+
+```bash
+kubectl get pod -n NAMESPACE POD -o jsonpath='{.spec.containers[*].name}{"\n"}'
+```
+
+官方文档给的命令形态是：
+
+```bash
+websocat --insecure \
+  --protocol v4.channel.k8s.io \
+  "wss://NODE:10250/exec/NAMESPACE/POD/CONTAINER?output=1&error=1&command=id"
+```
+
+如果 kubelet 要求 bearer token，在命令里加：
+
+```bash
+websocat --insecure \
+  --header "Authorization: Bearer $TOKEN" \
+  --protocol v4.channel.k8s.io \
+  "wss://NODE:10250/exec/NAMESPACE/POD/CONTAINER?output=1&error=1&command=id"
+```
+
+执行命令只选 `id`、`hostname` 这类无害动作；看到输出就停，不要接着读文件、写文件或反弹 shell。验证目的是确认“能执行”，不是把容器当跳板。
+
+这里不要把 `kubectl exec` 当成直接验证。`kubectl exec` 走的是 kube-apiserver，再由 API Server 代理到 kubelet；它能成功，不代表 10250 对匿名开放。反过来，10250 的 `/exec` 能成功，也不一定需要 API Server 的 `pods/exec` 权限。
+
+还有一个 RBAC 坑：`nodes/proxy` 的 `get` 权限不是只读。kubelet 的 WebSocket 端点用 HTTP GET 完成升级，`get nodes/proxy` 可能被用来执行命令。Kubernetes v1.36 的细粒度 kubelet 鉴权把这个口子拆细了，但 `/exec` 仍然属于高权限路径，监控账号不要随手给 `nodes/proxy`。
+
+## 四、修复清单
+
+kubelet 的安全基线不复杂，难的是确认每一台节点都执行了。
+
+先把匿名认证关掉，把鉴权交给 API Server：
+
+```yaml
+# /var/lib/kubelet/config.yaml
+authentication:
+  anonymous:
+    enabled: false
+  webhook:
+    enabled: true
+authorization:
+  mode: Webhook
+```
+
+改完重启 kubelet：
+
+```bash
+sudo systemctl restart kubelet
+```
+
+再确认监听端口和匿名状态：
+
+```bash
+ss -lntp | grep 10250
+curl -k -sS -o /dev/null -w '%{http_code}\n' https://NODE:10250/pods
+```
+
+期望是 401 或 403，不是 200。若集群用托管节点，改不了 kubelet 配置，就用安全组/防火墙把 10250 限制在控制面和指定运维网段，禁止公网访问。
+
+RBAC 侧要单独审计：
+
+```bash
+kubectl auth can-i get nodes/proxy
+kubectl auth can-i create nodes/proxy
+kubectl auth can-i get nodes/proxy --as=system:serviceaccount:monitoring:prometheus
+```
+
+最后一条把监控 ServiceAccount 换成现场实际账号；返回 `yes` 就说明它能通过 kubelet 的 `/exec` 执行命令，不只是“看监控”。给监控系统只开 `nodes/metrics`、`nodes/log`、`nodes/pods` 这类细粒度权限；不要给 `nodes/proxy` 的 `get`，更不要给 `*`。最后记住：kubelet 的直接访问不进入 API Server 审计日志，真出问题时要靠节点日志、网络流量和 kubelet 自身日志补证。
+
+```bash
+journalctl -u kubelet --since '2026-12-10 00:00' \
+  | grep -Ei 'exec|unauthorized|forbidden' | tail -n 50
+```
+
+不同发行版的日志位置不同，容器化 kubelet 还要用节点日志平台或 `crictl logs`；这条命令需按现场环境确认后再写进报告。
+
+把 10250 的验证压缩成五步检查表：
+
+```bash
+# 1. 端口是否开着
+curl -k -sS -o /dev/null -w '%{http_code}\n' --max-time 5 https://NODE:10250/healthz
+
+# 2. 匿名是否可读 Pod
+curl -k -sS -o /dev/null -w '%{http_code}\n' --max-time 5 https://NODE:10250/pods
+
+# 3. 可读时落盘并看数量
+curl -k -sS https://NODE:10250/pods -o pods.json
+jq -r '.items[] | .metadata.namespace + "/" + .metadata.name' pods.json | wc -l
+
+# 4. 只有第 2 步 200 才验证 exec
+websocat --insecure --protocol v4.channel.k8s.io \
+  "wss://NODE:10250/exec/NAMESPACE/POD/CONTAINER?output=1&error=1&command=id"
+
+# 5. 修复后复测
+curl -k -sS -o /dev/null -w '%{http_code}\n' https://NODE:10250/pods
+```
+
+第 1 步 401/403 只说明端口存在；第 2 步 200 才是匿名可读；第 4 步必须用 WebSocket 客户端，plain `curl` 的 500 不能当结论。把这三层分开，报告才不会把“端口开放”写成“已经拿到容器”。
+
+还要记住 6443 和 10250 是两套东西：6443 是控制面入口，10250 是节点入口；6443 的 RBAC 可能拦住你，10250 的匿名配置却可能绕过 API Server。很多集群 6443 加固得很好，10250 却因为节点防火墙遗漏而对内网开放。检查时不要把 6443 的 401/403 当成 10250 也安全；反过来，10250 的 401 也不能证明 6443 安全。两个端口、两套认证、两套日志，要分开测、分开写报告。
+
+如果 10250 只对控制面开放，外部扫描看不到，不代表节点内部没有风险；拿到一个低权限 Pod 后，仍可能从 Pod 网络访问节点 10250。所以修复不能只看安全组，还要看 kubelet 自身的匿名认证和 RBAC。这类检查只做一次不够，节点扩容、重装或托管升级后都要抽测，至少每季度复测一次并写入节点基线。
+
+自查顺序可以压缩成一句话：先看 401/403/200，再看 `/pods` 返回什么，最后才判断 `/exec` 是否需要 WebSocket 验证。把这三步分开，报告才不会把“端口开放”写成“已经拿到容器”。
+
+
+----
+<!-- article: https://www.souljian.cn/p/k8s-apiserver-6443-unauthorized/ -->
+# K8s API Server 6443 未授权：从版本探测到命名空间验证
+
+- URL: https://www.souljian.cn/p/k8s-apiserver-6443-unauthorized/
+- 分类: 内网渗透
+- 标签: Kubernetes、云安全、未授权
+- 发布: 2026-12-07 / 更新: 2026-12-20
+- 摘要: 6443 端口能通不等于未授权。用 /version、/api、/api/v1/namespaces 三个响应拆开判断，再决定是否继续验证 RBAC；附 kind 实测与修复清单。
+
+
+**只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。**
+
+6443 是 kube-apiserver 的安全端口。很多人把它当成一个“能返回 JSON 就是未授权”的入口，实际要拆成三层看：TCP/TLS 通不通、API 发现端点是否公开、匿名身份有没有对象权限。
+
+先看总览：[Docker 与 K8s 暴露面](https://www.souljian.cn/p/docker-k8s-exposure-2375-10250/)。这篇只深挖 6443，不重复 2375、10250 和镜像仓库。
+
+## 一、先分清三个状态
+
+先跑三条只读请求，不要一上来就 `kubectl get pods`：
+
+```bash
+curl -k -sS -o /dev/null -w 'version %{http_code}\n' https://TARGET:6443/version
+curl -k -sS -o /dev/null -w 'api %{http_code}\n' https://TARGET:6443/api
+curl -k -sS -o /dev/null -w 'namespaces %{http_code}\n' https://TARGET:6443/api/v1/namespaces
+```
+
+`-k` 只用于自有靶场跳过自签证书；真实授权项目应下载 CA 后用 `--cacert` 验证，不要把跳过证书校验带进生产。
+
+三个结果要分开解释：
+
+- `/version` 200：只说明 HTTPS 服务和 API 版本端点可达。Kubernetes 可能通过 `system:public-info-viewer` 允许匿名读取 `/version`、`/healthz`、`/livez`、`/readyz`，这本身不是漏洞。
+- `/api` 200 或 403：`/api` 是发现入口，403 说明请求到了 API Server，但匿名身份没有发现权限；200 也只说明发现层开放。
+- `/api/v1/namespaces` 200：这才说明匿名身份能读真正的对象。403 是“匿名被识别但 RBAC 拒绝”，401 是“匿名认证关闭或需要凭据”。
+
+先确认返回的确实是 kube-apiserver，而不是同端口上的反向代理或假 JSON：
+
+```bash
+curl -k -sS https://TARGET:6443/version | jq -r '.gitVersion, .major, .minor'
+curl -k -sS https://TARGET:6443/version | jq -e '.gitVersion and .platform' >/dev/null && echo k8s-api
+```
+
+正常会看到 `v1.33.x`、`major`、`minor` 和 `platform`。只有 HTML 登录页、网关错误页或空 JSON，不要继续按 K8s 处理。TLS 证书的 SAN 也要看：
+
+```bash
+openssl s_client -connect TARGET:6443 -servername TARGET </dev/null 2>/dev/null \
+  | openssl x509 -noout -subject -issuer -ext subjectAltName
+```
+
+证书 CN/SAN 与目标不一致，可能是负载均衡、旁路设备或错误资产。
+
+我在本机 kind v1.33.1 上不带任何凭据实测，结果很典型：
+
+```text
+version 200
+api 403
+namespaces 403
+```
+
+如果只看到 `/version` 的 200 就写“API Server 未授权”，结论是错的。真正的分界线在 `/api/v1/namespaces`。
+
+四个常见误判：
+
+- `/version` 200 就写“未授权”：它可能只是 `system:public-info-viewer` 的公开信息。
+- `/api` 403 就写“打不动”：403 说明 API Server 正常，匿名身份被 RBAC 拒绝，反而可能是安全基线。
+- 浏览器打开 6443 看到 JSON 就当前端：浏览器会做 TLS 和 HTTP 协商，和 `curl` 的结果不是一回事。
+- 本机 `kubectl` 能通就以为目标开放：`kubectl` 可能读了 `~/.kube/config` 里的管理员凭据，先把 `KUBECONFIG=/dev/null` 再测。
+
+为什么 `/api` 403 却 `/version` 200？因为默认 RBAC 里通常有 `system:public-info-viewer`，它允许匿名读取 `/version`、`/healthz`、`/livez`、`/readyz`。查看这个绑定：
+
+```bash
+kubectl get clusterrolebinding system:public-info-viewer -o yaml
+kubectl get clusterrole system:public-info-viewer -o yaml
+```
+
+如果匿名还被绑定到 `system:discovery` 或自定义 ClusterRole，才需要继续看它到底放开了哪些资源。不要为了“看起来干净”把 `/version` 也关掉，很多负载均衡健康检查依赖它。
+
+## 二、确认匿名身份与权限
+
+当 `/api/v1/namespaces` 返回 200，先确认能读到什么，不要直接尝试创建 Pod：
+
+```bash
+curl -k -sS https://TARGET:6443/api/v1/namespaces \
+  | jq -r '.items[].metadata.name'
+```
+
+没有 `jq` 时用 Python 代替：
+
+```bash
+curl -k -sS https://TARGET:6443/api/v1/namespaces \
+  | python3 -c 'import json,sys; print("\n".join(x["metadata"]["name"] for x in json.load(sys.stdin)["items"]))'
+```
+
+再读 Pod 列表，确认权限边界：
+
+```bash
+curl -k -sS https://TARGET:6443/api/v1/pods \
+  | jq -r '.items[] | [.metadata.namespace,.metadata.name] | @tsv' | head -n 20
+```
+
+如果返回 200 且能列出对象，下一步不是“打”，而是用管理员侧的自查命令确认匿名用户到底有哪些权限：
+
+```bash
+kubectl auth can-i --list --as=system:anonymous
+kubectl auth can-i get pods --all-namespaces --as=system:anonymous
+```
+
+这两条要在你有管理员 kubeconfig 的授权环境里跑；它们通过 API Server 的 impersonation 查询 RBAC，不会修改任何对象。输出里如果出现 `*.*`、`cluster-admin` 或跨命名空间的写权限，才属于高风险，不要只凭一个 200 就下“集群接管”的结论。
+
+需要写报告时，先留存响应头和响应体，不要把 token 写进文件：
+
+```bash
+curl -k -sS -D headers.txt -o namespaces.json https://TARGET:6443/api/v1/namespaces
+shasum -a 256 headers.txt namespaces.json
+```
+
+`headers.txt` 里只应保留状态码、日期和内容类型；如果命令历史或脚本里带了 token，先清掉再复测。报告里只贴状态码和脱敏后的对象名，不要把整个 JSON 原样贴出去。
+
+## 三、拿到 token 后的最小验证
+
+如果现场拿到了 ServiceAccount token，仍然只做读验证。先把 token 放进环境变量，避免写进命令历史：
+
+```bash
+read -r -s TOKEN
+curl -k -sS -H "Authorization: Bearer $TOKEN" \
+  https://TARGET:6443/api/v1/namespaces \
+  | jq -r '.items[].metadata.name'
+```
+
+再用 `kubectl` 看权限清单：
+
+```bash
+kubectl --server=https://TARGET:6443 \
+  --token="$TOKEN" \
+  --insecure-skip-tls-verify \
+  auth can-i --list
+```
+
+能读命名空间不等于能创建 Pod。只有 `create pods`、`create pods/exec` 或 `nodes/proxy` 这类权限才需要升级风险等级；验证到“能读什么”就停，不要为了截图去起容器、挂宿主目录。授权的边界和取证顺序见[一次授权渗透测试的完整流程](https://www.souljian.cn/p/authorized-pentest-workflow/)。
+
+先确认 token 本身是否有效：
+
+```bash
+kubectl --server=https://TARGET:6443 \
+  --token="$TOKEN" \
+  --insecure-skip-tls-verify \
+  auth whoami
+```
+
+返回 `system:serviceaccount:...` 才说明 token 被 API Server 接受；返回 401 就是过期、签名不对或绑定了错误的 audience，不要继续拿它做权限判断。
+
+## 四、修复与自查
+
+API Server 的正确基线是：匿名认证关闭，RBAC 显式授权，6443 不直接暴露公网。
+
+先看 kubeadm 静态 Pod 的启动参数：
+
+```bash
+sudo grep -n -- '--anonymous-auth' /etc/kubernetes/manifests/kube-apiserver.yaml
+```
+
+期望看到 `--anonymous-auth=false`。如果使用 `AuthenticationConfiguration`，则在配置文件中设 `anonymous.enabled: false`，不要和命令行参数同时设置。改完等静态 Pod 自动重启，再验证：
+
+```bash
+curl -k -sS -o /dev/null -w '%{http_code}\n' https://TARGET:6443/api/v1/namespaces
+kubectl auth can-i get namespaces --as=system:anonymous
+```
+
+期望前者是 401 或 403，后者是 `no`。如果 `/version` 仍然 200，不用紧张；确认它只来自 `system:public-info-viewer`，且 `/api/v1/namespaces` 已经拒绝即可。
+
+网络侧同样重要：6443 只允许跳板机、CI 控制面或指定运维网段访问；公网扫描器能连到 6443，本身就是暴露面。托管集群则检查是否关闭了公网端点，或至少加了来源 IP 白名单。
+
+托管集群还要看实际暴露地址：
+
+```bash
+kubectl cluster-info
+kubectl get endpoints kubernetes -n default
+```
+
+`cluster-info` 显示公网地址、且安全组对 `0.0.0.0/0` 开放 6443，就应按暴露面处理；能加 PrivateLink、VPN、跳板机就不要直接放公网。
+
+审计也要确认：
+
+```bash
+kubectl -n kube-system get pod -l component=kube-apiserver -o yaml \
+  | grep -n -- '--audit-policy-file'
+```
+
+没有审计策略，事后只能看到“谁来过”的负载均衡日志，看不到具体读了哪个命名空间、哪个对象。托管集群则在云厂商的审计服务里确认 API 调用记录是否开启。
+
+把 6443 的验证压缩成五步检查表，每一步都能复现：
+
+```bash
+# 1. 端口与证书
+openssl s_client -connect TARGET:6443 -servername TARGET </dev/null 2>/dev/null | openssl x509 -noout -subject -issuer
+
+# 2. 版本与 API 类型
+curl -k -sS https://TARGET:6443/version | jq -r '.gitVersion, .platform'
+
+# 3. 对象权限
+curl -k -sS -o /dev/null -w '%{http_code}\n' https://TARGET:6443/api/v1/namespaces
+
+# 4. 匿名 RBAC（管理员上下文）
+kubectl auth can-i --list --as=system:anonymous
+
+# 5. 修复后复测
+curl -k -sS -o /dev/null -w '%{http_code}\n' https://TARGET:6443/api/v1/namespaces
+```
+
+第 3 步 200 才进入第 4 步；第 3 步 401/403 就停在“端口可达、权限未开放”，不要为了凑报告继续尝试写操作。
+
+顺序不能反：先证书、再版本、再对象权限。证书不对可能是错误资产；版本不对可能根本不是 K8s；对象权限 403 就没有必要继续。报告里把每步的状态码、请求时间和 URL 写清楚，复测时才能判断是配置变更还是网络波动。只拿到一个 200 时，也要写明是哪个 URL 的 200，不能把 `/version` 的 200 写成命名空间可读。
+
+最后提醒一句：`/version` 是版本信息，不是权限证明；`/api/v1/namespaces` 才是对象权限的分水岭。把这两件事分开，报告才不会把“端口开放”写成“集群失守”。
 
 
 ----
