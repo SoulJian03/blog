@@ -304,7 +304,7 @@ Cobalt Strike 是 Fortra 的商业产品，产品页提供 Request a Quote 和 R
 
 ## 三、secrets 泄露的几条路径
 
-**1）执行不可信代码时，secrets 就在环境里。** `pull_request_target`、`workflow_run`、`issue_comment` 等工作流一旦 checkout PR head、`git fetch` 或下载并运行 PR 产物，就是官方说的 **pwn request**。文档给的（反面）示例：
+**1）执行不可信代码时，secrets 可被工作流取到（需显式 `secrets.X` 或映射到 `env`，不会自动塞进环境变量）。** `pull_request_target`、`workflow_run`、`issue_comment` 等工作流一旦 checkout PR head、`git fetch` 或下载并运行 PR 产物，就是官方说的 **pwn request**。文档给的（反面）示例：
 
 ```yaml
 on: pull_request_target
@@ -364,7 +364,7 @@ permissions:
 
 - **没写 `${{ github.event.* }}` 就安全**：分支名、邮箱、issue 标题、`github.head_ref`、其它 workflow 的产物都可能是不可信输入。
 - **secrets 会自动打码**：官方说自动打码不保证；转换与错误输出都可能绕过。
-- **fork PR 拿不到 secrets，所以 `pull_request` 一定安全**：没有 secrets 不代表没有风险；不可信代码仍在 runner 上跑，能滥用只读 token、缓存与算力。
+- **fork PR 拿不到 secrets，所以 `pull_request` 一定安全**：这是默认配置下的行为（私有仓库可开启向 PR 工作流发送 secrets/token 的设置，组织策略也可覆盖）；没有 secrets 不代表没有风险；不可信代码仍在 runner 上跑，能滥用只读 token、缓存与算力。
 - **`pull_request_target` 就是漏洞**：默认行为是跑 base 分支代码，漏洞出现在显式执行 PR 代码时；但公开仓库默认策略会阻止它，别把它当常规开关。
 - **把值放进 `env:` 就万事大吉**：env 只是把它移出脚本生成阶段；下游如果还 `eval` 或拼 shell，一样危险。
 - **只审 workflow 文件**：reusable workflow、第三方 action 与组织级策略同样在攻击面里。
@@ -439,7 +439,7 @@ grep -rnE "@(RequestParam|PathVariable|RequestBody|RequestHeader|CookieValue)|ge
 | 文件上传 | `MultipartFile.transferTo(...)`、`Files.copy(...)` | 文件名、路径是否可控；保存位置是否可执行 |
 | XXE（CWE-611） | `DocumentBuilderFactory`、`SAXParserFactory`、`XMLInputFactory`、`TransformerFactory` 解析外部 XML | 是否禁用 DTD 与外部实体 |
 | SSRF（CWE-918） | `URL.openConnection`/`openStream`、`HttpClient`、`RestTemplate`、`WebClient` | URL 是否可控；是否限制内网与协议 |
-| JNDI | `InitialContext.lookup(name)` | 名称是否可控；远程类加载与反序列化风险 |
+| JNDI | `InitialContext.lookup(name)` | 名称是否可控；JNDI 远程类加载（JDK 8u191+/11.0.1+ 默认禁用远程 codebase）与反序列化风险 |
 | XPath（CWE-643） | `XPath.evaluate(expr)` | 外部输入是否拼进 XPath 表达式 |
 
 > 表里只是“可能出事的 API”，不是“见到就报洞”。
@@ -448,9 +448,9 @@ grep -rnE "@(RequestParam|PathVariable|RequestBody|RequestHeader|CookieValue)|ge
 
 **SQL**。风险来自“把数据当 SQL 结构”。`Statement` 拼接、`JdbcTemplate` 的字符串拼 SQL、MyBatis 的 `${}`（官方文档：`#{}` 生成 PreparedStatement 参数，`${}` 原样插入、不转义）都要看；`ORDER BY`、表名、列名这类结构参数不能用占位符时，用白名单校验。原理和修复可对照[SQL 注入原理：四种类型、怎么判、怎么修](https://www.souljian.cn/p/sql-injection-types-defense/)。
 
-**反序列化**。原生 Java 序列化的入口包括 `ObjectInputStream.readObject`、`readUnshared`、`XMLDecoder.readObject`，以及 `SignedObject.getObject()`（JDK 文档写明返回前会先反序列化内部对象）；JNDI 的 `InitialContext.lookup` 是另一类注入面。能不能打通取决于目标 classpath 上的库与 JDK 版本，原理看[反序列化：为什么还原对象会变成 RCE](https://www.souljian.cn/p/deserialization-rce-principles/)，审计步骤在后面一篇专门展开。
+**反序列化**。原生 Java 序列化的入口包括 `ObjectInputStream.readObject`、`readUnshared`、`XMLDecoder.readObject`，以及 `SignedObject.getObject()`（JDK 文档写明返回前会先反序列化内部对象）；JNDI 的 `InitialContext.lookup` 是另一类注入面（JDK 8u191+/11.0.1+ 默认禁止远程 codebase 加载，但仍需查名称可控、本地工厂与反序列化链）。能不能打通取决于目标 classpath 上的库与 JDK 版本，原理看[反序列化：为什么还原对象会变成 RCE](https://www.souljian.cn/p/deserialization-rce-principles/)，审计步骤在后面一篇专门展开。
 
-**表达式/脚本**。`ScriptEngine.eval`、Spring 的 SpEL、OGNL 以及模板引擎：一旦用户输入进入表达式本体（不是作为参数值传入），就可能变成任意代码执行。审计时先找解析或求值的调用，再确认外部输入是否参与表达式文本。
+**表达式/脚本**。`ScriptEngine.eval`（JDK 15 起已不再内置 Nashorn，只有引入第三方 JS 引擎时才有这个 sink）、Spring 的 SpEL、OGNL 以及模板引擎：一旦用户输入进入表达式本体（不是作为参数值传入），就可能变成任意代码执行。审计时先找解析或求值的调用，再确认外部输入是否参与表达式文本。
 
 **文件、路径与上传**。`Files.read*`、`Files.write`、`FileInputStream` 接外部路径，先问能否跳出目录：规范化后比较前缀、防止软链接、上传文件名与保存路径分离（随机名）、上传目录不可执行。OWASP Path Traversal Cheat Sheet 给了通用做法。
 
@@ -550,9 +550,9 @@ grep -rnE "ScriptEngine|SpelExpressionParser|parseExpression|Ognl" --include='*.
 
 **只对自有或已获书面授权的代码、靶场与系统使用 ysoserial 和本文命令；它是研究工具，向未授权系统生成并投递序列化流不在本文允许范围内。**
 
-**一句话结论**：Java 反序列化审计先找“不可信数据进了 `readObject`”的边界，再看 classpath 上有没有可用的 gadget 链——ysoserial 的 README 已列明每条链依赖哪个库、哪个版本；`ObjectInputStream`、`XMLDecoder`、`SignedObject.getObject()` 都是入口，`ObjectInputFilter` 是加固不是免死金牌。
+**一句话结论**：Java 反序列化审计先找“不可信数据进了 `readObject`”的边界，再看 classpath 上有没有可用的 gadget 链——ysoserial 的 README 列了每条链的依赖，部分链的版本只在 payload 源码注释里（例如 Hibernate1/2 默认用 hibernate-core:4.3.11.Final，`-Dhibernate5` 时是 5.0.7.Final）；`ObjectInputStream`、`XMLDecoder`、`SignedObject.getObject()` 都是入口，`ObjectInputFilter` 是加固不是免死金牌。
 
-上篇[反序列化：为什么还原对象会变成 RCE](https://www.souljian.cn/p/deserialization-rce-principles/)讲原理，这篇讲审计：怎么用 ysoserial 的链清单对照依赖、真实入口藏在哪、怎么在授权环境验证与修复。ysoserial 的 payload 名、依赖版本与用法取自其最新 release v0.0.6（2022-06-29）的 README 与 payload 源码（2026-12-20 核对）；没有在本次构建或运行 Java 靶场。
+上篇[反序列化：为什么还原对象会变成 RCE](https://www.souljian.cn/p/deserialization-rce-principles/)讲原理，这篇讲审计：怎么用 ysoserial 的链清单对照依赖、真实入口藏在哪、怎么在授权环境验证与修复。ysoserial 的 payload 名、依赖版本与用法取自其最新 release v0.0.6（2022-06-29）的 README 与 payload 源码（2026-12-20 核对）。2026-12-20 在 Docker 的 eclipse-temurin:8-jdk / 17-jdk 上实测：CommonsCollections1 在 8u4xx 上已不成立（AnnotationInvocationHandler 已修，抛 IncompleteAnnotationException），CommonsCollections6（commons-collections 3.1）在 JDK8 和 JDK17 上都能触发；其他链未逐一实测。
 
 ## 一、ysoserial 是目录和生成器，不是扫描器
 
@@ -634,7 +634,7 @@ grep -rnE "ObjectInputFilter|jdk\.serialFilter|setObjectInputFilter|resolveClass
 
 1. **找入口**：先 grep `readObject`、`ObjectInputStream`、`XMLDecoder`、`InitialContext`、`SignedObject`，标出数据来源，外部可控的优先。
 2. **看 classpath**：用 `dependency:tree`、`gradlew dependencies` 或列 `WEB-INF/lib`，对照上面的链依赖表。
-3. **看运行环境**：JDK 版本（CC1/CC3 的约束、Jdk7u21）、有没有设置序列化过滤器、有没有 `--add-opens` 之类的参数。
+3. **看运行环境**：JDK 版本（CC1/CC3 的约束、Jdk7u21）、有没有设置序列化过滤器、有没有 `--add-opens` 之类的参数（实测 JDK17 + commons-collections 3.1 的 CommonsCollections6 不用 --add-opens 也能触发，是否必须取决于链）。
 4. **在授权靶场验证**：用匹配的链生成测试流，在自建环境验证；URLDNS 只触发 DNS 查询，常用作“这个入口会不会反序列化”的验证，不是 RCE。每一步记录 JDK、依赖版本、结果。
 5. **修复并复测**：见下一节；修完在授权环境用同一个入口再测一次，确认不再触发。
 
@@ -849,7 +849,7 @@ kubectl delete job kube-bench
 
 ## 七、四个常见误判
 
-- **`--anonymous-auth=false` 后 `/version` 还返回 200 就是没关住**：`system:public-info-viewer` 本来就可能允许匿名读 `/version`、`/healthz` 等公开端点；判定要看 `/api/v1/namespaces` 这类对象请求是否被拒，详见 [6443 未授权那篇](https://www.souljian.cn/p/k8s-apiserver-6443-unauthorized/)。
+- **`--anonymous-auth=false` 后 `/version` 还返回 200 就是没关住**：匿名认证关闭后，未认证请求在认证层就被拒，`/version` 这类公开端点也应回 401；`system:public-info-viewer` 的匿名读只在匿名认证开启时才生效。判定是否生效，看 `/api/v1/namespaces` 这类对象请求是否被拒，详见 [6443 未授权那篇](https://www.souljian.cn/p/k8s-apiserver-6443-unauthorized/)。
 - **命名空间标了 `restricted` 就没有特权 Pod**：Pod Security 在准入时校验，不追溯已有 Pod；改标签后新建的 Pod 才受约束，还要配合上面的扫描命令核对存量。
 - **写了 NetworkPolicy 就生效了**：CNI 不支持 NetworkPolicy 时策略不生效；支持的 CNI 里，没写策略的命名空间仍然是全通。
 - **kube-bench 全 PASS 就安全了**：它测的是 CIS 基准项，测不到你的 RBAC 设计是否过宽、镜像是否 pin digest、验签是否强制；基准通过和应用层安全是两回事。
@@ -923,10 +923,10 @@ kubectl delete job kube-bench
 | 类型 | 函数或写法 | 直接后果 | 参考 |
 |---|---|---|---|
 | 命令执行 | `system`、`exec`、`shell_exec`、`passthru`、`popen`、`proc_open`、反引号 | 执行系统命令 | CWE-78 |
-| 代码执行 | `eval`、`assert`（PHP <8 字符串）、`create_function`（≤7.x） | 执行任意 PHP 代码 | CWE-95 |
-| 文件包含 | `include`、`require`、`_once` 变体 | 包含并执行文件 | CWE-98 |
-| 文件读写/上传 | `file_get_contents`、`file_put_contents`、`fopen`、`copy`、`rename`、`move_uploaded_file` | 读敏感文件、写文件、放 webshell | CWE-22 |
-| 反序列化 | `unserialize`、`phar://` 元数据 | 触发对象的魔术方法，进入 POP 链 | CWE-502 |
+| 代码执行 | `eval`、`assert`（PHP <8 且 `zend.assertions=1` 的字符串参数）、`create_function`（≤7.x） | 执行任意 PHP 代码 | CWE-95 |
+| 文件包含 | `include`、`require`、`include_once`、`require_once` | 包含并执行文件 | CWE-98 |
+| 文件读写/上传 | `file_get_contents`、`file_put_contents`、`fopen`、`copy`、`rename`、`move_uploaded_file` | 读敏感文件、写文件、放 webshell | CWE-22 / CWE-434 |
+| 反序列化 | `unserialize`、`phar://` 元数据（PHP ≤7.x 才由文件函数自动触发；8.0+ 需显式 getMetadata） | 触发对象的魔术方法，进入 POP 链 | CWE-502 |
 | SQL | `mysqli_query`、PDO 的 `query`/`exec` 拼串 | SQL 注入，进而读库、写文件 | CWE-89 |
 | 网络/SSRF | `curl_exec`、`file_get_contents`（URL）、`fsockopen` | 访问内网与云元数据 | CWE-918 |
 | 动态调用 | `$fn(...)`、`call_user_func` | 用外部值决定调用哪个函数 | — |
@@ -946,7 +946,7 @@ kubectl delete job kube-bench
 |---|---|---|
 | 文件上传 | 上传的文件被 `include`/`require` 或直接访问 → 执行 | 上传目录在 Web 可访问处，或包含路径可控且过滤失效 |
 | 任意文件写 | 写进可执行目录或覆盖已有脚本 → webshell | 写入路径可控、Web 服务器可执行/可访问 |
-| `unserialize` 或 `phar://` | 触发目标类里的魔术方法 → POP 链 → 写文件/RCE | 输入可控、存在可用类链（见[PHP 反序列化：POP 链怎么串起来](https://www.souljian.cn/p/php-unserialize-pop-chain/)） |
+| `unserialize` 或 `phar://` 元数据（PHP ≤7.x） | 触发目标类里的魔术方法 → POP 链 → 写文件/RCE | 输入可控、存在可用类链（见[PHP 反序列化：POP 链怎么串起来](https://www.souljian.cn/p/php-unserialize-pop-chain/)） |
 | 文件包含 | 日志、会话文件、上传文件、`php://filter` 读源码 | 路径可控、包含条件满足且被包含内容可执行（见[PHP 文件包含进阶](https://www.souljian.cn/p/php-file-inclusion-filter-chain/)） |
 | SQL 注入 | 读数据；`INTO OUTFILE` 写文件（视数据库权限与 `secure_file_priv`） | 权限、目录可写、配置允许 |
 | SSRF | 探内网服务、访问云元数据地址 | 目标可达、没有协议/地址白名单 |
@@ -956,11 +956,13 @@ kubectl delete job kube-bench
 
 **命令执行**。`system`、`exec`、`shell_exec`、`passthru`、`popen`、`proc_open` 和反引号都能执行系统命令；如果参数由外部拼出来，就可能 RCE。修复不是过滤分号或关键字，而是固定程序、参数走白名单/转义（如 `escapeshellarg`），更稳的是根本不起 shell。
 
-**代码执行**。`eval` 是手册点名的“very dangerous”；`assert` 在 PHP <8 的字符串参数会经 `eval` 执行，但 8.0.0 已移除；`create_function` 在 7.2.0 弃用、8.0.0 移除。看到这几种写法先确认目标 PHP 版本，再判断是不是真入口。旧项目里也可能还有 `eval` 包着的外部输入。
+**代码执行**。`eval` 是手册点名的“very dangerous”；`assert` 在 PHP <8 且 `zend.assertions=1`、`assert.active=1` 时，字符串参数会经 `eval` 执行（php.ini 生产配置常把 `zend.assertions` 设为 -1），8.0.0 起已移除字符串求值；`create_function` 在 7.2.0 弃用、8.0.0 移除。看到这几种写法先确认目标 PHP 版本，再判断是不是真入口。旧项目里也可能还有 `eval` 包着的外部输入。
 
 **文件包含**。手册写 `include` 是“includes and evaluates the specified file”。远程 URL 包含要 `allow_url_include=1`，而该配置默认是 0，而且 PHP 7.4 起弃用；所以本地包含链更常见：上传文件、日志、会话、临时文件都可能是“被包含的可执行内容”，`php://filter` 还可用来读源码。`open_basedir` 和 `include_path` 会影响能不能打到，不能只看 `include` 三个字。
 
 **反序列化**。手册的警告很直接：**不要向 `unserialize()` 传入不可信用户输入，无论 `allowed_classes` 怎么设**；反序列化会触发对象实例化与自动加载，可能加载并执行代码。修复优先换成 JSON；必须反序列化外部存储数据时，先用 HMAC 校验，再限制 `allowed_classes`。POP 链机理见站内 PHP 反序列化篇。
+
+`phar://` 的元数据反序列化只对 PHP 7.x 及更早由文件函数（`file_exists`、`fopen` 等）自动触发；PHP 8.0.0 起不再自动触发，要显式调用 `Phar::getMetadata()` / `PharFileInfo::getMetadata()`。实测（PHP 7.4.33 / 8.2.37）：`file_exists('phar://...')` 在 7.4 触发 `__wakeup`，在 8.2 不触发；`Phar::getMetadata()` 两边都触发。
 
 **文件读写与上传**。检查路径是否可穿越（`../`）、后缀是否只是黑名单、保存目录是否可被 Web 访问、是否用了随机文件名、`move_uploaded_file` 之后有没有再次校验。上传目录里若出现可执行 PHP，就会和“包含/直接访问”组成链。
 
@@ -1010,7 +1012,7 @@ include __DIR__ . '/pages/' . $pages[$key];   // 白名单映射，外部只控�
 - **只查 `$_GET`**：`$_COOKIE`、`$_FILES` 的文件名、`$_SERVER['HTTP_*']`、`php://input`、`json_decode` 后的字段都可能进 sink。
 - **只查 `eval`/`system`**：`include`、`unserialize`、`move_uploaded_file`、`file_get_contents`（URL）和动态调用更常组成链。
 - **`allow_url_include=0` 就没有包含风险**：本地文件包含、上传文件、日志、会话文件和伪协议仍要看。
-- **`unserialize` 关掉 `allowed_classes` 就安全**：手册明确写了不要传不可信输入，不管 `allowed_classes` 怎么设。
+- **`unserialize` 关掉 `allowed_classes` 就安全**：手册明确写了不要传不可信输入，不管 `allowed_classes` 怎么设；`allowed_classes=false` 只是不实例化未知类、不跑它的魔术方法（未知类变 `__PHP_Incomplete_Class`），并不等于安全。
 - **把 `addslashes` 或正则黑名单当修复**：要看能否用编码、路径变体或非预期入口绕开；应使用白名单、参数绑定。
 
 ## 七、局限与边界
@@ -1035,7 +1037,7 @@ include __DIR__ . '/pages/' . $pages[$key];   // 白名单映射，外部只控�
 ### 文件包含怎样走到 RCE？
 路径可控只是第一步。远程包含需要 allow_url_include=1（默认 0，且 PHP 7.4 起弃用）；本地链通常要能让被包含文件里有可执行内容——上传的文件、日志、会话文件，或配合其它写文件/伪协议链。能不能成还要看后缀、目录权限与 open_basedir。
 ### unserialize 设 allowed_classes 为 false 就安全了吗？
-不能这么算。PHP 手册明确警告：不要向 unserialize 传不可信输入，不管 allowed_classes 怎么设；未允许的类会变成 __PHP_Incomplete_Class，但反序列化本身仍可能触发实例化与自动加载。优先用 JSON；必须反序列化外部存储数据时先用 HMAC 校验。
+不能这么算。把 allowed_classes 设成 false 时，未知类只会变成 __PHP_Incomplete_Class，不会实例化该类的对象、也不会触发它的魔术方法；但手册仍明确警告：不要向 unserialize 传不可信输入，不管 allowed_classes 怎么设（对象注入、资源耗尽等风险还在）。优先用 JSON；必须反序列化外部存储数据时先用 HMAC 校验。
 
 ----
 <!-- article: https://www.souljian.cn/p/sbom-dependency-governance-npm-audit-to-inventory/ -->
@@ -1415,7 +1417,7 @@ Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4624} -MaxEvents 5 |
 
 判读要点：
 
-- **`LogonType=10` + 来源 IP**：RDP 登录，核对账号与时间；**`LogonType=3`** 是网络认证（共享、远程调用等）。一次交互登录会带出多条网络/服务类登录，不能把每条 4624 都算成一次「交互登录」。
+- **`LogonType=10` + 来源 IP**：RDP 登录，核对账号与时间；**`LogonType=3`** 是网络认证（共享、远程调用等）。同一账号同一时段可能有多条 4624（网络验证、服务登录各自独立），不能把每条 4624 都算成一次「交互登录」。
 - **4625 看聚合**：按账号与来源 IP 统计比单条更有意义；`Status`/`SubStatus` 能区分口令错、账号不存在还是其他失败。
 - **4672 不等于异常**：管理员登录常带它；要看是谁、在什么时间、紧跟在哪条 4624 之后。
 - **4648 显式凭据**常见于运维脚本或横向移动场景，要看 `TargetServerName` 指向哪里。
@@ -1468,7 +1470,7 @@ Get-WinEvent -FilterHashtable @{LogName='System'; Id=7045,7036} -MaxEvents 10 |
   Format-List TimeCreated, Id, ProviderName, Message
 ```
 
-4697 的字段有 `ServiceName`、`ServiceFileName`、`ServiceType`、`ServiceStartType`、`ServiceAccount` 等（不同版本略有差异，以实际 XML 为准）；7045/7036 的 `Message` 里直接有服务名、可执行路径与账号。判读顺序：先看安装（4697 / 7045）→ 再看启动（7036）→ 对照同时段 4688 里的 `sc.exe` 或 `New-Service` 命令行。装了 Sysmon 的，还可以在配置里启用 `RegistryEvent` 后看 ID 13 里 `HKLM\SYSTEM\CurrentControlSet\Services` 下的写入。
+4697 的字段有 `ServiceName`、`ServiceFileName`、`ServiceType`、`ServiceStartType`、`ServiceAccount` 等（不同版本略有差异，以实际 XML 为准）；7045 的 `Message` 里有服务名、可执行路径与账号，7036 只有服务名与运行/停止状态（不含路径与账号）。判读顺序：先看安装（4697 / 7045）→ 再看启动（7036）→ 对照同时段 4688 里的 `sc.exe` 或 `New-Service` 命令行。装了 Sysmon 的，还可以在配置里启用 `RegistryEvent` 后看 ID 13 里 `HKLM\SYSTEM\CurrentControlSet\Services` 下的写入。
 
 ## 五、清除与导出：先固定，再分析
 
@@ -1505,7 +1507,7 @@ wevtutil qe Security /c:5 /rd:true /f:text
 ## 八、局限
 
 - 命令与字段依据 Microsoft Learn 的审计事件文档整理（2026-12-20 核对）；本次没有在真机上逐条复跑，日志实际内容取决于审核策略与 Windows 版本，以现场为准。
-- 站内关于 Windows 11 24H2（26200）的实测（Security 日志要提权、4688 需审核策略、wmic 已移除）来自另一篇实测文，见延伸阅读；其他版本请以现场为准。
+- 站内关于 Windows 11（26200）的实测（Security 日志要提权、4688 需审核策略、wmic 已移除）来自另一篇实测文，见延伸阅读；其他版本请以现场为准。
 - 授权边界：只对自有或已获授权的终端操作；导出日志可能含账号、IP 等敏感信息，按案卷要求保管。
 
 ---
@@ -1528,7 +1530,7 @@ wevtutil qe Security /c:5 /rd:true /f:text
 ### 服务安装看 4697 还是 7045？
 两个日志都看：4697 在 Security 日志，需要“审核安全系统扩展”策略；7045 在 System 日志、由 Service Control Manager 记录。一个日志没记录不代表服务没装，先查两个日志的覆盖情况与审核策略；再看同时段 4688 里有没有 sc.exe 或 New-Service 的命令行。
 ### 一条 4624 就是一次登录吗？
-不是。一次交互登录可能同时产生多条网络类（LogonType 3）、服务类（LogonType 5）登录。要先按 LogonType、账号、来源 IP 聚合，再用 10（RDP）、2（交互）等类型判断行为；4672 只是分配了高权限，不等于异常。
+不是。同一时间窗里会有多种 LogonType 的 4624（类型 3 是网络认证；类型 5 由服务管理器启动服务时产生，不是交互登录带出来的）。要先按 LogonType、账号、来源 IP 聚合，再用 10（RDP）、2（交互）等类型判断行为；4672 只是分配了高权限，不等于异常。
 
 ----
 <!-- article: https://www.souljian.cn/p/persistence-map-registry-service-scheduled-task-wmi/ -->
@@ -1708,8 +1710,9 @@ ATT&CK 写 WMI 可用事件过滤器、提供者、消费者和绑定（filters/
 ss -tulpn
 # Windows 主机监听端口与 PID
 Get-NetTCPConnection -State Listen | Select-Object LocalAddress, LocalPort, OwningProcess
-# 仅对已授权资产做服务与版本自查
-nmap -sV --top-ports 100 <已授权资产>
+# 仅对已授权资产做服务与版本自查（先赋变量，别把 <...> 直接粘进 shell，会被当成重定向）
+TARGET=192.0.2.10
+nmap -sV --top-ports 100 "$TARGET"
 ```
 
 站内可对照[容器与 K8s 暴露面](https://www.souljian.cn/p/docker-k8s-exposure-2375-10250/)里的清单思路：先问端口为什么开、给谁用、能不能关。
@@ -1927,7 +1930,7 @@ ATT&CK 说 SMB 管理共享配合 RPC 可以做远程执行，例如计划任务
 
 **本文只讨论已获授权测试项目的报告写法与结构；文中示例为格式演示，主机、编号与数据均为占位符，不是真实客户的项目。**
 
-**一句话结论**：红队报告不是「把技术发现堆在一起」，而是同时服务三类读者的交付物——管理层看业务影响与优先级，技术团队看复现细节与修复办法，复测方看关闭判据。用一份固定骨架、每条发现的固定字段、可执行可验证的修复建议，报告才算完成。
+**一句话结论**：红队报告不是「把技术发现堆在一起」，而是同时服务三类读者的交付物——管理层看业务影响与优先级，技术团队看复现细节与修复办法，复测方看关闭判据。用一份固定骨架、每条发现的固定字段、可执行可验证的修复建议，报告才算完成。本文以 Web 渗透测试报告（OWASP WSTG 口径）为主体，红队常见的攻击路径还原、检测与蓝队反馈、ROE 与目标达成度未展开。
 
 站内 [EDR 专项：从告警到攻击链还原](https://www.souljian.cn/p/edr-alert-attack-chain/) 讲怎么把告警串成攻击链，[应急响应总览：从接警到复盘的六步框架](https://www.souljian.cn/p/incident-response-overview/) 讲防守侧的复盘；这篇补的是演练侧怎么把发现写成报告（2026-12-20 对照 OWASP WSTG 与 NIST 文档核对）。
 
@@ -1999,7 +2002,7 @@ WSTG 建议每条发现包含：参考编号、标题、可利用性（或可能
 - **描述要给够复现条件**：谁在什么权限、从哪个位置、做了什么、看到什么；不要只写「存在漏洞」。
 - **敏感数据要遮**：WSTG 明确要求在描述里遮掉密码、个人信息、支付卡数据。
 - **编号稳定**：每条发现一个独立编号，复测、整改与跨报告引用都用它。
-- **复现材料可验证**：WSTG 建议附可复现的测试工件，例如 curl 请求、PoC 摘要、HAR 文件或简单自动化脚本。一个最小请求例子（只读验证，把占位符换成授权目标与你自己的测试令牌）：
+- **复现材料可验证**：WSTG 建议附可复现的测试工件，例如 curl 请求、PoC 工件（如 CSRF 表单）、HAR 文件或简单自动化脚本。一个最小请求例子（只读验证，把占位符换成授权目标与你自己的测试令牌）：
 
 ```
 curl -i "https://<授权目标>/api/orders/1001" \
@@ -2074,7 +2077,7 @@ OWASP WSTG 的报告章节说报告应同时服务执行管理层与技术团队
 ### 严重度必须用 CVSS 吗？
 WSTG 说有的项目要求 CVSS 分数，不要求时要判断它是否让报告更清晰。用的话注明 CVSS 版本与完整向量：CVSS v4.0 把指标分为 Base、Threat、Environmental、Supplemental 四组。常用分级是 Informational、Low、Medium、High、Critical，无论用哪套，都要在附录写清评级标准。
 ### 修复建议写到什么程度？
-写到执行者知道改哪里、复测方知道怎么判通过。WSTG 建议给出具体步骤、加固措施与缺失的安全实践，按优先级排列，指出负责的角色，并给出短期缓解。可以按三层写：立即缓解、根治（代码/配置/流程）、验证方法。
+写到执行者知道改哪里、复测方知道怎么判通过。WSTG 的报告说明建议给出具体步骤、加固措施与缺失的安全实践，按优先级排列，指出负责的角色，并给出短期缓解（这几条属报告说明/人因一节，不是某个单独字段的格式要求）。可以按三层写：立即缓解、根治（代码/配置/流程）、验证方法。
 ### 复测报告和原报告怎么衔接？
 用同一套发现编号。WSTG 说复测要加一小节，概述上次测试的发现、列出此前问题的更新状态，并与本次测试交叉引用。每条写清原结论、本次验证方法、证据编号与状态（已修复/部分修复/未修复），未修复项记录为残余风险或接受的风险。
 
@@ -2108,7 +2111,7 @@ WSTG 说有的项目要求 CVSS 分数，不要求时要判断它是否让报告
 | 7 | 从干净备份恢复 | 恢复记录、验证记录 | 业务恢复且未被再感染 |
 | 8 | 复盘与加固 | 根因与时间线、改进项清单 | 改进项有负责人和期限 |
 
-CISA 指南把响应分成 Detection and Analysis、Reporting and Notification、Containment and Eradication、Recovery and Post Incident Activity，并提示前三步要按顺序推进。上表把工程上常做的动作拆成八步，便于排班执行。
+CISA 指南把响应分成 Detection and Analysis、Reporting and Notification、Containment and Eradication、Recovery and Post Incident Activity，并提示检查表里的前 3 项（隔离、必要时关机、分类恢复）要按顺序推进。上表把工程上常做的动作拆成八步，便于排班执行。
 
 ## 二、第 1 步：先隔离，别急着重装
 
@@ -2431,10 +2434,10 @@ Volatility 3 把 malfind、ldrmodules、psxview、hollowprocesses、processghost
 - 分类: 安全服务
 - 标签: Docker、镜像、供应链、云安全、DevSecOps
 - 发布: 2026-12-20 / 更新: 2026-12-20
-- 摘要: 镜像从 Dockerfile 到 registry 有四个环节。按构建、产物、仓库、部署四段给出只读自查命令与判据，重点讲可变 tag、越权 push 与 digest 固定。
+- 摘要: 镜像从 Dockerfile 到 registry 有四个环节。按构建、产物、仓库、部署四段给出自查命令与判据，重点讲可变 tag、越权 push 与 digest 固定。
 
 
-拿到一次 push 权限，或者覆盖一个可变的 tag，就能让整个集群拉到被替换的镜像——这类“投毒”不靠 0day，靠的是供应链上的信任缺口。镜像从 Dockerfile 到 registry 再到集群经过四段，每一段都有独立的检查点。下面全部是只读自查命令，不包含投毒步骤；只在自有仓库或已获授权的构建环境执行。
+拿到一次 push 权限，或者覆盖一个可变的 tag，就能让整个集群拉到被替换的镜像——这类“投毒”不靠 0day，靠的是供应链上的信任缺口。镜像从 Dockerfile 到 registry 再到集群经过四段，每一段都有独立的检查点。下面是核查命令（build、push 等少数步骤会写本地或 registry，不包含投毒步骤）；只在自有仓库或已获授权的构建环境执行。
 
 相关的两篇先看：[Docker 与 K8s 暴露面](https://www.souljian.cn/p/docker-k8s-exposure-2375-10250/) · [CI/CD 供应链](https://www.souljian.cn/p/cicd-supply-chain-attack-path/)。
 
@@ -2487,7 +2490,7 @@ docker build --secret id=npmrc,src="$HOME/.npmrc" \
   -t registry.example.com/team/app:1.0 .
 ```
 
-secret 只在构建时挂载，不进入最终层；多阶段构建再把产物拷进运行镜像，编译工具链也留在构建阶段。依赖安装走 lockfile（`npm ci`、`pip install -r requirements.txt` 配合锁定版本），不要让构建时临时解析“最新版”。
+secret 只在构建时挂载，不会自动进入镜像层（前提是 `RUN` 里别把它复制/写进文件系统，写进去就留在那一层了）；多阶段构建再把产物拷进运行镜像，编译工具链也留在构建阶段。依赖安装走 lockfile（`npm ci`、`pip install -r requirements.txt` 配合锁定版本），不要让构建时临时解析“最新版”。
 
 **`.dockerignore` 是构建边界。** `COPY . .` 会把没被忽略的文件都送进构建上下文。至少排除 `.git`、`.env`、本地 `node_modules` 和测试凭据。再用扫描器过一遍 Dockerfile：
 
@@ -2495,7 +2498,7 @@ secret 只在构建时挂载，不进入最终层；多阶段构建再把产物�
 trivy config --severity HIGH,CRITICAL .
 ```
 
-另外，构建完把每个发布版本的 digest 记下来随发布单存档：`docker image inspect ... --format '{{index .RepoDigests 0}}'`。等出事时才有基线对比哪个引用被换过，而不是只能看当前状态。
+另外，构建完把每个发布版本的 digest 记下来随发布单存档：`docker image inspect ... --format '{{index .RepoDigests 0}}'`。等出事时才有基线对比哪个引用被换过，而不是只能看当前状态。注意 `.RepoDigests` 在本地刚 build 后可能有值也可能为空（视 Docker 版本/存储后端；实测 Docker 29.7.2 本地 build 后已有），取不到就 push/pull 后再看，或用 buildx `--metadata-file` 读 digest。
 
 ## 三、产物：镜像里到底装了什么
 
@@ -2564,7 +2567,7 @@ kubectl get pods -A -o json | jq -r '.items[] | .metadata.namespace as $ns | .me
 
 1. 部署清单里写 `image: registry.example.com/team/app@sha256:<digest>`。
 2. 用准入策略限制镜像来源：只允许 `registry.example.com/` 前缀且带 `@sha256:`（Kyverno、OPA Gatekeeper 或集群已有的准入组件，按实际组件写规则）。
-3. 管住 `imagePullSecrets` 与能创建 Pod 的 RBAC；不是所有人都能从任意仓库拉任意镜像。
+3. 收紧能创建 Pod、能读 Secret 的 RBAC：能创建 Pod 的用户可以引用命名空间内已有的 `imagePullSecrets`，RBAC 管不住这个字段，需要准入策略限制。
 
 一个容易混的点：**镜像拉取由节点上的 kubelet 发起，不是 Pod 的出网流量**，所以 Pod 的 NetworkPolicy 管不到拉镜像；要限制节点能访问哪些仓库，得在节点出网或仓库侧做控制。
 
@@ -2594,6 +2597,8 @@ kubectl get pods -A -o json | jq -r '.items[] | .metadata.namespace as $ns | .me
 ---
 
 延伸阅读：[Docker 与 K8s 暴露面](https://www.souljian.cn/p/docker-k8s-exposure-2375-10250/) · [CI/CD 供应链](https://www.souljian.cn/p/cicd-supply-chain-attack-path/) · [容器逃逸五条路](https://www.souljian.cn/p/container-escape-five-paths/)
+
+> 2026-12-20 实测（Ubuntu 26.04 + Docker 29.7.2 + registry:2）：BuildKit secret 不进 history、运行期 `/run/secrets` 不存在；RepoDigests 本地 build 后即有值；同 tag 重推 digest 改变；未配认证的 registry `/v2/` 返回 200。cosign 签名与集群 RBAC 未在本轮实测。
 
 ## 外部核验
 
@@ -2742,7 +2747,7 @@ Get-NetTCPConnection -State Established | Select-Object RemoteAddress, RemotePor
 
 ## 八、局限与边界
 
-- 本清单按 Microsoft Learn、MITRE ATT&CK、CISA 指南与站内已发布的银狐文章整理（2026-12-20 核对）；银狐的具体样本特征来自站内引用的 CNCERT 与瑞星报告。**本次没有用新样本复跑**，同类家族的行为会变，以现场样本为准。
+- 本清单按 Microsoft Learn、MITRE ATT&CK、CISA 指南与站内已发布的银狐文章整理（2026-12-20 核对）；银狐的具体样本特征来自站内引用的 CNCERT 与瑞星报告。**本次没有用新样本复跑**；清单的行为基线主要来自银狐这一类样本，其他远控家族（RMM 滥用、不同落点）未必一致，以现场样本为准。另：要看其他用户进程的 `CommandLine`/`ExecutablePath` 通常需要管理员会话的 PowerShell。
 - 命令使用 Windows 自带 PowerShell 的 cmdlet；不同 Windows 版本的模块可能存在差异，跑不通时先用 `Get-Command <cmdlet>` 确认本机有没有这个命令。
 - 排查会接触用户文件与个人数据；导出、禁用或删除自启项属于变更。按授权与流程执行；范围大的事件交给应急团队，不要单人在生产机上“清着看”。
 
@@ -3143,7 +3148,7 @@ reg query "HKLM\SYSTEM\CurrentControlSet\Services\W32Time\TimeProviders" /s
 
 ## 常见问题
 ### 注册表持久化只查 Run 键够吗？
-不够。Run/RunOnce 只是十个常见位置之一，还要看 Winlogon、IFEO、Services、AppInit_DLLs、LSA 的 Security Packages、Active Setup、BootExecute、COM Hijacking 与 Time Providers；每处都要分别查 HKLM 与 HKCU，64 位系统还要查 32 位视图。
+不够。Run/RunOnce 只是十个常见位置之一，还要看 Winlogon、IFEO、Services、AppInit_DLLs、LSA 的 Security Packages、Active Setup、BootExecute、COM Hijacking 与 Time Providers；多数在 HKLM，但 Winlogon、Run/RunOnce、IFEO、COM 还要看 HKCU（Services、LSA Security Packages、BootExecute、Time Providers、Active Setup 通常只有 HKLM 项）；64 位系统还要查 32 位视图。
 ### 为什么 reg query 看不到 32 位程序写的 Run 项？
 因为 WOW64 把 32 位与 64 位的注册表逻辑视图分开了，32 位程序写的 HKLM 下 Software 键会落到 Wow6432Node 下。查的时候用 reg query 的 /reg:32 或 /reg:64 参数分别看，或者直接查对应的 Wow6432Node 路径。
 ### 离线镜像里的 SYSTEM hive 为什么没有 CurrentControlSet？
