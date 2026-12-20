@@ -8290,7 +8290,7 @@ docker run -p 8084:80 ...
 - URL: https://www.souljian.cn/p/regexp-grep-syntax-basics/
 - 分类: 工具类
 - 标签: 正则表达式、regex、grep、文本处理
-- 发布: 2026-11-28 / 更新: 2026-12-03
+- 发布: 2026-11-28 / 更新: 2026-12-20
 - 摘要: grep 正则的常用语法与五个可直接抄的模式，附 macOS BSD grep 与 Ubuntu GNU grep 的实测差异。
 
 
@@ -8517,6 +8517,13 @@ $ echo 'abc123' | grep -oE '\d+'
 - **「写得越长越专业」**：越短越稳。一个几十组的大正则，出问题时没人敢改。
 
 延伸阅读：[日志分析入门：access.log 找攻击痕迹](https://www.souljian.cn/p/access-log-attack-trace-analysis/) · [ELK 日志平台搭建](https://www.souljian.cn/p/elk-log-platform-setup/) · [Wireshark 用法与过滤语法速查](https://www.souljian.cn/p/wireshark-filter-syntax/)
+
+## 外部核验
+
+- grep(1) 手册页（`-E` / `-P` 与正则语法）：[man7.org](https://man7.org/linux/man-pages/man1/grep.1.html)
+- PCRE2 语法（`\d`、断言等 PCRE 写法）：[pcre.org](https://www.pcre.org/current/doc/html/pcre2syntax.html)
+- POSIX 基础定义 · 第 9 章 正则表达式：[pubs.opengroup.org](https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap09.html)
+- FreeBSD grep(1) 手册页：[man.freebsd.org](https://man.freebsd.org/cgi/man.cgi?query=grep&sektion=1)
 
 
 ----
@@ -17652,12 +17659,13 @@ EDR 的用法可以总结成一句话：**看到告警先追进程树，看到�
 - URL: https://www.souljian.cn/p/fastjson-deserialization-rce/
 - 分类: 漏洞
 - 标签: Fastjson、反序列化、RCE、JNDI、安全测试
-- 发布: 2026-08-29 / 更新: 2026-11-28
+- 发布: 2026-08-29 / 更新: 2026-12-20
 - 摘要: Fastjson 哪些版本能打、AutoType 绕过怎么分段、最小 DNSLog 验证怎么写、不出网怎么办、1.2.83 之后怎么修。
 
 
 **只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。**
 
+**一句话结论**：Fastjson 1.x 能不能被打先看版本与 AutoType（≤1.2.24 默认开启，1.2.25–1.2.80 各有绕过，≥1.2.83 或开 safeMode 后老路子基本不通）；验证先用 `Inet4Address` 做一次 DNS 回显，判断看监听端有没有收到连接而不是 HTTP 状态码；修复底线是升到 1.2.83 以上或开 safeMode。
 
 ## 第一屏：版本对不上就别打
 
@@ -17742,6 +17750,23 @@ $ xxd hit.bin
 
 延伸阅读：[用友 NC 常见入口](https://www.souljian.cn/p/yonyou-nc-bsh-rce-file-read/) · [WebLogic-CVE-2020-14](https://www.souljian.cn/p/weblogic-cve-2020-14882-rce/) · [Nacos 未授权](https://www.souljian.cn/p/nacos-unauthorized-exploitation/) · [Log4j2 复现](https://www.souljian.cn/p/log4j2-rce-reproduction-mitigation/)
 
+## 外部核验
+
+- Fastjson 仓库（版本与发布记录）：[github.com/alibaba/fastjson](https://github.com/alibaba/fastjson)
+- Fastjson 1.2.83 发布页：[github.com](https://github.com/alibaba/fastjson/releases/tag/1.2.83)
+- Fastjson Wiki（safeMode 等配置说明）：[github.com](https://github.com/alibaba/fastjson/wiki/)
+- NVD · CVE-2022-25845（AutoType 绕过，1.2.83 之前）：[nvd.nist.gov](https://nvd.nist.gov/vuln/detail/CVE-2022-25845)
+
+
+## 常见问题
+### 怎么判断目标用的是不是 Fastjson？
+随便发一个畸形 JSON，报错里出现 com.alibaba.fastjson.JSONException 就是 Fastjson；Jackson 的报错是 UnrecognizedPropertyException，长得不一样。
+### Fastjson 反序列化验证为什么 HTTP 500 也可能算打中？
+判断看监听端有没有收到连接，不是看返回码。payload 触发了 JNDI 查询，目标连不到 LDAP 服务也会抛异常返 500；实测用 nc 监听 1389 能收到 14 字节的 LDAP BindRequest BER 编码，就证明反序列化发生了。
+### 根节点 @type 被拦、报 type not match 怎么办？
+同一 payload 放在根节点会被框架先拦下，把 @type 塞进业务字段里再试；如果 DNS 都没回，先确认是不是 Fastjson，以及入口是不是被包了一层。
+### Fastjson 升到 1.2.83 之后还要做什么？
+升版本是底线不是终点：不需要 AutoType 就彻底关掉，并加 safeMode（ParserConfig.getGlobalInstance().setSafeMode(true)，或在 fastjson.properties 里写 fastjson.parser.safeMode=true）；长期方案是换 Jackson + 白名单 DTO。
 
 ----
 <!-- article: https://www.souljian.cn/p/ffuf-directory-bruteforce/ -->
@@ -19444,11 +19469,13 @@ JWT 适合「无状态、跨服务」的场景，代价是**无法即时吊销**
 - URL: https://www.souljian.cn/p/kali-change-mirror-source/
 - 分类: linux
 - 标签: Kali、换源、apt、Linux
-- 发布: 2026-08-29 / 更新: 2026-11-29
+- 发布: 2026-08-29 / 更新: 2026-12-20
 - 摘要: Kali 换源的正确写法（新版 deb822 格式与老 sources.list 两套）、国内可用镜像、换完 apt update 报错的四类原因与修法。
 
 
 **文中命令仅用于自有环境或已获授权的系统，请勿用于非法用途。**
+
+**一句话结论**：Kali 换国内源先备份，再只保留一套格式——Kali 2024+ 用 `/etc/apt/sources.list.d/kali.sources` 的 deb822 写法，老版本才用 `sources.list`；2024 年之后 `apt-key` 已被移除，密钥用 `trusted.gpg.d/` 下的 `.asc` 文件；换完 `apt update` 看下载域名、速度和结尾三处判断是否生效，报错按 404、NO_PUBKEY、Hash Sum mismatch、无法定位软件包四类修。
 
 ## 换之前先备份
 
@@ -19539,6 +19566,14 @@ Signed-By: /usr/share/keyrings/kali-archive-keyring.gpg
 **换源后不要立刻 `apt upgrade`**。Kali rolling 的包更新很激进，一次 upgrade 可能拉下几百个包并替换内核。先 `apt update`，看清要动什么，再决定。
 
 延伸阅读：[Kali 密钥环过期怎么办](https://www.souljian.cn/p/kali-keyring-expired-fix/) · [scp 用法与参数速查](https://www.souljian.cn/p/scp-command-usage/) · [Linux 服务器加固清单](https://www.souljian.cn/p/linux-server-hardening-checklist/) · [Prometheus + Grafana](https://www.souljian.cn/p/prometheus-grafana-monitoring-setup/)
+
+## 外部核验
+
+- Kali 官方文档 · apt sources（deb822 写法与密钥）：[kali.org](https://www.kali.org/docs/general-use/kali-apt-sources/)
+- Debian Wiki · SourcesList（deb822 格式）：[wiki.debian.org](https://wiki.debian.org/SourcesList)
+- Debian 手册页 · sources.list(5)：[manpages.debian.org](https://manpages.debian.org/bookworm/apt/sources.list.5.en.html)
+- 中科大镜像帮助 · Kali Linux：[mirrors.ustc.edu.cn](https://mirrors.ustc.edu.cn/help/kali.html)
+- 清华 TUNA · Kali 镜像：[mirrors.tuna.tsinghua.edu.cn](https://mirrors.tuna.tsinghua.edu.cn/kali/)
 
 
 ## 常见问题
@@ -29176,11 +29211,13 @@ written-by-unserialize
 - URL: https://www.souljian.cn/p/firewall-ngfw-special-topic/
 - 分类: 安全服务
 - 标签: 防火墙、下一代防火墙、NGFW、ACL、NAT、安全服务
-- 发布: 2026-08-29 / 更新: 2026-11-28
+- 发布: 2026-08-29 / 更新: 2026-12-20
 - 摘要: 从包过滤到 NGFW 的演进、ACL 顺序陷阱与影子规则、四类 NAT 踩坑、策略审计方法与设备命令对照。
 
 
 **文中命令仅用于自有环境或已获授权的系统，请勿用于非法用途。**
+
+**一句话结论**：防火墙审计的核心是先找出会吃掉拒绝规则的宽规则、命中数为 0 的僵尸规则，并把 DNAT 映射当攻击面清单定期复核，再看默认动作是不是拒绝；NGFW 模块再多，也替代不了这三件事。
 
 防火墙审计做下来，八成的问题不是"策略写得不够严"，而是**临时放通的规则从来没回收**。一条两年前的 `any-any`，能把整台设备的策略体系废掉。
 
@@ -29292,14 +29329,6 @@ nft list ruleset
 3. **SNAT 后不做日志关联**。溯源时发现日志里全是防火墙的转换地址。
 4. **策略迁移时按顺序照抄**。换设备时顺序一变，语义全变。
 5. **双机热备不做策略同步校验**。主备策略不一致，切换瞬间放通了不该放的东西。
-
-## 常见问题
-
-**防火墙能不能替代 WAF？**
-不能。防火墙的应用识别看得到 HTTP，但看不懂"这个请求是不是 SQL 注入"。WAF 的规则库和语义分析是独立能力。对外 Web 建议两者都有：防火墙管访问控制，WAF 管七层攻击。
-
-**策略越严越好吗？**
-不是。过严的策略会导致运维绕过——直接在 DMZ 开直连、或者申请一条大宽规则"一次搞定"。策略体系的目标是可维护，不是极限收紧。
 
 ## 小结
 
@@ -29428,7 +29457,20 @@ ls -l /etc/iptables/ 2>/dev/null; systemctl status netfilter-persistent 2>/dev/n
 ## 外部核验
 
 - iptables 手册页：[man7.org](https://man7.org/linux/man-pages/man8/iptables.8.html)
+- NIST SP 800-41 Rev. 1 · Guidelines on Firewalls and Firewall Policy：[csrc.nist.gov](https://csrc.nist.gov/pubs/sp/800/41/r1/final)
+- RFC 3022 · Traditional IP Network Address Translator：[rfc-editor.org](https://www.rfc-editor.org/rfc/rfc3022.html)
+- nftables Wiki：[wiki.nftables.org](https://wiki.nftables.org/wiki-nftables/index.php/Main_Page)
 
+
+## 常见问题
+### 防火墙能不能替代 WAF？
+不能。防火墙的应用识别看得到 HTTP，但看不懂“这个请求是不是 SQL 注入”。WAF 的规则库和语义分析是独立能力。对外 Web 建议两者都有：防火墙管访问控制，WAF 管七层攻击。
+### 策略越严越好吗？
+不是。过严的策略会导致运维绕过——直接在 DMZ 开直连、或者申请一条大宽规则“一次搞定”。策略体系的目标是可维护，不是极限收紧。
+### 防火墙审计先看哪三个动作？
+找出会吃掉其它规则的宽规则、砍掉没有命中的僵尸规则、把 DNAT 列表当成攻击面清单定期复核。
+### iptables 排查里，nc 退出码 1 和 124 有什么区别？
+1 是 connection refused（没有进程监听），124 是超时（被 DROP 丢弃）；这两个退出码混淆，是防火墙排查最常见的误判。
 
 ----
 <!-- article: https://www.souljian.cn/p/red-blue-exercise-experience/ -->
@@ -30173,13 +30215,13 @@ $ curl "http://127.0.0.1:8100/ping?host=127.0.0.1%3Bid"   → 同样回显 uid=5
 - URL: https://www.souljian.cn/p/path-traversal-exploitation/
 - 分类: 漏洞
 - 标签: 目录穿越、路径遍历、Web漏洞、防御
-- 发布: 2026-08-29 / 更新: 2026-11-28
+- 发布: 2026-08-29 / 更新: 2026-12-20
 - 摘要: 目录穿越漏洞：为什么一个 ../ 就能读到系统文件、五种编码绕过、常见入口在哪，以及用 realpath 校验的正确写法。
 
 
 **只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。**
 
-
+**一句话结论**：目录穿越是程序拿用户输入拼文件路径、没把结果限制在目标目录内（`../`、编码变形、绝对路径都算），能读系统文件，Apache 2.4.49 这类场景经 `cgi-bin` 还能执行命令；修法是只接受 ID 由服务端映射路径，并在 `realpath` 规范化后校验仍落在 baseDir 之内。
 
 ## 本质
 
@@ -30295,6 +30337,9 @@ $ curl -o /dev/null -w "%{http_code}\n" 'http://127.0.0.1:8080/cgi-bin/'
 
 - CVE-2021-41773 的受影响版本与修复版本：[NVD 详情页](https://nvd.nist.gov/vuln/detail/CVE-2021-41773)
 - CVE-2021-42013 的受影响版本与修复版本：[NVD 详情页](https://nvd.nist.gov/vuln/detail/CVE-2021-42013)
+- OWASP · Path Traversal：[owasp.org](https://community.owasp.org/attacks/Path_Traversal)
+- CWE-22 · Improper Limitation of a Pathname to a Restricted Directory：[cwe.mitre.org](https://cwe.mitre.org/data/definitions/22.html)
+- Apache HTTP Server 2.4 漏洞列表（2.4.49 / 2.4.50 修复）：[httpd.apache.org](https://httpd.apache.org/security/vulnerabilities_24.html)
 
 
 ## 常见问题
