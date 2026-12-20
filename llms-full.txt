@@ -45,7 +45,7 @@ curl -k -sS -m 5 -w '\n[HTTP %{http_code}]\n' https://TARGET:2379/version
 按响应码分类：
 
 - `200` + `etcdserver`：端口对，服务在，认证状态还要继续测。
-- `400` + `{"error":"etcdserver: user name is empty"}`：etcd 开了 auth，这是正常基线。
+- `400` + `{"error":"etcdserver: user name is empty"}`：这是 `/v3/kv/range` 在开了 auth 时的返回（不是 `/version` 的），属于正常基线。
 - `000` 或连接被拒：2379 没监听，或只绑了 `127.0.0.1`。
 - `404 page not found`：路径不对，也可能是前置代理；先别下结论。
 - TLS 握手失败：开了客户端证书校验，问题在 curl 层，不在 HTTP 层。
@@ -97,7 +97,7 @@ curl -sS -X POST http://TARGET:2379/v3/kv/range \
 [HTTP 400]
 ```
 
-也就是说，200 的 `/version` 与 400 的 `range` 同时存在。判断有没有未授权，只看第五条那种 `range` 的返回，不看 `/version`。
+也就是说，200 的 `/version` 与 400 的 `range` 同时存在。判断有没有未授权，只看 `/v3/kv/range` 的返回，不看 `/version`。
 
 ## 三、最小验证：只数 key，不读 value
 
@@ -141,29 +141,29 @@ curl -sS -X POST http://TARGET:2379/v3/kv/range \
 
 两个必须写进报告的前提：
 
-- 解出来开头有 `k8s:enc:` 前缀，说明集群开了 EncryptionConfiguration 静态加密，没有 KMS 密钥读不出明文，风险要降级描述。
-- 解出来是 `secret`、`data` 这类字段名加 base64，才是未加密的 Secret。精确解析 protobuf 需要 `protoc --decode_raw`，很多生产机没装 protobuf 工具，这条需实测确认后再写进步骤。
+- 解出来开头有 `k8s:enc:` 前缀，说明集群开了 EncryptionConfiguration 静态加密；拿不到 EncryptionConfiguration 里的密钥（本地 key 文件或 KMS）时读不出明文，风险要降级描述。
+- 解出来能看到 `secret`、`data` 这类字段名和可读值，才是未加密的 Secret。精确解析 protobuf 需要 `protoc --decode_raw`，很多生产机没装 protobuf 工具，这条需实测确认后再写进步骤。
 
 写权限也要测，但只测"能不能写"，别改已有对象。实测同一条匿名请求：
 
 ```bash
 curl -sS -w '[HTTP %{http_code}]\n' -X POST http://TARGET:2379/v3/kv/put \
   -H 'Content-Type: application/json' \
-  -d '{"key":"L3JlZ2lzdHJ5L3NlY3JldHMvZGVmYXVsdC9kZWNoZWNr","value":"eA=="}'
+  -d '{"key":"L2V0Y2Qtd3JpdGUtdGVzdA==","value":"eA=="}'
 ```
 
-返回 `[HTTP 200]`，再用 `etcdctl get` 确认写进去了，最后把这把测试键删掉。能读能写意味着可以篡改 ConfigMap 和 Secret 影响业务，这个结论比"泄露配置"重得多，但验证动作必须停在"写一条自己造的键"。
+返回 `[HTTP 200]`，再用 `etcdctl get` 确认写进去了，最后把这把测试键删掉。测试键故意放在 `/registry` 之外：API Server 会把 `/registry` 前缀下的条目当对象解码，一条坏数据可能让它列不出 Secret，别拿 `/registry/...` 下的键做写入测试。能读能写意味着可以篡改 ConfigMap 和 Secret 影响业务，这个结论比"泄露配置"重得多，但验证动作必须停在"写一条自己造的键"。
 
 授权边界和报告写法参考[一次完整授权渗透测试流程](https://www.souljian.cn/p/authorized-pentest-workflow/)。如果同一台机器上 6443 也开着，两件事要分开测：[K8s API Server 6443 未授权](https://www.souljian.cn/p/k8s-apiserver-6443-unauthorized/) 讲的是 RBAC，2379 讲的是 etcd 自己的 auth，两套认证互不相干。
 
 ## 四、修复与自查
 
-etcd 的暴露面基本只有一个来源：`--listen-client-urls` 写成了 `0.0.0.0`。
+etcd 的暴露通常要两个条件同时成立：监听地址开到了非本机（`--listen-client-urls` 写成 `0.0.0.0` 或内网 IP），并且没有开 auth 与客户端证书校验。
 
 kubeadm 的 stacked etcd 默认只监听本机，先看这一行：
 
 ```bash
-sudo grep -n 'listen-client-urls\|advertise-client-urls\|client-cert-auth\|encryption-provider-config' \
+sudo grep -n 'listen-client-urls\|advertise-client-urls\|client-cert-auth' \
   /etc/kubernetes/manifests/etcd.yaml
 ```
 
@@ -177,7 +177,7 @@ ss -lntp | grep -E '2379|2380'
 
 1. 监听地址收回到 `127.0.0.1`（stacked）或只监听控制面内网网段；云上用安全组把 2379 限制到控制面与备份机。
 2. 开 TLS 并要求客户端证书：`--cert-file`、`--key-file`、`--client-cert-auth=true`、`--trusted-ca-file`。只开 auth 不开 TLS，凭据在网络上是明文的。
-3. 开静态加密：`--encryption-provider-config`，否则拿到 etcd 目录或快照就等于拿到全部 Secret 明文。
+3. 在 kube-apiserver 上开静态加密：`--encryption-provider-config`（这是 API Server 的参数，不在 etcd 清单里），否则拿到 etcd 目录或快照就等于拿到全部 Secret 明文。
 
 2380 是 peer 口，比 2379 更危险：`member add` 能把一个假成员塞进集群，进而影响 raft。它同样只能对控制面开放，不能因为"2379 已经收了"就默认 2380 也安全。
 
@@ -366,7 +366,7 @@ kubectl auth can-i create pods --as=system:serviceaccount:NS:SA
 kubectl auth can-i create pods/exec --as=system:serviceaccount:NS:SA
 ```
 
-有 `create pods` 就够起一个挂 `hostPath: /` 的 Pod，读到节点上的 `/etc/kubernetes/admin.conf`（kubeadm 集群默认位置），从此就是集群管理员。具体挂载与逃逸手法见[容器逃逸五条路](https://www.souljian.cn/p/container-escape-five-paths/)，这篇不重复。
+准入不拦（比如命名空间没开 Pod Security、也没有 webhook 限制）时，有 `create pods` 就能起一个挂 `hostPath: /` 的 Pod，读到节点上的 `/etc/kubernetes/admin.conf`（kubeadm 集群默认位置），从此就是集群管理员。具体挂载与逃逸手法见[容器逃逸五条路](https://www.souljian.cn/p/container-escape-five-paths/)，这篇不重复。
 
 这条只做权限判定，不做落地：`auth can-i create pods` 返回 `yes` 就是证据，起 Pod 挂宿主目录已经越过了多数授权书的边界。
 
@@ -404,7 +404,7 @@ kubectl get sa -A -o json | jq -r '.items[] | select(.automountServiceAccountTok
 1. **默认 SA 不绑任何写权限。** 业务需要 API 访问时，建专用 SA，用 Role + RoleBinding 限到具体命名空间和 `resourceNames`，不要复用 `default`。
 2. **不给 SA 绑 cluster-admin。** 确需集群级操作时用短期凭据或人工审批，长期绑定一律回收。
 3. **按需关闭自动挂载。** 不需要访问 API 的工作负载，在 Pod 模板或 SA 上设 `automountServiceAccountToken: false`。
-4. **开审计日志。** 没有 `--audit-policy-file`，事后只能看到"谁调了 API"，看不到"动了哪个对象"：
+4. **开审计日志。** 没有 `--audit-policy-file`，就没有按对象记录的 API 审计，事后想还原"谁动了哪个对象"基本只能靠旁证：
 
 ```bash
 kubectl -n kube-system get pod -l component=kube-apiserver -o yaml \
@@ -491,10 +491,10 @@ kubectl get nodes -o jsonpath='{range .items[*]}{.status.addresses[?(@.type=="In
 还要看旧的 10255 只读口是否被打开：
 
 ```bash
-curl -k -sS -o /dev/null -w '10255 %{http_code}\n' --max-time 5 https://NODE:10255/pods
+curl -sS -o /dev/null -w '10255 %{http_code}\n' --max-time 5 http://NODE:10255/pods
 ```
 
-10255 返回 200 说明节点还开着只读端口，能直接列 Pod；返回连接拒绝或超时说明没开。它不提供 exec，但同样是信息泄露，别只盯 10250。
+10255 是明文 HTTP 的只读口，返回 200 说明节点还开着它，能直接列 Pod；返回连接拒绝或超时说明没开。它不提供 exec，但同样是信息泄露，别只盯 10250。
 
 ## 二、匿名可读时，/pods 能拿到什么
 
