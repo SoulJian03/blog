@@ -6996,11 +6996,13 @@ CNCERT 在 2026 年 11 月的「金钩（G03）」报告里写得很具体：仿
 - URL: https://www.souljian.cn/p/php-unserialize-pop-chain/
 - 分类: 漏洞
 - 标签: PHP、反序列化、POP链、魔术方法、phar
-- 发布: 2026-11-29 / 更新: 2026-11-29
+- 发布: 2026-11-29 / 更新: 2026-12-20
 - 摘要: 七个魔术方法的触发时机、POP 链的三段结构、手改序列化串的两个细节，以及 phar 这条不需要 unserialize 的入口。
 
 
 **只对自有靶场或已获书面授权的目标使用，请勿用于非法用途。**
+
+**一句话结论**：PHP 反序列化利用不靠注入代码，而是改对象属性，让 `__destruct`、`__wakeup` 这类自动触发的魔术方法（入口）经属性跳板一路调到 `system`、`file_put_contents` 等 sink；只读文件函数碰到 `phar://` 也会触发反序列化。防御上外部数据别用 `unserialize`，必须用时传 `allowed_classes` 白名单。
 
 ## 七个魔术方法，什么时候会被自动调用
 
@@ -7183,6 +7185,21 @@ filesize($_GET['f']);
 
 **第 2 行成本几乎为零，是最实用的缓解**——**白名单之外的类不会被实例化，`__destruct` 就不会触发。**
 
+## 外部核验
+
+- PHP 手册 · `unserialize`（含 `allowed_classes` 说明）：[php.net](https://www.php.net/manual/en/function.unserialize.php)
+- PHP 手册 · 魔术方法：[php.net](https://www.php.net/manual/en/language.oop5.magic.php)
+- OWASP · PHP Object Injection：[owasp.org](https://community.owasp.org/vulnerabilities/PHP_Object_Injection)
+- phpggc（文中提到的已知链库）：[github.com/ambionics/phpggc](https://github.com/ambionics/phpggc)
+
+
+## 常见问题
+### PHP 反序列化没有注入代码，为什么还能执行命令？
+POP 链只改对象属性，不注入代码：__destruct、__wakeup 这类魔术方法会在对象销毁或 unserialize 还原时自动触发，把属性指向的对象一路调到 system、eval、file_put_contents 等 sink。入口、跳板、sink 三者缺一不可。
+### 功能里没有 unserialize，只读文件也会触发反序列化吗？
+会，只要路径能传 phar://。file_exists、filesize、getimagesize 这类文件操作会触发 phar metadata 反序列化；前置是能上传 phar 文件，PHP 8 之后自动反序列化收紧，老链成功率明显下降。
+### 手改 PHP 序列化串最容易错在哪？
+私有和受保护属性名带 NUL 前缀：protected 在属性名前加 NUL、星号、NUL，private 加 NUL、类名、NUL；长度按字节算，少算一位反序列化直接失败。另外，把属性数量改小让 __wakeup 跳过的老绕过，在 PHP 7.4 之后基本失效。
 
 ----
 <!-- article: https://www.souljian.cn/p/php-file-inclusion-filter-chain/ -->
@@ -10803,11 +10820,13 @@ curl -H "Host: 你的域名" http://<WAF_IP>:<监听端口>
 - URL: https://www.souljian.cn/p/mumu-emulator-burp-system-cert/
 - 分类: 工具类
 - 标签: Burp Suite、MuMu 模拟器、APP抓包、系统证书、小程序抓包
-- 发布: 2026-11-28 / 更新: 2026-11-28
+- 发布: 2026-11-28 / 更新: 2026-12-20
 - 摘要: MuMu 12 配 Burp 抓 APP：开 root、导出 CA 转 PEM 算 hash、push 到系统证书目录、设代理，以及抓不到时怎么查。
 
 
 **适用范围**：本文操作只对自有应用、自有小程序，或持有书面授权的目标成立；边界见文末。不属于这三类的，后面八个步骤一步都不要照着做。
+
+**一句话结论**：MuMu 12 抓 APP/小程序 HTTPS 的核心是让 Android 系统信任 Burp 的 CA——开可写系统盘和 root，把导出的 CA 转成 PEM、按 `openssl x509 -subject_hash_old` 的结果命名成 `<hash>.0` 放进 `/system/etc/security/cacerts/`，再把模拟器代理指向电脑 IP:8080；微信自身的 MMtls 通道，证书装了也看不到。
 
 ## 版本前提
 
@@ -10967,6 +10986,16 @@ adb shell settings put global http_proxy 192.168.1.20:8080
 
 - Burp Suite 官方文档：[portswigger.net](https://portswigger.net/burp/documentation)
 
+
+## 常见问题
+### MuMu 模拟器抓包为什么要把证书装进系统证书区？
+Android 7 之后应用默认只信任系统证书、不信任用户证书，证书不进系统区就抓不到应用的 HTTPS。本文用 MuMu 12（Android 12 引擎），系统证书目录是 /system/etc/security/cacerts。
+### 证书推进去了，Burp 里只有 CONNECT 没有明文，怎么查？
+先确认模拟器「信任的凭据 → 系统」里出现了 CA、文件权限是 644 且 SELinux 标签是 system_security_cacerts_file，再看 adb shell settings get global http_proxy 是不是电脑 IP:8080；都正常就可能是应用只信自带证书库或做了 pinning——关掉代理应用就恢复，是 pinning 的典型特征。
+### Android 14/15 的 MuMu 新实例，装系统证书为什么还是不生效？
+targetSdk ≥ 34 的应用只读 APEX 里的信任库，还要往 /apex/com.android.conscrypt/cacerts 再放一份；最省事是新建一个 Android 12 实例专门抓包。
+### 微信自己走了什么通道，为什么抓不到？
+微信自身的通信走自研 MMtls 通道，系统证书装了也看不到；能抓到的是小程序容器发出的资源与页面请求，部分小程序的业务接口是明文 HTTP；小程序若启用了「加密网络通道」，请求体仍是密文。
 
 ----
 <!-- article: https://www.souljian.cn/p/ad-acl-delegation-abuse/ -->
@@ -13576,6 +13605,8 @@ CobaltStrike 的价值不在“上线”，在**上线之后能不能稳住、�
 
 <!--more-->
 
+**一句话结论**：Vshell 是国产轻量级 C2/后渗透平台，一套服务端管理多台 Agent 主机；授权环境下的用法是生成正反向 Agent、上线控制，再开隧道与横向，防守方靠异常回连周期、URI/UA 与 JA3 指纹识别。
+
 ## 一、Vshell 定位
 
 Vshell 是国内轻量级 C2/后渗透平台，核心是“一台服务端管理多台主机”，功能覆盖上线、控制、隧道、横向，界面和上手比 CS 轻。
@@ -13716,6 +13747,12 @@ Vshell 让“单点失陷 → 集群控制”变得很轻量。用它会**生成
 ---
 
 延伸阅读：[CobaltStrike 插件、免杀与检](https://www.souljian.cn/p/cobalt-strike-plugins-evasion-detection/) · [MSF 深度实战](https://www.souljian.cn/p/metasploit-modules-payload-post/) · [CobaltStrike 部署与 Bea](https://www.souljian.cn/p/cobalt-strike-deployment-beacon-online/) · [Yakit 用法](https://www.souljian.cn/p/yakit-mitm-web-fuzzer/)
+
+## 外部核验
+
+- MITRE ATT&CK · T1071 Application Layer Protocol：[attack.mitre.org](https://attack.mitre.org/techniques/T1071/)
+- Wireshark · tshark 手册页（文中过滤与字段提取命令）：[wireshark.org](https://www.wireshark.org/docs/man-pages/tshark.html)
+- JA3（TLS 客户端指纹）：[github.com/salesforce/ja3](https://github.com/salesforce/ja3)
 
 
 ## 常见问题
@@ -23778,6 +23815,8 @@ rename-command CONFIG ""          # config 是写文件的核心，必须禁
 
 **文中命令仅用于自有环境或已获授权的系统，请勿用于非法用途。**
 
+**一句话结论**：scp 用 `scp 本地文件 user@主机:/目标目录/` 把文件传到远端，下载把两端对调、传目录加 `-r`；OpenSSH 9.0 起默认改走 SFTP 协议（老设备加 `-O` 回退），大文件或可能中断的传输改用 `rsync -avP`。
+
 ## 怎么用 scp 传文件：上传、下载、传目录怎么选
 
 最常用的写法是 `scp 本地文件 user@主机:/目标目录/`；反向就是下载。按下面这张表选命令：
@@ -23871,7 +23910,10 @@ $ ssh root@101.201.221.73 'sha256sum /tmp/scptest.bin'
 
 ## 外部核验
 
-- OpenBSD ssh 手册页：[man.openbsd.org](https://man.openbsd.org/ssh.1)
+- OpenBSD 手册页 · scp(1)：[man.openbsd.org](https://man.openbsd.org/scp.1)
+- OpenBSD 手册页 · ssh(1)：[man.openbsd.org](https://man.openbsd.org/ssh.1)
+- OpenBSD 手册页 · ssh_config(5)（ProxyJump）：[man.openbsd.org](https://man.openbsd.org/ssh_config.5)
+- OpenSSH 9.0 发布说明（scp 默认改用 SFTP）：[openssh.com](https://www.openssh.com/txt/release-9.0)
 
 
 ## 常见问题
@@ -31681,10 +31723,11 @@ NULL
 - URL: https://www.souljian.cn/p/wechat-miniprogram-traffic-capture/
 - 分类: 工具类
 - 标签: 小程序抓包、微信小程序、Proxifier、wxapkg、移动安全
-- 发布: 2026-08-29 / 更新: 2026-11-28
+- 发布: 2026-08-29 / 更新: 2026-12-20
 - 摘要: 小程序抓包两种做法：PC 微信 + Proxifier、手机端代理；以及小程序包 wxapkg 怎么拿到、为什么抓不到请求。
 
 
+**一句话结论**：微信小程序抓包优先走 PC 微信 + Proxifier（把 `WeChatAppEx.exe` 的流量强制走 Charles/mitmproxy）；手机端要把证书装成系统信任证书（Android 7+ 需 root 装系统区或用模拟器，iOS 装完还要去「证书信任设置」打开）；抓不到请求时按长连接/QUIC、证书固定、服务端渲染排查，必要时解包 wxapkg 看代码。
 
 ## 两条路，先选一条
 
@@ -31742,6 +31785,16 @@ PC 端是首选：微信 PC 版跑小程序，用 Proxifier 把 `WeChatAppEx.exe
 - 小程序真机调试与网络请求查看：[微信官方文档 · 小程序调试](https://developers.weixin.qq.com/miniprogram/dev/devtools/debug.html)
 - 小程序合法域名与 HTTPS 要求：[网络请求](https://developers.weixin.qq.com/miniprogram/dev/framework/ability/network.html)
 
+
+## 常见问题
+### 小程序抓包，PC 端和手机端先做哪个？
+先试 PC 端：微信 PC 版运行小程序，用 Proxifier 把 WeChatAppEx.exe 的流量强制走 Charles/mitmproxy（如 127.0.0.1:8888）；不用碰手机、证书装一次即可。部分小程序只有手机端入口时才走手机端 Wi-Fi 代理。
+### 手机端装了证书还是抓不到小程序的 HTTPS，问题在哪？
+iOS 装完证书必须去“通用 → 关于本机 → 证书信任设置”打开开关；Android 7+ 用户证书不被 App 信任，小程序容器同理，要么 root 装系统证书，要么用模拟器。
+### 小程序抓包只看到 CONNECT 或没有请求，常见原因有哪些？
+小程序用了 WebSocket 或私有长连接、走了 UDP/QUIC、容器层做了证书固定，或者请求在服务端渲染完成。HTTP 代理只截 HTTP(S)，长连接要 tcpdump，pinning 要 hook 或改看代码。
+### wxapkg 小程序包从哪里拿、怎么解？
+Android 在 /data/data/com.tencent.mm/MicroMsg/<hash>/appbrand/pkg/*.wxapkg（需要 root）；PC 微信在 %APPDATA%\Tencent\WeChat\XPlugin\Plugins\WMPFRuntime\<版本>\... 下。拿到后用 wxappUnpacker 或 unveilr 解包，得到 app-service.js。
 
 ----
 <!-- article: https://www.souljian.cn/p/lfi-rfi-file-inclusion/ -->
