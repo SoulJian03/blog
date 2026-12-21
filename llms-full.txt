@@ -3163,7 +3163,7 @@ reg query "HKLM\SYSTEM\CurrentControlSet\Services\W32Time\TimeProviders" /s
 - URL: https://www.souljian.cn/p/etcd-2379-unauthorized-secret-read/
 - 分类: 内网渗透
 - 标签: Kubernetes、云安全、未授权
-- 发布: 2026-12-17 / 更新: 2026-12-20
+- 发布: 2026-12-17 / 更新: 2026-12-21
 - 摘要: 2379 返回 JSON 不等于未授权：etcd 开了认证，/version 和 /health 照样是 200。用 /v3/kv/range 的 count 做判据，先只数 /registry 下的 key，再决定要不要读 value；附 v3.5.17 实测与修复清单。
 
 
@@ -3293,6 +3293,10 @@ curl -sS -X POST http://TARGET:2379/v3/kv/range \
 - 解出来开头有 `k8s:enc:` 前缀，说明集群开了 EncryptionConfiguration 静态加密；拿不到 EncryptionConfiguration 里的密钥（本地 key 文件或 KMS）时读不出明文，风险要降级描述。
 - 解出来能看到 `secret`、`data` 这类字段名和可读值，才是未加密的 Secret。精确解析 protobuf 需要 `protoc --decode_raw`，很多生产机没装 protobuf 工具，这条需实测确认后再写进步骤。
 
+再补一条最容易在报告里写错的边界：`count` 非零只证明能读到 key，不等于能拿到明文。要下结论还得看 `/registry/secrets` 下 value 的前缀——`k8s:enc:` 开头说明是密文（本地 AES-GCM/secretbox 或 KMS 加密），不是 Secret 明文。
+
+静态加密也不是"开一次就全量生效"：它只对开启之后新写入的 Secret 生效，开启前已经存在的 Secret 仍是明文，必须重写一遍才会加密（如 `kubectl get secrets -A -o json | kubectl replace -f -`）；轮换密钥后同理，旧数据要重写才会用上新密钥。所以"集群开了静态加密"和"存量 Secret 全是密文"是两件事，不能互相推断（依据：Kubernetes 官方文档 [Encrypting Confidential Data at Rest](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/#ensure-all-secrets-are-encrypted) 的「Ensure all relevant data are encrypted」与「Rotate a decryption key」两节）。
+
 写权限也要测，但只测"能不能写"，别改已有对象。实测同一条匿名请求：
 
 ```bash
@@ -3326,13 +3330,13 @@ ss -lntp | grep -E '2379|2380'
 
 1. 监听地址收回到 `127.0.0.1`（stacked）或只监听控制面内网网段；云上用安全组把 2379 限制到控制面与备份机。
 2. 开 TLS 并要求客户端证书：`--cert-file`、`--key-file`、`--client-cert-auth=true`、`--trusted-ca-file`。只开 auth 不开 TLS，凭据在网络上是明文的。
-3. 在 kube-apiserver 上开静态加密：`--encryption-provider-config`（这是 API Server 的参数，不在 etcd 清单里），否则拿到 etcd 目录或快照就等于拿到全部 Secret 明文。
+3. 在 kube-apiserver 上开静态加密：`--encryption-provider-config`（这是 API Server 的参数，不在 etcd 清单里），否则拿到 etcd 目录或快照就等于拿到全部 Secret 明文（开启加密前写入、尚未重写的存量 Secret 仍是明文）。
 
 2380 是 peer 口，比 2379 更危险：`member add` 能把一个假成员塞进集群，进而影响 raft。它同样只能对控制面开放，不能因为"2379 已经收了"就默认 2380 也安全。
 
 还有两个常被忽略的点：
 
-- etcd 快照文件（`etcdctl snapshot save` 产物）里同样有 Secret，别放在共享目录、对象存储公共桶或个人网盘里——拿到一份快照，等于拿到一份全量 Secret。
+- etcd 快照/备份是另一条入口（`etcdctl snapshot save` 产物）：能拿到一份快照就相当于拿到全部 Secret。开启静态加密时快照里是密文，但只有把 KMS 密钥与快照分开保管才有意义——两者放在一起，等于没加密。快照别放在共享目录、对象存储公共桶或个人网盘里。
 - 托管集群（EKS、ACK、TKE 等）一般不暴露 2379，扫描不到不代表安全：集群内的 Pod 仍然可能访问到控制面网段，节点侧和网络策略都要查。
 
 改完复测一条就够：
@@ -3372,6 +3376,7 @@ curl -sS -m 5 -o /dev/null -w '%{http_code}\n' -X POST http://TARGET:2379/v3/kv/
 - etcd v3 gRPC gateway（range / put 的请求体与 base64 编码规则）：[etcd.io](https://etcd.io/docs/v3.5/dev-guide/api_grpc_gateway/)
 - etcd 安全配置（auth 与 TLS、client-cert-auth）：[etcd.io](https://etcd.io/docs/v3.5/op-guide/security/)
 - Kubernetes 静态加密 Secret（k8s:enc: 前缀的由来）：[kubernetes.io](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/)
+- Kubernetes 静态加密：重写存量 Secret 与轮换密钥：[kubernetes.io](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/#rotating-a-decryption-key)
 
 
 ## 常见问题
