@@ -2,10 +2,393 @@
 
 > 站点：https://www.souljian.cn
 > 作者：SoulJian
-> 内容：全站 235 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
+> 内容：全站 237 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
 > 引用时请保留每篇的 URL 与作者署名。
 > 使用边界：文中命令仅用于自有环境或已获授权的系统。
 
+
+----
+<!-- article: https://www.souljian.cn/p/aws-access-key-leak-impact-scope/ -->
+# AWS AccessKey 泄露：云账号接管影响范围自查
+
+- URL: https://www.souljian.cn/p/aws-access-key-leak-impact-scope/
+- 分类: 云与容器
+- 标签: 云安全、AKSK、凭据泄露、S3
+- 发布: 2026-12-22 / 更新: 2026-12-22
+- 摘要: AWS AccessKey 泄露后的影响范围自查：用 STS、IAM 凭据报告与 CloudTrail 反查身份和调用，再查 S3 桶策略、ACL 与公共访问设置。
+
+
+**只对自有账号或已获书面授权的 AWS 账号执行以下检查；本文是防御自查视角，不写凭据窃取与利用步骤。**
+
+**一句话结论**：拿到泄露的 AccessKey，先回答三个问题——它属于谁（`sts get-caller-identity` / `sts get-access-key-info`）、最近怎么被用过（CloudTrail 按 AccessKeyId 反查 90 天）、它还能碰到什么（IAM 凭据报告、策略与 S3 公共访问状态）；范围清楚后再停用、删除与轮换，别只删了了事。
+
+适用对象：AWS 账号及 AWS Organizations 成员账号的管理员与应急响应人员；命令按 AWS CLI v2 文档写法给出，引用页面为英文官方文档（2026-12-22 核对）。阿里云口径见站内 [云 AK/SK 泄露：一对密钥能撬开多大范围](https://www.souljian.cn/p/cloud-ak-sk-credential-leak/)，S3 公共桶原理见 [对象存储公共桶](https://www.souljian.cn/p/object-storage-public-bucket/)。
+
+## 一、先定性：这对密钥是谁的
+
+AWS 文档写得很清楚：**谁拿到你的 AccessKey，谁就拥有和你同等程度的资源访问权**。所以第一步不是删，而是把身份和类型记下来。
+
+```bash
+# 当前 CLI 身份：Account / Arn / UserId（不需要额外权限）
+aws sts get-caller-identity
+```
+
+`GetCallerIdentity` 返回调用实体的 Account、Arn、UserId。官方文档说明这一步**不需要权限**，即使被显式拒绝 `sts:GetCallerIdentity`，仍能调用并得到同类信息。用泄露的凭据执行，`Arn` 会直接告诉你是 IAM 用户还是角色会话。
+
+```bash
+# 这把 key 属于哪个账号
+aws sts get-access-key-info --access-key-id <AccessKeyId>
+```
+
+看前缀：文档写明 **`AKIA` 开头的 AccessKey ID 是长期凭据**（IAM 用户或账号 root 用户），**`ASIA` 开头的是 STS 临时凭据**。`GetAccessKeyInfo` 只返回所属账号 ID，**不表示 key 的状态**（可能是 Active、Inactive 或已删除）。如果是 `ASIA`，沿 CloudTrail 里的 STS 事件查是谁申请了临时凭据；文档也提到可在角色信任策略里用 `sts:SourceIdentity` 条件键要求调用方声明身份，方便追到人。
+
+## 二、反查调用：用 CloudTrail 按 AccessKeyId 看 90 天
+
+CloudTrail 在创建账号时即启用；事件历史（Event history）提供**每个 Region 过去 90 天管理事件的不可变记录**（可看、可搜、可下载，查看不额外计费），覆盖控制台、CLI、SDK/API 调用。`LookupEvents` 的 `AccessKeyId` 属性可直接按这把 key 过滤。
+
+```bash
+# 按 AccessKeyId 查（事件历史按 Region 记录，切换 --region 逐个查）
+aws cloudtrail lookup-events --region <Region> \
+  --lookup-attributes AttributeKey=AccessKeyId,AttributeValue=<AccessKeyId> \
+  --max-items 50
+```
+
+读结果先记住四条官方文档里的约束：
+
+- **一次只能用一个属性过滤**（另加时间范围）；返回默认/最多 50 条，需要分页 token 翻页。
+- **限流为每账号每 Region 每秒 2 次**，循环查多个 Region 时要留间隔。
+- 事件历史**只有管理事件**，不含数据事件（例如 S3 对象级访问）、Insights 或网络活动事件。
+- 事件历史搜索**限单个账号、单个 Region**；看不到只能说明「这个 Region 最近 90 天没有对应管理事件记录」，不能证明没事发生。要连续留档，文档建议创建 trail 或事件数据存储。
+
+看返回里的 `eventTime`、`eventName`、`eventSource`、`sourceIPAddress`、`userAgent`、`requestParameters`，对照自己的正常基线；重点标记陌生来源 IP/UA、非常时段，以及账号里没人做过的写操作（建用户、建密钥、改策略、改桶策略等）。
+
+## 三、权限边界：IAM 用户、策略与凭据报告
+
+```bash
+# 凭据报告：全账号用户与 root 的凭据状态（CSV）
+aws iam generate-credential-report
+aws iam get-credential-report --query Content --output text | base64 -d > credential-report.csv
+
+# 这把 key 最近一次使用的时间、服务、区域
+aws iam get-access-key-last-used --access-key-id <AccessKeyId>
+
+# 用户清单与各自的 AccessKey
+aws iam list-users --query 'Users[].UserName' --output text
+aws iam list-access-keys --user-name <UserName>
+
+# 该用户挂了哪些受管策略、内联策略、用户组
+aws iam list-attached-user-policies --user-name <UserName>
+aws iam list-user-policies --user-name <UserName>
+aws iam list-groups-for-user --user-name <UserName>
+```
+
+凭据报告字段对照文档：`user`、`arn`、`user_creation_time`、`password_enabled`、`password_last_used`、`mfa_active`、`access_key_1_active`、`access_key_1_last_rotated`、`access_key_1_last_used_date`、`access_key_1_last_used_region`、`access_key_1_last_used_service`（`access_key_2_*` 同理）。新出现的用户、未开 MFA、两把 Active 密钥、久未轮换或从没用过的 key，都是要追问的点。
+
+`GetAccessKeyLastUsed` 返回最后一次使用的时间、服务与区域。它是「最近一次」的粗粒度信息，完整时间线要和第二节的 CloudTrail 结果交叉验证，别用一条 last-used 代替整段审计。
+
+策略列表只是起点：受管策略、内联策略、用户组都参与授权。拿不准有效权限时，可用 `aws iam simulate-principal-policy` 对具体 IAM 主体模拟动作（只读）。对外共享的资源（S3 桶、角色等）可用 **IAM Access Analyzer 的外部访问分析器**协助识别——文档说它用于发现在组织与账号中与外部实体共享的资源。
+
+## 四、暴露面：S3 桶策略、ACL 与 Block Public Access
+
+如果这对凭据可能触及对象存储，公共暴露面至少核对四类：
+
+```bash
+aws s3api list-buckets --query 'Buckets[].Name' --output text
+aws s3api get-bucket-policy-status --bucket <BucketName>
+aws s3api get-bucket-acl --bucket <BucketName>
+aws s3api get-public-access-block --bucket <BucketName>
+```
+
+- `ListBuckets` 返回调用方拥有的桶（需要 `s3:ListAllMyBuckets`）；文档强烈建议只用分页请求。
+- `GetBucketPolicyStatus` 返回**桶策略是否令桶公开**（`IsPublic`）；需要 `s3:GetBucketPolicyStatus`，目录桶不支持。
+- `GetBucketAcl` 看 ACL 授权；文档说明公开访问可通过 ACL、访问点策略、桶策略等授予。
+- `GetPublicAccessBlock` 只返回桶级配置；S3 文档提醒实际生效的是**组织级、账号级、桶级里最严格的组合**，要看全还得核对账号级设置。
+- S3 Block Public Access 有四个独立设置：`BlockPublicAcls`、`IgnorePublicAcls`、`BlockPublicPolicy`、`RestrictPublicBuckets`；官方建议账号打开全部四项，新桶、访问点和对象默认不开放公共访问。
+
+`GetBucketPolicyStatus` 为 `true`、ACL 给了 AllUsers、Block Public Access 没开全，都是要立即确认的点——再结合对象清单判断里面有没有敏感数据。
+
+## 五、判定表：看到什么算异常
+
+| 检查项 | 命令/数据源 | 异常信号（按自身基线判断） |
+|---|---|---|
+| 身份 | `sts get-caller-identity` | 不是预期账号/用户/角色；泄露方给的凭据是你账号的 role 会话 |
+| 凭据类型 | `sts get-access-key-info` + 前缀 | 泄露的是 `AKIA` 长期密钥且属于高权限用户；`ASIA` 则要追 STS 事件 |
+| 调用历史 | `cloudtrail lookup-events`（AccessKeyId） | 陌生 IP/UA、非常时段；CreateAccessKey、CreateUser、AttachUserPolicy、PutBucketPolicy、StopLogging 等敏感写操作 |
+| 凭据状态 | `iam get-credential-report` | 新建用户、MFA 未启用、长期未轮换的密钥、两把 Active key |
+| 密钥最近使用 | `iam get-access-key-last-used` | 出现本不该有的服务/区域/时间 |
+| 授权范围 | list-attached-* / list-* 策略与组 | 挂着 AdministratorAccess 等高权限策略且非预期 |
+| 对外暴露 | S3 GetBucketPolicyStatus / ACL / Block Public Access / Access Analyzer | 桶策略公开、ACL 含 AllUsers、Block Public Access 未生效 |
+
+## 六、确认之后：停用、删除与加固顺序
+
+1. **先固定证据**：导出 `lookup-events` 结果与关键事件 JSON，保存凭据报告快照；确认前后不要改动审计记录。
+2. **先停用再删除**：`aws iam update-access-key --user-name <UserName> --access-key-id <AccessKeyId> --status Inactive`，观察确认没有业务在用后再 `aws iam delete-access-key --user-name <UserName> --access-key-id <AccessKeyId>`。`UpdateAccessKey` 文档写明它可在 Active 与 Inactive 之间切换，用于密钥轮换工作流。
+3. **发现未授权写操作就扩大排查**：不要只换一把 key 收工；用户、密钥、登录配置、策略、信任策略、桶策略都要复查（流程可参考站内 [应急响应总览](https://www.souljian.cn/p/incident-response-overview/)）。
+4. **加固**：长期密钥尽量换成 IAM 角色与临时凭据；root 不建 AccessKey；必须保留的长期密钥按最小权限与周期轮换；按官方最佳实践给 root 与人类用户启用 MFA（优先防钓鱼的 passkey/安全密钥），定期清理不用的用户、角色、策略与凭据；用 CloudTrail 监控访问密钥使用，并为拒绝访问等事件配置 CloudWatch 告警（access keys 文档的 Monitoring recommendations）。
+5. **清掉历史泄露**：密钥若进过仓库，改代码的同时重写历史并通知协作者重新拉取。
+
+## 七、局限与边界
+
+- 以 2026-12-22 核对的 AWS 官方文档（IAM、STS、S3、CloudTrail 与 CLI 参考）为准；功能与字段会更新，执行前以当前页面为准。
+- 本次没有真实 AWS 账号，**文中命令未在真实账号执行**；命令与参数按 AWS CLI v2 官方参考核对。
+- 事件历史只覆盖 90 天管理事件、按 Region 查询；数据事件、跨账号与组织级视图要用 trail 或事件数据存储。查不到不能证明没发生。
+- 不涉及如何获取、滥用或隐藏凭据；发现未授权活动时按组织应急流程处理，必要时联系 AWS Support。
+
+## 外部核验
+
+- AWS IAM · Secure access keys（同权提醒、AKIA/ASIA、get-access-key-info、SourceIdentity）：[docs.aws.amazon.com](https://docs.aws.amazon.com/IAM/latest/UserGuide/securing_access-keys.html)
+- AWS STS · GetCallerIdentity（返回 Account/Arn/UserId、无需权限）：[docs.aws.amazon.com](https://docs.aws.amazon.com/STS/latest/APIReference/API_GetCallerIdentity.html)
+- AWS CLI · sts get-caller-identity：[docs.aws.amazon.com](https://docs.aws.amazon.com/cli/latest/reference/sts/get-caller-identity.html)
+- AWS CLI · sts get-access-key-info：[docs.aws.amazon.com](https://docs.aws.amazon.com/cli/latest/reference/sts/get-access-key-info.html)
+- AWS CloudTrail · Working with CloudTrail event history（90 天管理事件、按 Region、无费用、限制）：[docs.aws.amazon.com](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/view-cloudtrail-events.html)
+- AWS CloudTrail · LookupEvents API（过滤属性、50 条上限、2 次/秒限流）：[docs.aws.amazon.com](https://docs.aws.amazon.com/awscloudtrail/latest/APIReference/API_LookupEvents.html)
+- AWS CLI · cloudtrail lookup-events：[docs.aws.amazon.com](https://docs.aws.amazon.com/cli/latest/reference/cloudtrail/lookup-events.html)
+- AWS IAM · 凭据报告字段与所需权限：[docs.aws.amazon.com](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_getting-report.html)
+- AWS CLI · iam generate-credential-report：[docs.aws.amazon.com](https://docs.aws.amazon.com/cli/latest/reference/iam/generate-credential-report.html)
+- AWS CLI · iam get-credential-report（Content 为 Base64）：[docs.aws.amazon.com](https://docs.aws.amazon.com/cli/latest/reference/iam/get-credential-report.html)
+- AWS IAM · GetAccessKeyLastUsed API（时间、服务、区域）：[docs.aws.amazon.com](https://docs.aws.amazon.com/IAM/latest/APIReference/API_GetAccessKeyLastUsed.html)
+- AWS CLI · iam get-access-key-last-used：[docs.aws.amazon.com](https://docs.aws.amazon.com/cli/latest/reference/iam/get-access-key-last-used.html)
+- AWS CLI · iam list-users：[docs.aws.amazon.com](https://docs.aws.amazon.com/cli/latest/reference/iam/list-users.html)
+- AWS CLI · iam list-access-keys：[docs.aws.amazon.com](https://docs.aws.amazon.com/cli/latest/reference/iam/list-access-keys.html)
+- AWS CLI · iam list-attached-user-policies：[docs.aws.amazon.com](https://docs.aws.amazon.com/cli/latest/reference/iam/list-attached-user-policies.html)
+- AWS CLI · iam list-user-policies：[docs.aws.amazon.com](https://docs.aws.amazon.com/cli/latest/reference/iam/list-user-policies.html)
+- AWS CLI · iam list-groups-for-user：[docs.aws.amazon.com](https://docs.aws.amazon.com/cli/latest/reference/iam/list-groups-for-user.html)
+- AWS CLI · iam simulate-principal-policy：[docs.aws.amazon.com](https://docs.aws.amazon.com/cli/latest/reference/iam/simulate-principal-policy.html)
+- AWS IAM Access Analyzer（外部访问分析器）：[docs.aws.amazon.com](https://docs.aws.amazon.com/IAM/latest/UserGuide/what-is-access-analyzer.html)
+- AWS S3 · ListBuckets API（需 s3:ListAllMyBuckets、建议分页）：[docs.aws.amazon.com](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListBuckets.html)
+- AWS S3 · GetBucketPolicyStatus API（IsPublic、权限、目录桶不支持）：[docs.aws.amazon.com](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetBucketPolicyStatus.html)
+- AWS S3 · GetBucketAcl API：[docs.aws.amazon.com](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetBucketAcl.html)
+- AWS S3 · Blocking public access（四项设置、默认不公开、取最严格组合）：[docs.aws.amazon.com](https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html)
+- AWS CLI · s3api get-public-access-block（仅桶级配置）：[docs.aws.amazon.com](https://docs.aws.amazon.com/cli/latest/reference/s3api/get-public-access-block.html)
+- AWS CLI · iam update-access-key（Active/Inactive 切换）：[docs.aws.amazon.com](https://docs.aws.amazon.com/cli/latest/reference/iam/update-access-key.html)
+- AWS CLI · iam delete-access-key：[docs.aws.amazon.com](https://docs.aws.amazon.com/cli/latest/reference/iam/delete-access-key.html)
+- AWS IAM · Security best practices（MFA、临时凭据、清理未用、root 保护）：[docs.aws.amazon.com](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html)
+- AWS IAM · Logging IAM and AWS STS API calls with AWS CloudTrail（创建账号即启用、IAM/STS 全部动作记录）：[docs.aws.amazon.com](https://docs.aws.amazon.com/IAM/latest/UserGuide/cloudtrail-integration.html)
+
+
+## 常见问题
+### 发现 AccessKey 泄露，第一件事是直接删掉吗？
+不是。先用 `sts get-caller-identity`、`sts get-access-key-info` 和 CloudTrail 的 AccessKeyId 查询确定身份与调用范围，并导出证据；再用 `iam update-access-key --status Inactive` 停用，观察确认没有业务在用后再删除和轮换。AWS 文档也把密钥状态改为 Inactive 作为密钥轮换流程的一步。
+### CloudTrail 事件历史能查到多久以前的调用？
+默认开启的事件历史保存每个 Region 过去 90 天的管理事件，包含控制台、CLI、SDK/API 调用，查看不计费。它不含数据事件（如对象级访问），一次搜索只限单个账号、单个 Region、一个过滤属性。更久的记录或数据事件要创建 trail 或事件数据存储；超过 90 天的管理事件在事件历史里查不到。
+### AKIA 和 ASIA 开头的 AccessKey 有什么区别？
+按官方文档，AKIA 开头是长期凭据（IAM 用户或 root 用户），ASIA 开头是 AWS STS 生成的临时凭据。查到 ASIA 时要沿 CloudTrail 的 STS 事件追是谁申请的；角色信任策略还可用 sts:SourceIdentity 条件键要求调用方声明身份，便于归因。
+### GetAccessKeyLastUsed 和凭据报告够不够定性？
+不够，它们只是缩小范围：GetAccessKeyLastUsed 只给最后一次使用的时间、服务与区域；凭据报告是当前账号的快照（用户、密钥状态、MFA、最近使用等），不是完整历史。完整调用时间线要结合按 AccessKeyId 的 CloudTrail 查询；没查到也不等于没发生，需要核对 Region、时间窗与是否只记录了管理事件。
+
+----
+<!-- article: https://www.souljian.cn/p/aws-account-takeover-console-login-persistence/ -->
+# AWS 账号接管排查：控制台登录异常与后门持久化
+
+- URL: https://www.souljian.cn/p/aws-account-takeover-console-login-persistence/
+- 分类: 云与容器
+- 标签: 云安全、账号安全、凭据泄露、应急响应
+- 发布: 2026-12-22 / 更新: 2026-12-22
+- 摘要: AWS 账号接管后的排查清单：读 CloudTrail 登录事件与 userIdentity，按 IAM 建用户、建密钥、挂策略、改信任策略与审计日志变更查后门。
+
+
+**只对自有或已获书面授权的 AWS 账号做排查；本文从防御与应急视角梳理排查方法，不写凭据获取与利用步骤。**
+
+**一句话结论**：AWS 账号被接管后，先用 CloudTrail 的 `ConsoleLogin` 事件确认「谁、从哪、有没有过 MFA」，再用 `userIdentity` 判断用的是 root、IAM 用户还是角色会话；接着按 IAM 建用户、建 AccessKey、建登录配置、挂策略、改信任策略，以及 S3 桶策略与审计日志变更逐项查后门，最后停用/删除可疑凭据、撤销会话并从 root 与组织层加固。
+
+适用对象：AWS 账号及 AWS Organizations 成员账号的管理员与应急响应人员；命令按 AWS CLI v2 文档写法给出，引用页面为英文官方文档（2026-12-22 核对）。凭据泄露后的影响范围自查见站内 [云 AK/SK 泄露：一对密钥能撬开多大范围](https://www.souljian.cn/p/cloud-ak-sk-credential-leak/)（阿里云口径），整体响应步骤可参考 [应急响应总览](https://www.souljian.cn/p/incident-response-overview/)。
+
+## 一、先看登录事件：ConsoleLogin 怎么读
+
+CloudTrail 文档说得很明确：它记录对 AWS Management Console、AWS Discussion Forums 与 AWS Support Center 的登录尝试；**所有 IAM 用户、root 用户与联合用户登录事件都会生成 CloudTrail 记录**。先找到这些记录：
+
+```bash
+# 控制台登录事件（ConsoleLogin 记录在哪个 Region 取决于身份与端点，逐区查）
+aws cloudtrail lookup-events --region <Region> \
+  --lookup-attributes AttributeKey=EventName,AttributeValue=ConsoleLogin \
+  --max-items 50
+```
+
+看这几个字段：
+
+- `responseElements.ConsoleLogin`：`Success` 或 `Failure`；失败记录会带 `errorMessage`。
+- `additionalEventData.MFAUsed`：`Yes` 或 `No`——**有没有过 MFA 一眼能看出来**。
+- `userIdentity`：是 root、IAM 用户还是角色会话，下一节细说。
+- `sourceIPAddress` 与 `userAgent`：来源 IP 与客户端描述；`eventTime` 是时间。
+- `eventType` 示例里是 `AwsConsoleSignIn`。
+
+**Region 别漏查**：官方文档写明 ConsoleLogin 记录在哪个 Region 随用户类型与登录端点变化——root 用户会记在 `us-east-1`、`us-east-2` 或 `us-west-2`；IAM 用户走全球端点时，带账号别名 cookie 可能记在 `us-east-2`、`eu-north-1` 或 `ap-southeast-2`，不带别名 cookie 记为 `us-east-1`；走区域端点则记在对应 Region。
+
+## 二、再看 userIdentity：谁、用哪种凭据、有没有 MFA
+
+`userIdentity` 元素给出「哪类 IAM 身份、用的什么凭据」；临时凭据还会说明凭据是怎么拿到的。几个常见形态：
+
+- **IAMUser**：有 `type`、`principalId`、`arn`、`accountId`、`accessKeyId`、`userName`。
+- **AssumedRole**：有 `sessionContext.sessionIssuer`（来源角色的 ARN 与名称）、`sessionContext.attributes.mfaAuthenticated`、`sessionContext.attributes.creationDate`——能看到会话什么时候创建、是否经过 MFA。
+- **Root**：使用账号 root 凭据的请求；设了账号别名时 `userName` 字段是别名。
+- **IdentityCenterUser** 等其他类型按文档解释。
+
+按身份查它最近做了什么：
+
+```bash
+aws cloudtrail lookup-events --region <Region> \
+  --lookup-attributes AttributeKey=Username,AttributeValue=<UserName> \
+  --max-items 50
+```
+
+如果看到角色会话被用作持久化入口，要查清是哪条信任策略允许谁扮演它（见第三节）。
+
+## 三、后门排查：按服务与事件类型逐类看
+
+CloudTrail 与 IAM 的集成文档写明：**所有 IAM 与 AWS STS 动作都会被 CloudTrail 记录**，动作名与 IAM API 参考一致。下面这些 `eventName` 值得逐项查一遍：
+
+| 类别 | 关注的事件（eventName） | 看什么 |
+|---|---|---|
+| 新建身份与登录能力 | `CreateUser`、`CreateLoginProfile`、`UpdateLoginProfile` | 有没有陌生人能登录控制台；登录配置被谁改过 |
+| 密钥 | `CreateAccessKey`、`UpdateAccessKey` | 是否为陌生用户新建了 AccessKey，或把已停用的密钥重新激活 |
+| 权限提升 | `AttachUserPolicy`、`AttachRolePolicy`、`PutUserPolicy`、`CreatePolicyVersion` | 是否给陌生身份挂了管理员级策略，或新增了策略版本 |
+| 角色与信任 | `CreateRole`、`UpdateAssumeRolePolicy` | 新建了谁都能扮演的角色；信任策略被改成允许外部账号或 `*` |
+| 身份联邦 | `CreateSAMLProvider`、`CreateOpenIDConnectProvider` | 是否新增了未知的 SAML/OIDC 身份提供方 |
+| MFA 操纵 | `CreateVirtualMFADevice`、`EnableMFADevice`、`DeactivateMFADevice` | 是否停用了原有 MFA、挂了新的 MFA 设备 |
+| 对象存储 | `PutBucketPolicy`、`PutBucketAcl` | 桶被改成公开，或被授权给未知账号 |
+| 审计自身 | `StopLogging`、`DeleteTrail` | 日志被关停或删除，说明对方想抹痕迹 |
+
+按事件名批量查询（只读）：
+
+```bash
+for e in CreateUser CreateLoginProfile CreateAccessKey AttachUserPolicy AttachRolePolicy \
+         PutUserPolicy UpdateAssumeRolePolicy CreatePolicyVersion \
+         CreateSAMLProvider CreateOpenIDConnectProvider DeactivateMFADevice StopLogging DeleteTrail; do
+  echo "== $e"
+  aws cloudtrail lookup-events --region <Region> --max-items 50 \
+    --lookup-attributes AttributeKey=EventName,AttributeValue=$e \
+    --query 'Events[].[EventTime,EventName,Username]' --output text
+done
+```
+
+再核对当前状态（事件是历史，配置是现状，两边都要看）：
+
+```bash
+# 角色信任策略（返回的 Role 里含 AssumeRolePolicyDocument）
+aws iam get-role --role-name <RoleName>
+
+# 身份提供方清单
+aws iam list-saml-providers
+aws iam list-open-id-connect-providers
+
+# 用户清单与各自的 AccessKey
+aws iam list-users --query 'Users[].UserName' --output text
+aws iam list-access-keys --user-name <UserName>
+```
+
+`UpdateAssumeRolePolicy` 的文档定义得很清楚：它更新的是「授予某个实体权限以扮演该角色的策略」，也就是常说的**角色信任策略**。有人改了它，意味着角色能被谁扮演的边界被改了，这是接管后最常见的持久化点之一。
+
+## 四、交叉验证：凭据报告、密钥最近使用与桶配置
+
+事件是「发生过什么」，凭据状态和资源配置是「现在留下了什么」：
+
+```bash
+# 凭据报告：用户、MFA、密钥 Active 状态与最近使用（CSV，Base64 解码）
+aws iam generate-credential-report
+aws iam get-credential-report --query Content --output text | base64 -d > credential-report.csv
+
+# 这把 AccessKey 最近一次使用的时间、服务、区域
+aws iam get-access-key-last-used --access-key-id <AccessKeyId>
+
+# 桶策略公开状态与 ACL
+aws s3api get-bucket-policy-status --bucket <BucketName>
+aws s3api get-bucket-acl --bucket <BucketName>
+```
+
+凭据报告字段（`mfa_active`、`access_key_1_active`、`access_key_1_last_used_date`、`access_key_1_last_used_region`、`access_key_1_last_used_service` 等）可对照官方文档。看到新建用户、未开 MFA、两把 Active 密钥、明显不该有的最近使用区域或服务，都要和事件历史对上。
+
+补齐几个常用的一步：
+
+```bash
+# 查看账号里有哪些 trail，以及日志投递是否正常
+aws cloudtrail describe-trails
+aws cloudtrail get-trail-status --name <TrailName>
+```
+
+S3 公共访问的判定逻辑（桶策略、ACL、Block Public Access 三项合起来看）见 [对象存储公共桶](https://www.souljian.cn/p/object-storage-public-bucket/)；IAM Access Analyzer 的外部访问分析器可辅助发现与外部实体共享的资源。
+
+## 五、确认后的处置顺序
+
+1. **固定证据**：导出 `lookup-events` 结果与关键事件 JSON、保存凭据报告与 `get-role` 输出快照；在结论清楚前不要改动审计记录。
+2. **停用并删除可疑凭据**：
+   - `aws iam update-access-key --user-name <UserName> --access-key-id <AccessKeyId> --status Inactive`，确认无业务依赖后 `aws iam delete-access-key --user-name <UserName> --access-key-id <AccessKeyId>`；
+   - 删除陌生的登录配置与 IAM 用户（控制台或 IAM API）；
+   - 回滚被改的信任策略、策略版本、S3 桶策略与 ACL；移除未知的身份提供方与 MFA 设备。
+3. **撤销角色会话**：只删凭据不够，已经签发的角色临时会话仍可能有效。官方文档给了用 `aws:TokenIssueTime` 条件拒绝早于某时间点会话的策略写法，按文档给目标角色加策略后即可撤销。
+4. **重置 root 与人类用户凭据**：改 root 密码并确认 MFA 处于自己控制下；对可能受影响的 IAM 用户改密码、重置 MFA；轮换其他可能泄露的密钥。root 只用于必须 root 的任务，日常管理不要用 root（官方 root 用户文档的原话是强烈建议如此）。
+5. **加固**：按 IAM 最佳实践——人类用户优先用联邦与临时凭据、工作负载用 IAM 角色、启用 MFA（文档推荐 passkey/安全密钥这类防钓鱼 MFA）、定期清理不用用户/角色/权限/凭据、用 IAM Access Analyzer 校验公开与跨账号访问；用 CloudTrail 监控并配 CloudWatch 告警。
+6. **持续留档**：事件历史只有 90 天，按官方文档创建 **trail**（控制台创建默认作用于所有 Region，日志送到 S3）或事件数据存储，才能长期保留并支持跨 Region/多属性查询。
+
+## 六、常见误区
+
+- **「事件历史没看到就是没发生」**：只有 90 天、只有管理事件、一次限一个 Region；数据事件或更早的记录要靠 trail/事件数据存储。
+- **「只看来源 IP 就能定性」**：IP 与 UA 可被代理或正常办公环境复用；要结合动作、身份与会话来源一起判断。
+- **「删掉 AccessKey 就完事」**：用户、登录配置、策略版本、信任策略、身份提供方、MFA 设备、桶策略、角色会话都要复查。
+- **「控制台登录失败不用管」**：失败的 `ConsoleLogin` 也是记录（带 `errorMessage`）；短时间大量失败值得追来源与账号。
+- **「root 加个 MFA 就够了」**：root 只做必须 root 的任务；不要给 root 建 AccessKey，日常用 IAM 身份/角色。
+
+## 七、局限与边界
+
+- 依据 2026-12-22 核对的 AWS 官方文档（CloudTrail 登录事件与 userIdentity、事件历史、IAM 最佳实践与 root 用户、IAM/CloudTrail/S3 API 参考、AWS CLI v2 参考）整理；字段与行为可能更新，以当前页面为准。
+- 本次没有真实 AWS 账号，**文中命令未在真实账号执行**；命令与参数按 AWS CLI v2 官方参考核对。
+- CloudTrail 事件历史只覆盖 90 天管理事件、按 Region 查询；不含数据事件、Insights 与网络活动事件，也看不到组织级聚合。查不到不能证明没发生。
+- 不涉及如何获取、滥用或隐藏凭据；发现未授权活动时按组织应急流程处理，必要时联系 AWS Support。
+
+## 外部核验
+
+- AWS CloudTrail · Management Console sign-in events（ConsoleLogin、Success/Failure、MFAUsed、Region 规则）：[docs.aws.amazon.com](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-event-reference-aws-console-sign-in-events.html)
+- AWS CloudTrail · userIdentity element（类型、sessionIssuer、mfaAuthenticated、creationDate）：[docs.aws.amazon.com](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-event-reference-user-identity.html)
+- AWS CloudTrail · Working with CloudTrail event history（90 天、管理事件、按 Region、限制）：[docs.aws.amazon.com](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/view-cloudtrail-events.html)
+- AWS CloudTrail · LookupEvents API（属性过滤、50 条、限流）：[docs.aws.amazon.com](https://docs.aws.amazon.com/awscloudtrail/latest/APIReference/API_LookupEvents.html)
+- AWS CLI · cloudtrail lookup-events：[docs.aws.amazon.com](https://docs.aws.amazon.com/cli/latest/reference/cloudtrail/lookup-events.html)
+- AWS IAM · Logging IAM and AWS STS API calls with AWS CloudTrail（IAM/STS 全部动作记录、trail 默认覆盖所有 Region）：[docs.aws.amazon.com](https://docs.aws.amazon.com/IAM/latest/UserGuide/cloudtrail-integration.html)
+- AWS IAM · UpdateAssumeRolePolicy（角色信任策略）：[docs.aws.amazon.com](https://docs.aws.amazon.com/IAM/latest/APIReference/API_UpdateAssumeRolePolicy.html)
+- AWS IAM · CreateUser：[docs.aws.amazon.com](https://docs.aws.amazon.com/IAM/latest/APIReference/API_CreateUser.html)
+- AWS IAM · CreateLoginProfile（控制台登录配置）：[docs.aws.amazon.com](https://docs.aws.amazon.com/IAM/latest/APIReference/API_CreateLoginProfile.html)
+- AWS IAM · UpdateLoginProfile：[docs.aws.amazon.com](https://docs.aws.amazon.com/IAM/latest/APIReference/API_UpdateLoginProfile.html)
+- AWS IAM · CreateAccessKey：[docs.aws.amazon.com](https://docs.aws.amazon.com/IAM/latest/APIReference/API_CreateAccessKey.html)
+- AWS IAM · AttachUserPolicy（策略挂载）：[docs.aws.amazon.com](https://docs.aws.amazon.com/IAM/latest/APIReference/API_AttachUserPolicy.html)
+- AWS IAM · AttachRolePolicy：[docs.aws.amazon.com](https://docs.aws.amazon.com/IAM/latest/APIReference/API_AttachRolePolicy.html)
+- AWS IAM · PutUserPolicy（内联策略）：[docs.aws.amazon.com](https://docs.aws.amazon.com/IAM/latest/APIReference/API_PutUserPolicy.html)
+- AWS IAM · CreatePolicyVersion：[docs.aws.amazon.com](https://docs.aws.amazon.com/IAM/latest/APIReference/API_CreatePolicyVersion.html)
+- AWS IAM · CreateRole：[docs.aws.amazon.com](https://docs.aws.amazon.com/IAM/latest/APIReference/API_CreateRole.html)
+- AWS IAM · CreateSAMLProvider：[docs.aws.amazon.com](https://docs.aws.amazon.com/IAM/latest/APIReference/API_CreateSAMLProvider.html)
+- AWS IAM · CreateOpenIDConnectProvider：[docs.aws.amazon.com](https://docs.aws.amazon.com/IAM/latest/APIReference/API_CreateOpenIDConnectProvider.html)
+- AWS IAM · DeactivateMFADevice（MFA 操纵）：[docs.aws.amazon.com](https://docs.aws.amazon.com/IAM/latest/APIReference/API_DeactivateMFADevice.html)
+- AWS CloudTrail · StopLogging（审计日志关停）：[docs.aws.amazon.com](https://docs.aws.amazon.com/awscloudtrail/latest/APIReference/API_StopLogging.html)
+- AWS CloudTrail · DeleteTrail（删除跟踪）：[docs.aws.amazon.com](https://docs.aws.amazon.com/awscloudtrail/latest/APIReference/API_DeleteTrail.html)
+- AWS S3 · PutBucketPolicy（桶策略变更）：[docs.aws.amazon.com](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutBucketPolicy.html)
+- AWS S3 · PutBucketAcl（ACL 变更）：[docs.aws.amazon.com](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutBucketAcl.html)
+- AWS S3 · Blocking public access（四项 Block Public Access 设置）：[docs.aws.amazon.com](https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html)
+- AWS IAM · GetAccessKeyLastUsed API：[docs.aws.amazon.com](https://docs.aws.amazon.com/IAM/latest/APIReference/API_GetAccessKeyLastUsed.html)
+- AWS IAM · 凭据报告字段：[docs.aws.amazon.com](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_getting-report.html)
+- AWS IAM · Revoke IAM role temporary security credentials（aws:TokenIssueTime）：[docs.aws.amazon.com](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_revoke-sessions.html)
+- AWS IAM · AWS account root user（root 只做必须 root 的任务）：[docs.aws.amazon.com](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_root-user.html)
+- AWS IAM · Security best practices（MFA、临时凭据、清理未用、Access Analyzer）：[docs.aws.amazon.com](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html)
+- AWS IAM · Multi-factor authentication（passkey/安全密钥优先）：[docs.aws.amazon.com](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_mfa.html)
+- AWS CloudTrail · Creating a trail with the CloudTrail console（默认覆盖所有 Region、日志送 S3）：[docs.aws.amazon.com](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-create-a-trail-using-the-console-first-time.html)
+- AWS CLI · iam get-role（返回含 AssumeRolePolicyDocument）：[docs.aws.amazon.com](https://docs.aws.amazon.com/cli/latest/reference/iam/get-role.html)
+- AWS CLI · iam list-saml-providers：[docs.aws.amazon.com](https://docs.aws.amazon.com/cli/latest/reference/iam/list-saml-providers.html)
+- AWS CLI · iam list-open-id-connect-providers：[docs.aws.amazon.com](https://docs.aws.amazon.com/cli/latest/reference/iam/list-open-id-connect-providers.html)
+- AWS CLI · cloudtrail describe-trails：[docs.aws.amazon.com](https://docs.aws.amazon.com/cli/latest/reference/cloudtrail/describe-trails.html)
+- AWS CLI · cloudtrail get-trail-status：[docs.aws.amazon.com](https://docs.aws.amazon.com/cli/latest/reference/cloudtrail/get-trail-status.html)
+- AWS CLI · iam update-access-key：[docs.aws.amazon.com](https://docs.aws.amazon.com/cli/latest/reference/iam/update-access-key.html)
+- AWS CLI · iam delete-access-key：[docs.aws.amazon.com](https://docs.aws.amazon.com/cli/latest/reference/iam/delete-access-key.html)
+- AWS CLI · iam generate-credential-report：[docs.aws.amazon.com](https://docs.aws.amazon.com/cli/latest/reference/iam/generate-credential-report.html)
+- AWS CLI · iam get-credential-report：[docs.aws.amazon.com](https://docs.aws.amazon.com/cli/latest/reference/iam/get-credential-report.html)
+- AWS CLI · s3api get-bucket-policy-status：[docs.aws.amazon.com](https://docs.aws.amazon.com/cli/latest/reference/s3api/get-bucket-policy-status.html)
+- AWS CLI · s3api get-bucket-acl：[docs.aws.amazon.com](https://docs.aws.amazon.com/cli/latest/reference/s3api/get-bucket-acl.html)
+
+
+## 常见问题
+### CloudTrail 的 ConsoleLogin 事件该看哪些字段？
+先看 responseElements.ConsoleLogin 是 Success 还是 Failure，再看 additionalEventData.MFAUsed 是 Yes 还是 No，以及 userIdentity（root、IAM 用户或角色会话）、sourceIPAddress、userAgent、eventTime。文档给的示例里，控制台登录事件的事件类型是 AwsConsoleSignIn，失败事件会带 errorMessage。
+### 在事件历史里找不到 ConsoleLogin 事件，就是没人登录过吗？
+不能这么快下结论。事件历史只保留每个 Region 过去 90 天的管理事件，而且一次搜索限单个账号、单个 Region、一个过滤属性。ConsoleLogin 记录在哪个 Region 取决于登录身份与端点：root 登录可能被 CloudTrail 记为 us-east-1、us-east-2 或 us-west-2；IAM 用户走全球端点时又可能按别名 cookie 落到不同区域。要把在用的 Region 逐个查一遍。
+### 账号接管后要查哪些持久化位置？
+重点关注 IAM 用户与登录配置、AccessKey、策略挂载与策略版本、角色及信任策略、MFA 设备变更、SAML/OIDC 身份提供方，以及 S3 桶策略与 ACL、CloudTrail 的 StopLogging/DeleteTrail。CloudTrail 文档写明 IAM 与 AWS STS 的动作都会被记录，可按 EventName 用 lookup-events 逐项查。
+### 只删掉可疑 AccessKey 就够了吗？
+不够。AccessKey 之外还要处理可疑的登录配置、IAM 用户/角色、策略与信任策略变更、未知的身份提供方；并重置 root 密码与 MFA、撤销角色临时会话（官方文档给了用 aws:TokenIssueTime 条件拒绝旧会话的做法），最后用 CloudTrail trail 与告警做持续监控。
 
 ----
 <!-- article: https://www.souljian.cn/p/mitre-attack-tactics-site-mapping/ -->
