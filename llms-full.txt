@@ -2,10 +2,609 @@
 
 > 站点：https://www.souljian.cn
 > 作者：SoulJian
-> 内容：全站 247 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
+> 内容：全站 251 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
 > 引用时请保留每篇的 URL 与作者署名。
 > 使用边界：文中命令仅用于自有环境或已获授权的系统。
 
+
+----
+<!-- article: https://www.souljian.cn/p/http-security-headers-self-check-csp-hsts-cookie/ -->
+# HTTP 安全响应头自查：CSP、HSTS 与 Cookie
+
+- URL: https://www.souljian.cn/p/http-security-headers-self-check-csp-hsts-cookie/
+- 分类: 网络知识
+- 标签: HTTP、HTTPS、配置安全、安全建设
+- 发布: 2026-12-22 / 更新: 2026-12-22
+- 摘要: HTTP 安全响应头自查：CSP、HSTS、nosniff、Referrer-Policy、Permissions-Policy 与 Cookie 属性的配置、误区与验证顺序。
+
+
+**只对自有或已获书面授权的站点做响应头检查与修改；修改 HSTS、CSP 或 Cookie 属性可能导致资源加载失败、子域无法访问或登录异常。先在测试环境或 Report-Only 模式验证，并准备好回滚方案。**
+
+**一句话结论**：安全响应头是给浏览器的约束：先看生产响应里到底返回了什么，有没有被 CDN 或应用重复覆盖；再按「HSTS（确认全站 HTTPS 后开启，谨慎 includeSubDomains/preload）、CSP（从 Report-Only 到 enforce，frame-ancestors 防嵌套）、X-Content-Type-Options: nosniff、Referrer-Policy、Permissions-Policy」配齐，Cookie 单独补 Secure/HttpOnly/SameSite；每条都用 `curl -I` 或浏览器核对实际响应，不靠配置文件猜。
+
+依据 MDN Web Docs 各响应头页面、OWASP HTTP Headers Cheat Sheet、OWASP Secure Headers Project 与 RFC 6797 核对（2026-12-22）。本文没有对你或本站的站点执行测试；浏览器版本、CDN 和反向代理行为不同，请以实际响应为准。
+
+## 一、先验证：浏览器收到的响应头是什么
+
+安全头不是写在代码仓库里就算数。反向代理、CDN、应用中间件、跳转链都可能追加、覆盖或漏掉响应头，所以要检查**实际线上域名与 HTTPS 响应**，例如：
+
+```bash
+curl -sI https://example.com/ | grep -iE \
+  'strict-transport-security|content-security-policy|x-content-type-options|referrer-policy|permissions-policy|x-frame-options|set-cookie'
+```
+
+同时检查 `www` 与裸域、主要业务路径、登录页和接口（如果接口返回 HTML/JSON，部分头没有意义，但凭据相关接口的 Cookie 仍要查）。如果有跳转，`curl -sI` 只看到第一跳，需要分别检查最终页面；浏览器开发者工具的 Network 面板可以看到每跳的完整响应头。
+
+常见坑是「配置重复」：应用和 CDN 各加一份不同的 HSTS 或 CSP，结果浏览器看到的内容不是你预期的那份。CSP 尤其如此——MDN 说明多份 CSP 会叠加生效，新增策略只会进一步收紧权限，每条指令按更严格的那份执行，可能导致白名单里的资源仍被拦。上线前完整保存一次响应头，变更时对比。
+
+## 二、HSTS：只让浏览器走 HTTPS
+
+MDN 对 Strict-Transport-Security 的说明是：告诉浏览器这个主机只应通过 HTTPS 访问，以后尝试用 HTTP 访问会被自动升级到 HTTPS；未来的连接中浏览器也不允许用户绕过证书错误。它只按域名生效，是一个响应头，而不是页面里的 meta 标签。
+
+语法是：
+
+```
+Strict-Transport-Security: max-age=<expire-time>
+Strict-Transport-Security: max-age=<expire-time>; includeSubDomains
+Strict-Transport-Security: max-age=<expire-time>; includeSubDomains; preload
+```
+
+- `max-age`：浏览器记住这个主机的时长（秒）。一旦收到新头，浏览器会刷新记住的时间。
+- `includeSubDomains`：策略覆盖所有子域。
+- `preload`：加入浏览器预加载列表用。MDN 写明使用 preload 时 `max-age` 至少 `31536000`（一年），并且必须带 `includeSubDomains`。
+- **浏览器只接受 HTTPS 上发送的这个头**，收到 HTTP 上的会忽略；这是为了防止中间人篡改或给不支持 HTTPS 的主机强加策略。
+
+OWASP 的推荐示例是 `max-age=63072000; includeSubDomains; preload`（两年），但同一页也特别提醒：如果头配置错误或 TLS 证书出问题，用户可能在 `max-age` 到期前都无法正常访问。因此不要一上来就拉满两年 + 子域 + preload；先把全站 HTTPS（含图片、接口、重定向）验证好，再用较短的 `max-age` 观察，稳定后逐步增加，最后才考虑 includeSubDomains 和 preload。preload 列表移除需要时间，确认所有子域都能 HTTPS 后再加。
+
+## 三、CSP：给脚本和嵌入设边界
+
+MDN 说 Content-Security-Policy 让站点管理员控制页面可以加载哪些资源，主要围绕来源和脚本入口，帮助降低 XSS 和数据注入风险。常用指令：
+
+- `default-src`：其他 fetch 指令的兜底源；
+- `script-src`、`style-src`、`img-src`、`connect-src`：限制脚本、样式、图片、网络请求的来源；
+- `object-src 'none'`：不需要嵌入对象时禁用插件/对象；
+- `base-uri 'self'`：限制 `<base>` 能被改成什么地址；
+- `frame-ancestors`：控制哪些父页面可以嵌入本页。
+
+OWASP 的 HTTP Headers Cheat Sheet 指出 CSP 配置与维护复杂，建议参考 CSP Cheat Sheet；后者把 CSP 当作纵深防御的一环，给出从 `default-src 'self'`、限制 `frame-ancestors` 和 `form-action` 起步的思路，并说明内联脚本可以用每次响应唯一的 nonce 或 hash 放行。不要为了省事直接用 `'unsafe-inline' 'unsafe-eval'` 全放行，那基本等于没设。站内 [XSS 原理：三种类型、最小验证与正确防御](https://www.souljian.cn/p/xss-types-validation-defense/) 讲的是输出编码和上下文转义，CSP 只是额外一层，不能替代它。
+
+**上线策略**：
+
+1. 先用 `Content-Security-Policy-Report-Only` 观察。MDN 说明它只监测和报告违规、不强制执行，适合测试和修复，并需要 `report-to` 才能发送报告。
+2. 从真实页面收集违规：第三方脚本、统计、字体、内联事件、动态生成的 `style` 都会触发，逐项确认是必要功能还是可以改掉。
+3. 修复后切到 `Content-Security-Policy` 强制执行。强制策略要覆盖所有返回页面（HTML 响应），不要只加在首页。
+4. 每次加新脚本/第三方服务都重新评估策略，定期看违规报告，而不是配完就忘。
+
+**防点击劫持**：优先用 `frame-ancestors 'none'`（完全不允许被嵌入）；需要同源嵌入时用 `'self'`；OWASP 还指出 X-Frame-Options 只对包含可交互内容的页面有意义，对跳转或返回 JSON 的接口无意义。X-Frame-Options 的 `ALLOW-FROM` 在现代浏览器已过时，别用。
+
+## 四、其他响应头：nosniff、Referrer、Permissions、信息泄露
+
+**X-Content-Type-Options: nosniff**：MDN 说它要求浏览器尊重 `Content-Type` 声明的 MIME 类型、不要猜测；对 script/style 请求，MIME 不匹配会被阻止，其他响应则按声明的类型处理，避免把 `text/plain` 的上传内容当成 HTML 执行。配合正确的 `Content-Type` 使用，重点是上传、下载、用户内容页面。
+
+**Referrer-Policy**：控制请求里 Referer 头携带多少信息。MDN 列出 `no-referrer`、`same-origin`、`strict-origin-when-cross-origin` 等值。OWASP 的建议是显式设置为 `strict-origin-when-cross-origin`——同源请求带完整地址，跨源只带源，HTTPS 到 HTTP 不带；不要依赖浏览器默认值。如果页面 URL 里可能有敏感参数，考虑更严格的 `no-referrer` 或 `same-origin`，但要先确认统计与跳转没有依赖。
+
+**Permissions-Policy**：控制页面和 iframe 能用哪些浏览器特性。OWASP 的示例是 `Permissions-Policy: geolocation=(), camera=(), microphone=()`，即禁用不需要的定位、摄像头、麦克风，或只授权给指定来源。MDN 把这个响应头标为 Limited availability（部分主流浏览器支持不完整），仍需按兼容性表使用，不能把它当作唯一的权限控制；真正的权限控制要在服务端做。
+
+**信息泄露头**：OWASP 建议移除 `Server` 或给无信息的值，`X-Powered-By` 之类会暴露技术栈的响应头也尽量避免。但这只是减少指纹信息，攻击者还有其他办法识别技术栈，不能替代补丁。**CORS 头**（`Access-Control-Allow-Origin` 等）也不是「加了就安全」的头：它们会放松同源策略，必须按允许的来源和凭据配置；跨站请求伪造的防护另见站内 [CSRF 与 SSRF 入门](https://www.souljian.cn/p/csrf-ssrf-principles-defense/)，它和 CORS 是两件事，不要混在一起配。
+
+## 五、Cookie 属性：Secure、HttpOnly、SameSite 与前缀
+
+Cookie 是会话的关键载体，属性要和响应头一起查。按 MDN Set-Cookie 文档：
+
+- **`Secure`**：只在 HTTPS 请求（localhost 例外）中发送，降低被中间人截获的风险。但 MDN 特别提示，不要以为 Secure 能阻止对敏感 Cookie 的所有访问：如果没设 HttpOnly，JavaScript 仍可能读取/修改它。
+- **`HttpOnly`**：禁止 JavaScript（如 `document.cookie`）读取 Cookie；但它**仍会随 JavaScript 发起的请求（fetch/XHR）发送**。它缓解的是 XSS 窃取 Cookie，不是 CSRF。
+- **`SameSite`**：`Strict` 只在同站请求发送；`Lax` 允许同站请求，以及顶级导航等跨站请求满足条件时发送（如用户从外部点链接进入）；`None` 可跨站发送，但必须同时设 `Secure`。它降低跨站请求伪造面，但不是唯一防线，具体取舍见上面 FAQ。
+- **`Domain` / `Path`**：不写 Domain 时是 host-only Cookie，仅回到设置它的主机；写了 Domain 会覆盖子域，范围越大风险越大。`Path` 控制路径范围，默认取请求 URL 的目录部分。
+- **前缀**：`__Secure-` 开头的 Cookie 必须通过 HTTPS 设置且带 Secure；`__Host-` 还要求不带 Domain 且 `Path=/`，确保只发给设置它的主机。需要防止子域覆盖会话 Cookie 时可以使用。
+- **`Max-Age` / `Expires`**：控制 Cookie 生命周期；会话 Cookie 没有这两个属性。敏感会话应设置合理过期时间，`Max-Age` 与 `Expires` 同时存在时 `Max-Age` 优先。
+
+示例：
+
+```
+Set-Cookie: session=<opaque-value>; Secure; HttpOnly; SameSite=Lax; Path=/
+```
+
+自定义 Cookie 之前先想清楚：它会不会被 JS 读取、会不会跨站发送、子域能不能覆盖它、有效期多长。会话机制本身见站内 [Cookie 与 Session：会话是怎么被认出来的](https://www.souljian.cn/p/cookie-session-mechanism/)；CSRF 防护见上文的 CSRF 与 SSRF 篇。
+
+## 六、一页检查表与推荐上线顺序
+
+| 头/属性 | 作用（MDN/OWASP） | 上线前确认 |
+| --- | --- | --- |
+| `Strict-Transport-Security` | 浏览器只走 HTTPS，升级 HTTP 请求 | 全站及子域 HTTPS 可用；从小 `max-age` 起步；慎用 preload |
+| `Content-Security-Policy` | 限制加载来源，降低 XSS/数据注入风险 | 先 Report-Only 收集违规，再 enforce；覆盖所有 HTML 响应 |
+| `Content-Security-Policy-Report-Only` | 只报告不执行 | 配 `report-to`；定期看报告 |
+| `X-Content-Type-Options: nosniff` | 禁止 MIME 嗅探 | `Content-Type` 本身正确；覆盖上传/下载页 |
+| `Referrer-Policy` | 控制 Referer 信息量 | 显式设置；检查统计、外链跳转是否依赖 Referer |
+| `Permissions-Policy` | 禁用不需要的浏览器特性 | 先确认业务不需要定位/摄像头/麦克风；注意浏览器兼容性 |
+| `X-Frame-Options: DENY` / `frame-ancestors` | 防点击劫持/未授权嵌入 | 优先 frame-ancestors；确认是否有合法 iframe 嵌入 |
+| Cookie `Secure; HttpOnly; SameSite` | 限制发送通道、禁止 JS 读取、限制跨站携带 | 登录、会话、记住我、CSRF 相关 Cookie 都查；不要用 SameSite 替代 CSRF 防护 |
+
+建议顺序：先补齐 `nosniff`、`Referrer-Policy`、`X-Frame-Options` 等低风险头并验证 → 检查 Cookie 的 Secure/HttpOnly/SameSite（先在测试账号走一遍登录、退出、第三方登录、回调）→ 确认全站 HTTPS 后再上 HSTS，逐步增加 `max-age`，最后再考虑 `includeSubDomains`/`preload` → CSP 先 Report-Only，修复后 enforce。
+
+## 七、常见误区
+
+- **只查首页**：登录页、支付/注册接口、错误页才是 Cookie 和 CSP 的重点；只测首页漏得最多。
+- **把 CSP 当 XSS 修复**：CSP 是纵深防御，输出编码、模板转义、输入校验仍必须做。
+- **为了让第三方脚本能跑就给 CSP 加 `'unsafe-inline' 'unsafe-eval'`**：这会大幅削弱 CSP；优先 nonce/hash 和明确来源白名单。
+- **HSTS 一开始就 `includeSubDomains; preload; max-age=63072000`**：如果某个子域还没 HTTPS，可能直接访问失败；证书续期出问题会放大影响。
+- **把 `X-Frame-Options: ALLOW-FROM` 当现代方案**：它已被标记为过时，现代浏览器不使用，改用 CSP `frame-ancestors`。
+- **依赖 SameSite 防 CSRF、依赖 HttpOnly 防 CSRF**：两者都不是完整方案；要有同步令牌/双重提交/Origin 校验等至少一项。
+- **只配应用不管 CDN**：边缘缓存和反向代理可能覆盖头；上线前按实际响应验证，变更后回归。
+
+**局限**：本文未对任何站点执行实测；浏览器对 CSP、Permissions-Policy、HSTS 预加载的支持和细节会变化，具体以 MDN 兼容性表、浏览器行为和 CDN 配置为准。响应头策略不能替代修复 XSS、CSRF、越权等漏洞本身。
+
+## 外部核验
+
+- MDN · Strict-Transport-Security：[developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Strict-Transport-Security)
+- MDN · Content-Security-Policy：[developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Security-Policy)
+- MDN · Content-Security-Policy-Report-Only：[developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Security-Policy-Report-Only)
+- MDN · X-Frame-Options：[developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/X-Frame-Options)
+- MDN · X-Content-Type-Options：[developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/X-Content-Type-Options)
+- MDN · Referrer-Policy：[developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Referrer-Policy)
+- MDN · Permissions-Policy：[developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Permissions-Policy)
+- MDN · Set-Cookie：[developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie)
+- OWASP · HTTP Headers Cheat Sheet（CSP、HSTS、Cookie、Permissions-Policy 等建议与警告）：[cheatsheetseries.owasp.org](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html)
+- OWASP · Secure Headers Project：[owasp.org](https://owasp.org/www-project-secure-headers/)
+- OWASP · Content Security Policy Cheat Sheet：[cheatsheetseries.owasp.org](https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html)
+- OWASP · Cross-Site Request Forgery Prevention Cheat Sheet（SameSite 与纵深防御）：[cheatsheetseries.owasp.org](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)
+- RFC 6797 · HTTP Strict Transport Security (HSTS)：[rfc-editor.org](https://www.rfc-editor.org/rfc/rfc6797.html)
+
+
+## 常见问题
+### 上了 HTTPS 还需要 HSTS 吗？
+需要，两者作用不同。HTTPS 保护当前连接；HSTS 告诉浏览器以后访问这个主机时只用 HTTPS，并升级未来的 HTTP 请求。MDN 说明浏览器只接受通过 HTTPS 发送的 HSTS，收到 HTTP 上的该头会忽略，以防中间人篡改；而且 HSTS 只按域名生效。注意 includeSubDomains 会把所有子域一起纳入，preload 更难撤回，确认全站（含子域）HTTPS 可用后再加。
+### CSP 用 Report-Only 有什么用？
+Report-Only 让浏览器监测并报告 CSP 违规，但不执行该策略，适合新策略上线前观察和修复。MDN 指出报告需要配 report-to 才会发送；OWASP 也提到 report-uri/report-to 的违规上报端点。做法是先用 Report-Only 在几类页面上收集违规和正常业务需求，修掉 inline、外链资源等问题后再切到强制执行的 Content-Security-Policy。
+### X-Frame-Options 和 CSP 的 frame-ancestors 要同时配吗？
+优先用 CSP 的 frame-ancestors。MDN 说 X-Frame-Options 用于控制页面能否被嵌入框架，ALLOW-FROM 在现代浏览器已过时；OWASP 也指出，对支持的浏览器 CSP frame-ancestors 取代了 X-Frame-Options。防点击劫持可以用 frame-ancestors 'none'，需要允许同源嵌入时用 'self'。X-Frame-Options: DENY/SAMEORIGIN 可作为兼容旧浏览器的补充，不要依赖已过时的 ALLOW-FROM。
+### SameSite=Lax 能代替 CSRF 防护吗？
+不能只靠 SameSite。它减少跨站请求携带 Cookie 的场景，是纵深防御的一层；OWASP 的 CSRF Cheat Sheet 要求至少实施一项纵深缓解（如同步令牌、双重提交 Cookie、自定义请求头或校验 Origin/Sec-Fetch 等标准头），并提醒不要给 Cookie 设置过宽的 Domain。HttpOnly 只阻止 JavaScript 读取 Cookie，不会阻止浏览器在跨站请求里自动带上它，所以也不能拿 HttpOnly 替代 CSRF 防护。
+
+----
+<!-- article: https://www.souljian.cn/p/windows-security-baseline-hardening-accounts-remote-credentials/ -->
+# Windows 安全基线加固：账号、远程访问与凭据
+
+- URL: https://www.souljian.cn/p/windows-security-baseline-hardening-accounts-remote-credentials/
+- 分类: 安全服务
+- 标签: Windows、系统加固、配置安全、安全运维
+- 发布: 2026-12-22 / 更新: 2026-12-22
+- 摘要: Windows 安全基线加固：安全基线与 SCT 怎么用、LAPS 管本地管理员、收口 RDP/WinRM、Credential Guard 与 LSA 保护，附只读自查命令。
+
+
+**只对自有或已获授权的 Windows 主机做基线检查与变更；改动本地策略、注册表、Credential Guard、远程访问或重启主机，可能让主机断连或中断业务。先在测试机或试点范围验证，并准备好带外管理通道和回滚方案。**
+
+**一句话结论**：Windows 基线加固按四块做：先从 Microsoft 安全基线（配合 SCT）里选对应系统版本、试点后分批推；把本地管理员减到最少，用 Windows LAPS 轮换并受控备份本地管理员密码；收口远程访问——不需要的 RDP 和 WinRM 关掉，需要的启用 NLA、限定来源并置于 VPN/跳板之后；再启用 Credential Guard 与 LSA 保护，补齐审计和日志；最后用只读命令和生效策略对比来验证，而不是在配置文件里打个勾。
+
+依据 Microsoft Learn 的 Security baselines、Security Compliance Toolkit、Windows LAPS、Credential Guard、LSA protection、auditpol、WinRM 与 RDP 文档核对（2026-12-22）。本文没有在真实 Windows 主机上执行这些命令，应用前请在测试环境核对。
+
+## 一、基线从哪来：Microsoft 安全基线与 SCT
+
+Microsoft 对安全基线的定义是：**一组由 Microsoft 推荐的配置设置，并说明其安全含义**，这些设置来自 Microsoft 安全工程团队、产品团队、合作伙伴和客户反馈。文档建议采用业界成熟、经过验证的配置（如 Microsoft 安全基线），而不是自己从零写一套；同时也承认不同组织的威胁重点不同，基线提供了起点，不是“一键安全”。
+
+Microsoft 的 Security Compliance Toolkit（SCT）把这件事做成可操作的工具链：管理员可以下载、分析、测试、编辑和保存 Microsoft 推荐的安全配置基线，将当前 GPO 与基线比较，以 GPO 备份格式保存，并通过 Active Directory 或本地策略应用。文档列出的资源包括 Windows 11 多个版本（26H2、25H2、24H2、23H2）、Windows 10 多个版本、Windows Server 2025/2022/2019/2016、Microsoft 365 Apps 与 Edge 的基线；工具包括 Policy Analyzer、LGPO、Set Object Security、GPO to Policy Rules。Policy Analyzer 还能比较 GPO 集与当前本地策略/注册表设置，并把结果导出为 Excel。
+
+落地时按这个顺序更稳：
+
+1. **盘点**：系统版本、角色（域控、成员服务器、终端）、在用什么 GPO/MDM、依赖哪些遗留应用和第三方安全产品。
+2. **选基线**：只选与操作系统版本匹配的基线，不要拿 Windows 11 的模板直接套服务器。
+3. **试点**：先在一小组机器上应用，验证登录、远程管理、补丁、业务应用和备份代理是否受影响；把不适用项写成带理由的例外。
+4. **分批推广**：通过 AD GPO 或 Intune 推广，并保留回滚方法。
+5. **复核**：操作系统升级、业务变更或新基线发布后重新评估；不要把“推过一次”当成长期状态。
+
+## 二、账号面：本地管理员最小化与 Windows LAPS
+
+本地管理员只要一个就能成为横向移动跳板。先列出每台机器的本地管理员组成员：
+
+```powershell
+net localgroup administrators
+```
+
+对成员逐项确认：除了必要的运维账号，是否还有过期账号、临时账号、第三方维护账号。本地管理员组里的域账号越多，一台被攻破后能被利用的凭据风险越大；能删的删、能改为按需提权的改。
+
+**Windows LAPS** 解决的是本地管理员密码的问题。Microsoft 文档说明：本地管理员账户经常在多台设备上共用同一个密码，攻击者可以借此横向移动；Windows LAPS（Local Administrator Password Solution）会自动管理并备份 Microsoft Entra 加入或 Windows Server Active Directory 加入设备上的本地管理员密码，定期轮换每台设备的密码、安全存储，让经授权的管理员取回；它还可在域控上管理 DSRM 账户密码。
+
+支持情况要按文档核对：Windows LAPS 可用于 Windows 11 23H2 及更高版本；收到 2023-04-11 更新的 Windows 11 22H2/21H2、Windows 10，以及 Windows Server 2025 和收到该更新的 Windows Server 2022/2019。文档同时提醒 Windows 10 已于 2025-10-14 结束支持，新部署应使用正在支持的版本。老系统是否满足 LAPS 版本要求，以实际补丁为准。
+
+使用时要盯住三件事：
+
+- **备份位置与访问控制**：谁可以取回密码、通过什么途径取回、有没有审计；不要把密码放在共享文档或聊天记录里。
+- **与旧版 LAPS 的边界**：Windows LAPS 是内置功能，与旧版 Microsoft LAPS 产品不同；混用环境要核对策略是否冲突。
+- **应急访问**：如果所有本地管理员密码都由 LAPS 管理，必须确认域控/Entra 不可用时仍有受控的恢复路径。
+
+## 三、远程访问面：RDP、WinRM 与防火墙
+
+先看本机在听什么：
+
+```powershell
+Get-NetTCPConnection -State Listen | Where-Object LocalPort -In 3389,5985,5986 |
+  Select-Object LocalAddress,LocalPort,OwningProcess
+```
+
+- **RDP（3389）**：Microsoft 的远程桌面文档明确提醒，把远程桌面直接开放到互联网“不推荐”，优先使用 VPN；如果一定要开，至少要有强密码，并限制来源。实践上：不需要就关闭远程桌面；需要就开 NLA（系统属性里“仅允许运行使用网络级别身份验证的远程桌面的计算机连接”），把防火墙允许来源收窄到管理网段/跳板，尽量放在 VPN 或 RD Gateway 之后，并单独监控登录。
+- **WinRM（5985/5986）**：列出监听器：
+
+```cmd
+winrm enumerate winrm/config/listener
+```
+
+Microsoft 文档说明，WinRM 2.0 默认 HTTP 端口是 5985，HTTPS 监听器可用 `winrm quickconfig -transport:https` 创建，并要放通 5986。如果环境不需要 Windows 远程管理，就不应留下无用的监听；如果使用，优先 HTTPS、限制来源、限定允许管理的账号。注意：运维工具、监控和自动化可能依赖 WinRM，先确认依赖再改。
+
+任何对远程访问的变更都有可能把你关在门外。改之前确认本地控制台、IPMI/虚拟化控制台或带外通道可用；改完先保留一条已经验证的远程会话再退出旧会话。
+
+## 四、凭据保护：Credential Guard、LSA 保护与 BitLocker
+
+**Credential Guard** 用基于虚拟化的安全（VBS）把 LSA 扩展到隔离环境，使 LSA 保存的 Active Directory 秘密不对普通操作系统可见。它保护 NTLM 密码哈希、Kerberos TGT 以及应用保存的域凭据，主要针对 Pass-the-Hash、Pass-the-Ticket 等凭据窃取。文档说，从 Windows 11 22H2 和 Windows Server 2025 开始，满足硬件要求的已加入域（非域控）系统默认启用 Credential Guard；默认启用不带 UEFI 锁，管理员可远程关闭。它也会受硬件、固件和虚拟化支持影响，别只改一个开关就以为生效。
+
+按 Microsoft 文档核对状态（需要管理员 PowerShell）：
+
+```powershell
+(Get-CimInstance -ClassName Win32_DeviceGuard -Namespace root\Microsoft\Windows\DeviceGuard).SecurityServicesRunning
+```
+
+文档给出的对应关系是：输出 0 表示 Credential Guard 未运行，1 表示运行；也可以在 `msinfo32.exe` 的“系统摘要”里看 VBS 正在运行的服务。
+
+**LSA 保护**（Added LSA protection）从 Windows 8.1 起提供，用于阻止非受保护进程读取 LSA 内存或注入代码，进一步加强 LSA 保存和管理的凭据。启用后，加载到 LSA 的插件/驱动必须由 Microsoft 签名并符合 SDL 要求；如果业务依赖没签名的密码过滤器或安全插件，启用前必须测试。注册表 `HKLM\SYSTEM\CurrentControlSet\Control\Lsa` 的 `RunAsPPL` 值用于开启（不同配置对应 1 或 2）；可用 Read-only 命令看当前是否设置：
+
+```powershell
+Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' -Name RunAsPPL -ErrorAction SilentlyContinue
+```
+
+**BitLocker** 保护的是静态数据：设备丢失或磁盘被拔出时，没有密钥就读不到卷内容。至少要确认系统盘已加密、恢复密钥已按组织要求托管（如 AD 或 Entra），而不是只保存在某个人的个人账户里。检查命令 `manage-bde -status` 可以看卷的加密状态；恢复密钥的访问权限同样需要按最小权限管理。
+
+## 五、补丁、审计与日志
+
+基线不能代替补丁。补丁节奏、例外审批、重启窗口和中间件/业务系统补丁要单独管理；至少定期核对系统构建版本与补丁状态，别把“套了基线”当作“已更新”。
+
+审计策略先用 `auditpol` 看现状：
+
+```cmd
+auditpol /get /category:*
+```
+
+Microsoft 文档说明，`auditpol /get` 显示当前审计策略，`/backup` 可把策略备份成 CSV。变更前先备份：
+
+```cmd
+auditpol /backup /file:C:\auditpolicy.csv
+```
+
+具体开启哪些子类别应由风险和合规要求决定，但至少应覆盖登录、账户管理、策略变更、特权使用等与入侵检测相关的类别，并确保日志被转发到本机之外的集中存储。Windows 登录、进程、服务等关键事件 ID 的读法可对照站内 [Windows 事件日志取证：登录、进程、服务三类关键 ID](https://www.souljian.cn/p/windows-event-log-forensics-login-process-service/)；进程创建和网络类遥测可结合 [Sysmon 部署与关键事件 ID](https://www.souljian.cn/p/sysmon-deploy-key-event-ids/)。
+
+验证生效策略不要只看本地 `secpol.msc` 或配置文件：
+
+```cmd
+gpresult /h C:\gpo-report.html
+```
+
+这份报告展示的是实际应用的策略结果。域策略、本地策略、MDM 策略可能层层覆盖，一台机器“看起来配了”却没有生效是常见坑。
+
+## 六、只读验证清单
+
+| 检查项 | 只读命令或位置 | 看什么 |
+| --- | --- | --- |
+| 本地管理员 | `net localgroup administrators` | 只保留必要账号，无共享/过期账号 |
+| 远程监听端口 | `Get-NetTCPConnection -State Listen` 按 3389/5985/5986 过滤 | 不该监听的没有开，必要的已限来源 |
+| WinRM 监听 | `winrm enumerate winrm/config/listener` | 是否启用、传输方式、地址范围 |
+| Credential Guard | `Win32_DeviceGuard.SecurityServicesRunning` | 0 未运行、1 运行（按文档） |
+| LSA 保护 | `RunAsPPL` 注册表值 | 是否设置及取值 |
+| 审计策略 | `auditpol /get /category:*` | 关键类别是否开启 |
+| 生效策略 | `gpresult /h` 报告 | 实际应用的 GPO，而非仅本地设置 |
+| 磁盘加密 | `manage-bde -status` | 系统盘是否加密、保护状态 |
+
+把这张表做成每台机器或每批机器的复核记录，比一次性“基线检查通过”更有意义。对于不能套基线的机器，记录它为什么不适用、由谁批准、何时复核。
+
+## 七、落地顺序与常见误区
+
+**建议顺序**：盘点与版本确认 → 选基线与试点 → 本地管理员收口与 LAPS → 收口 RDP/WinRM 和防火墙 → Credential Guard/LSA 保护 → 补丁、审计与日志外发 → 例外登记与定期复核。
+
+Linux 侧可对照站内 [Linux 服务器加固清单](https://www.souljian.cn/p/linux-server-hardening-checklist/) 的账号、SSH 与审计检查项，两边按同一套例外登记和复核节奏管理。
+
+常见误区：
+
+- 把 Microsoft 基线当成“安全认证”，不试点、不看业务影响，导致远程管理或旧应用被切断。
+- 只改本地策略，不考虑域 GPO 或 Intune 的覆盖关系，验证时才发现没生效。
+- 本地管理员密码改成每台不同后就撒手不管：没有轮换、没有托管、没有取回审计。
+- 只关 3389，留着 5985 的 WinRM 或 VPN 后面直接暴露的 RDP。
+- 启用 LSA 保护前不测试第三方安全插件/驱动，造成登录或安全软件异常。
+- 开了 Credential Guard 就停止最小权限和监控；它不阻止网络钓鱼、权限滥用或应用层漏洞。
+- 忘记旧系统与例外机器；Windows 10 已结束支持，不能靠“再撑一阵”处理。
+
+**局限**：本文未在真实 Windows 主机执行命令；VBS/Credential Guard、LSA 保护、LAPS 与 WinRM 的行为受硬件、固件、Windows 版本、域/Entra 加入方式和组织策略影响。Microsoft 安全基线是通用建议，具体还要满足等保、行业监管和内部制度要求。所有命令请先在测试机核对，涉及重启或远程访问的变更要准备带外管理和回滚。
+
+## 外部核验
+
+- Microsoft Learn · Security baselines（基线定义、适用版本与采用原则）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows/security/operating-system-security/device-management/windows-security-configuration-framework/windows-security-baselines)
+- Microsoft Learn · Microsoft Security Compliance Toolkit（基线下载、Policy Analyzer/LGPO 等工具）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows/security/operating-system-security/device-management/windows-security-configuration-framework/security-compliance-toolkit-10)
+- Microsoft Learn · Windows LAPS Overview（自动轮换、备份、支持平台）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows-server/identity/laps/laps-overview)
+- Microsoft Learn · Credential Guard（VBS 隔离、默认启用范围）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows/security/identity-protection/credential-guard/)
+- Microsoft Learn · Configure Credential Guard（状态核查方式）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows/security/identity-protection/credential-guard/configure)
+- Microsoft Learn · Configure added LSA protection（RunAsPPL、插件签名要求）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows-server/security/credentials-protection-and-management/configuring-additional-lsa-protection)
+- Microsoft Learn · Remote Desktop - Allow access from outside your network（不建议直接暴露 3389、优先 VPN）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remotepc/remote-desktop-allow-outside-access)
+- Microsoft Learn · Installation and configuration for Windows Remote Management（`winrm enumerate`、5985/5986）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows/win32/winrm/installation-and-configuration-for-windows-remote-management)
+- Microsoft Learn · auditpol 与 auditpol backup（查询与备份审计策略）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/auditpol) / [auditpol backup](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/auditpol-backup)
+- Microsoft Learn · BitLocker device encryption（设备加密、恢复密钥）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows/security/operating-system-security/data-protection/bitlocker/)
+
+
+## 常见问题
+### 套用 Microsoft 安全基线就安全了吗？
+不是。Microsoft 把安全基线定义为「一组由 Microsoft 推荐的配置设置，并说明其安全含义」，它降低常见风险，但不是完整的安全方案，也不能保证不被攻破。文档建议采用业界成熟、经过验证的配置（如 Microsoft 安全基线）而不是自己从零写，但应用前要在试点范围测试、记录例外，应用后还要配合补丁、最小权限、日志监控和备份。
+### 本地管理员密码每台都不一样还不够吗？
+手动设成每台不同确实比共用密码好，但不等于受控。Windows LAPS 是 Windows 内置功能，会自动管理并备份本地管理员账户的密码，定期轮换、安全存储，并允许经授权的管理员取回以登录或恢复设备；还可在域控上管理 DSRM 账户。它解决的是共用本地管理员密码被用于横向移动的问题，但取回权限必须最小化并审计。
+### 关掉 RDP 的 3389 端口就够了吗？
+不够。先确认这台机器到底有没有必要开 RDP；如果不需要，应停用远程桌面并确认没有 3389 监听。如果确实需要，Microsoft 文档明确不建议把远程桌面直接暴露到互联网，优先用 VPN；还要确认启用了网络级别身份验证（NLA）、防火墙只允许管理来源、使用受控账户并监控登录。另外别忘了 WinRM 的 5985/5986——只关 3389 不代表远程管理面已经收口。
+### Credential Guard 开了是不是就不用防 Pass-the-Hash？
+不能这么理解。Credential Guard 用基于虚拟化的安全（VBS）隔离 LSA 保存的 NTLM 哈希、Kerberos TGT 和域凭据，能挡住 Pass-the-Hash、Pass-the-Ticket 等窃取手法，连管理员权限的恶意软件也读取不到受保护的秘密。但 Microsoft 也说明它是强力缓解而非唯一策略，攻击者会转向别的手法；仍需要最小权限、打补丁、LAPS、日志监控和网络隔离。
+
+----
+<!-- article: https://www.souljian.cn/p/backup-recovery-self-check-3-2-1-rto-rpo/ -->
+# 备份与恢复自查：3-2-1、RTO/RPO 与勒索场景
+
+- URL: https://www.souljian.cn/p/backup-recovery-self-check-3-2-1-rto-rpo/
+- 分类: 安全服务
+- 标签: 应急响应、勒索、数据安全、安全运维
+- 发布: 2026-12-22 / 更新: 2026-12-22
+- 摘要: 备份与恢复自查：3-2-1 原则、MTD/RTO/RPO 怎么定、全量/增量/差异取舍、加密与离线隔离，以及勒索场景下的恢复演练与验收清单。
+
+
+**只对自有或已获书面授权的系统与数据做备份、导出和恢复演练；恢复可能覆盖现有数据，涉及生产切换、停机或删除旧备份的操作，先确认业务负责人和变更窗口。**
+
+**一句话结论**：备份自查先定两个数——能丢多少数据（RPO）、能停多久（RTO 与 MTD），再按 3-2-1 配三份、两种介质、一份异地，至少一份离线或不可变；备份加密且密钥分开保管，最后用恢复演练验收。备份任务成功不等于能恢复。
+
+依据 CISA 的 Data Backup Options 与《#StopRansomware Guide》、NIST SP 800-34 Rev.1（Contingency Planning Guide for Federal Information Systems）核对（2026-12-22）。本文没有在真实环境执行恢复，命令和产品行为请在自己的测试环境验证。
+
+## 一、先定目标：MTD、RTO 与 RPO
+
+NIST SP 800-34 Rev.1 把三个时间概念分得比较清楚：
+
+- **MTD（Maximum Tolerable Downtime）**：系统负责人/授权官愿意接受的业务中断最大时长，包含其他影响。
+- **RTO（Recovery Time Objective）**：一个系统资源可以不可用多久，之后会对其他资源、业务或 MTD 造成不可接受影响。NIST 说 RTO 必须保证不超过 MTD，通常应短于 MTD。
+- **RPO（Recovery Point Objective）**：中断后数据能恢复到的时间点，也就是业务能接受丢失多少数据；NIST 把它与最近可用的备份副本联系起来。
+
+顺序不能反：先做业务影响分析，让业务负责人定 MTD 和可接受的数据损失，再翻译成 RTO/RPO，最后选备份频率与技术。把所有系统都定成「RPO 5 分钟、RTO 1 小时」没有意义——核心交易、身份系统、内部 Wiki 和数据归档的优先级不该相同。
+
+还要注意，备份解决的是「数据还能回来」，不等于「业务能在 RTO 内回来」。恢复还依赖身份认证、DNS、网络配置、证书、密钥、镜像和代码版本；这些也要写进恢复计划，不要等到演练时才发现少一样就启动不了。
+
+## 二、3-2-1 原则：三份、两介质、一份异地
+
+CISA 的 Data Backup Options 给 3-2-1 的定义很直接：**3 份副本（1 份主数据 + 2 份备份）、2 种不同介质、1 份异地存放**。三份防单份损坏或误删，不同介质防同一类介质同时失效，异地防火灾、水灾或整个机房不可用。
+
+但 3-2-1 只解决「有副本、分散风险」，不自动解决勒索软件场景。CISA 的《#StopRansomware Guide》建议：**维护关键数据的离线、加密备份，并在灾难恢复场景中定期测试备份的可用性与完整性；定期测试备份流程。** 这里的「离线」要按攻击者视角理解：如果生产系统里的管理员凭据、同一个云账号或同一个域身份就能删除或加密备份，那它对你来说就是「在线」的。
+
+所以再加两条自查：
+
+- **至少一份离线或不可变**：断网的磁带/硬盘、需要单独凭据访问的离线存储，或存储层开启不可变/保留策略且生产账号无权重写删除。具体产品支持哪些能力，要自己实测，不要只看销售文档。
+- **验证能否被删掉**：用一个普通生产管理员身份尝试删除一份测试备份，确认删不掉；再确认备份管理员账号与日常运维账号分离、开启多因素认证。做不到这一点，离线备份也可能在事件中被一起清掉。
+
+## 三、全量、增量与差异：恢复依赖决定怎么选
+
+NIST SP 800-34 Rev.1 对三种备份方法的说明可以直接拿来对照：
+
+| 类型 | 备份内容 | 恢复依赖 | 代价 |
+| --- | --- | --- | --- |
+| 全量 | 捕获磁盘或所选目录中的全部文件 | 一份全量即可 | 耗时长、占空间 |
+| 增量 | 自上次任意类型备份以来新建或修改的文件 | 最近一次全量 + 之后每一份增量 | 每次备份快、恢复链长 |
+| 差异 | 自上次全量备份以来新建或修改的文件 | 最近一次全量 + 最近一份差异 | 每次比增量大、恢复依赖更少 |
+
+选哪种不是重点，重点是**计划多久一次才能满足 RPO**，以及**恢复时需要几份、是否有人能拼起来**。增量链越长，丢失一份中间备份或恢复脚本就越麻烦；很多团队会周期性做全量来缩短依赖，但这是工程取舍，不是硬性规定。
+
+保留期（保留多少天、多少份、是否保留季度或年度副本）要同时满足业务要求和适用法规。还要考虑「问题可能不是今天才发生」：如果保留期只覆盖最近很短的时间，等发现数据异常时，可能已经只剩受影响之后的副本。
+
+## 四、加密、密钥与访问：备份也是高价值资产
+
+NIST SP 800-34 指出，加密是保护静态存储数据的常见方法，最好同时覆盖主数据存储和送往异地的备份介质；如果异地数据加密，恢复现场要有能读取这些介质的设备，而且必须建立可靠的密钥管理流程，密钥材料最好集中管理，**与主加密备份数据分开存放，但恢复时要能取到**。
+
+实践上把这几项放进自查表：
+
+- 备份在传输和静态存储时都加密；
+- 解密密钥放在独立的密钥管理系统或密钥库里，不放在备份目录、备份脚本或同一个应用配置中；
+- 备份账号按最小权限管理，读取/恢复操作有审计；「能恢复」与「能删除」的权限要分开；
+- 恢复流程测试时，把「密钥服务不可用时怎么办」也算进去，否则密钥一丢，备份等于没有。
+
+容易忽略的是备份范围本身：除了业务数据库，还包括配置文件、证书、密钥、代码与镜像、邮件/协作数据、账号与流程文档。CISA 的备份选项文档也提醒，选择介质前要评估各类介质的优点与风险、预算和需要（要备份的数据量、敏感数据保护、归档/临时/回滚等），不要只按容量选。
+
+## 五、恢复演练：把 RTO、RPO 从纸面变成实测
+
+CISA 建议定期测试备份的可用性和完整性，并测试备份流程。建议把「备份监控」和「恢复演练」分开管理——监控只能证明备份任务跑了，演练才能回答要多久、缺什么、谁来做。演练怎么组织（桌面推演、功能性演练与复盘），见[应急演练怎么做：桌面推演、剧本与复盘](https://www.souljian.cn/p/emergency-exercise-tabletop-design-aar/)。
+
+一次最小可用的恢复演练至少包括：
+
+1. **确定范围与验收标准**：这次恢复哪个系统、从哪个时间点的哪份备份、目标 RTO/RPO 是多少。
+2. **在隔离环境恢复**：使用独立网络和测试账号，不直接覆盖生产数据；如果要验证生产切换，走变更审批和停机窗口。
+3. **记录实际值**：实际恢复点（与 RPO 比差多少）、到可提供服务用了多久（与 RTO 比差多少）、哪些步骤是手工的、需要谁。
+4. **验证可用性**：应用能启动、数据库一致、登录和权限正常、依赖服务（DNS、证书、密钥、对象存储）能被访问。
+5. **形成整改项**：每个问题写清负责人和期限，下一次演练验证是否关闭。
+
+一个可复制的环境往往有用：离线恢复介质、带外管理通道、密钥/凭据的获取方式、备份软件和版本的安装包、恢复顺序与联系人。架构、备份软件或关键人员变化后，应重新评估演练范围和频率。
+
+## 六、勒索场景专项：离线、不可变与恢复顺序
+
+把勒索软件当作备份系统的直接对手，而不是普通故障：
+
+- **至少一份离线或不可变副本**，并且用生产管理员身份删除不掉；备份管理员账号独立、最小权限、开启多因素认证。
+- **快照、卷影副本不是离线备份**。它们通常与生产系统共用管理平面，攻击者进入后可以删除；恢复前仍要确认哪一份没被污染。
+- **先确认范围与入口，再谈恢复**。只恢复不清入口和持久化，恢复后的系统可能再次被同一入口打进来；把应急响应和恢复串起来，不要把备份恢复当成止损第一步。
+- **恢复顺序有优先级**：身份认证、DNS、网络、密钥、基础镜像等底座先恢复，业务数据后恢复；恢复出来的数据先在隔离网络里扫描和抽查，再分批接入。
+- **保留期覆盖检测窗口**：确保勒索加密发生之前的可信副本仍然存在，并验证它确实可恢复。
+
+应急流程和取证动作见站内 [勒索软件应急 SOP](https://www.souljian.cn/p/ransomware-response-sop-eight-steps/)，事件分级和响应阶段可对照 [应急响应总览](https://www.souljian.cn/p/incident-response-overview/)；要决定「哪些数据必须有、优先级多高」，可以先做 [数据分类分级](https://www.souljian.cn/p/data-classification-grading-implementation/)。
+
+## 七、一页自查清单与常见误区
+
+| 检查项 | 合格判据（示例） |
+| --- | --- |
+| 目标与责任人 | 每个关键系统有业务负责人、MTD/RTO/RPO 和恢复优先级 |
+| 覆盖范围 | 数据、配置、证书与密钥、代码/镜像、身份与流程文档都列进范围 |
+| 3-2-1 | 3 份副本、2 种介质、1 份异地，且能指出每份在哪里 |
+| 离线/不可变 | 至少一份生产账号既删不掉也改不掉，已实测 |
+| 加密与密钥 | 备份加密，密钥按 NIST 原则与备份分开保管、恢复时可取 |
+| 权限与审计 | 备份管理账号独立、最小权限、多因素认证，恢复操作有记录 |
+| 恢复演练 | 最近一次演练的实际 RTO/RPO 有记录，问题有负责人和期限 |
+| 告警与容量 | 备份失败、容量不足、超时有人接收并处理，不只看仪表盘 |
+
+常见误区：把 RAID、双活和本地快照当备份；所有备份放在同一个云账号或同一个域里；把密钥和备份放同一目录；只备数据库、忘了身份与密钥；追求 3-2-1 的数字却从不恢复；恢复演练直接拿生产数据练手；备份保留期短于发现问题和排障所需的时间。
+
+**局限**：本文未在真实环境执行恢复；CISA 与 NIST 文档是通用参考，等保、行业监管、数据分类分级和合同可能对备份保留期、异地存放、审计有更具体的要求，以适用要求为准。不同备份产品的不可变、锁和复制行为差异很大，必须实测。
+
+## 外部核验
+
+- CISA · Data Backup Options（3-2-1 原则、介质选择）：[cisa.gov](https://www.cisa.gov/sites/default/files/publications/data_backup_options.pdf)
+- CISA · #StopRansomware Guide（离线加密备份、定期测试）：[cisa.gov](https://www.cisa.gov/stopransomware/ransomware-guide)
+- NIST SP 800-34 Rev.1 · Contingency Planning Guide for Federal Information Systems（MTD/RTO/RPO、备份类型、加密与密钥）：[csrc.nist.gov](https://csrc.nist.gov/pubs/sp/800/34/r1/final)
+- NIST SP 800-34 Rev.1 Update 1：[csrc.nist.gov](https://csrc.nist.gov/pubs/sp/800/34/r1/upd1/final)
+
+
+## 常见问题
+### 3-2-1 是不是等于必须买云备份？
+不是。CISA 的 Data Backup Options 给 3-2-1 的定义是：重要文件保留 3 份（1 份主数据 + 2 份备份）、放在 2 种不同介质上、其中 1 份放在异地；它没有指定必须用云。介质按风险、预算和恢复速度选，但勒索场景下至少要有一份生产凭据删不掉、改不掉的离线或不可变副本。
+### 有快照、卷影副本或双活，还需要备份吗？
+需要。快照、卷影副本适合快速回滚，双活解决可用性，但它们通常与生产共用账号或管理平面；勒索攻击能删除卷影副本，也能同步删除被复制的数据。CISA 的 #StopRansomware Guide 建议维护离线、加密的关键数据备份并定期在灾难恢复场景中测试其可用性与完整性；本地快照不能替代这份离线副本。
+### RTO 和 RPO 到底怎么区分、怎么定？
+NIST SP 800-34 Rev.1 的定义是：RTO 是系统资源可以不可用多久而不造成不可接受影响，必须与业务的最大可容忍停机时间 MTD 对齐，通常短于 MTD；RPO 是中断后数据可以恢复到的时间点，也就是业务能容忍丢多少数据。先由业务负责人做影响分析、定 MTD 和可接受的数据损失，再翻译成 RTO/RPO，最后才选备份频率和技术。
+### 备份任务显示成功，为什么恢复还会失败？
+备份任务成功只说明写入流程跑完，不证明能恢复。常见的失败点包括：备份不完整、解压或解密失败、密钥或凭据丢失、数据库备份与应用不一致、DNS/身份/网络等依赖不在备份范围、没人会执行恢复步骤。CISA 强调要定期测试备份的可用性与完整性、测试备份流程；验收标准应是实际恢复到可用状态并用时多久，而不是任务日志是绿色。
+
+----
+<!-- article: https://www.souljian.cn/p/emergency-exercise-tabletop-design-aar/ -->
+# 应急演练怎么做：桌面推演、剧本与复盘
+
+- URL: https://www.souljian.cn/p/emergency-exercise-tabletop-design-aar/
+- 分类: 安全服务
+- 标签: 应急响应、安全建设、复盘、合规
+- 发布: 2026-12-22 / 更新: 2026-12-22
+- 摘要: 应急演练怎么组织：桌面推演的适用场景、目标与剧本、角色分工、注入与控场、评估与复盘整改，以及桌面推演与功能性演练的区别和落地清单。
+
+
+**只对自有或已获授权的组织、人员与系统范围开展演练；演练中不要在生产环境执行真实的断网、删数据、封账号等破坏性动作，需要实操的部分放到隔离环境并单独授权。**
+
+**一句话结论**：应急演练不是演给领导看的汇报，而是用受控的注入检验预案和决策。先定可评估的目标，选合适的类型——从讨论式、不部署设备的桌面推演起步，把业务、技术、管理与法务拉到同一个场景里，结束后产出复盘报告和带负责人、期限的整改清单，下一次演练验证是否关闭。
+
+依据 NIST SP 800-84（Guide to Test, Training, and Exercise Programs for IT Plans and Capabilities）、NIST SP 800-34 Rev.1、FEMA 的 HSEEP 与 Ready.gov 的 Testing & Exercises 页核对（2026-12-22）。本文没有真实组织的演练案例，也不规定具体行业必须多久演练一次；这些以适用法规和内部制度为准。
+
+## 一、演练测什么：把测试、培训与演练分开
+
+NIST SP 800-84 对三类活动做了区分：
+
+- **测试（Test）**：用可量化指标验证系统或组件的可运行性，例如恢复测试、切换测试；这份指南不把它用来指演练计划。
+- **培训（Training）**：持续学习活动，让人员保持和提升技能、熟悉预案。
+- **演练（Exercise）**：模拟紧急情况，验证一个或多个计划要素或能力是否可行，可用讨论、在模拟环境执行等方式，不动用真实生产环境。
+
+对安全团队来说，常见的组合是：[备份恢复测试](https://www.souljian.cn/p/backup-recovery-self-check-3-2-1-rto-rpo/)回答「数据能不能回来」，桌面推演回答「事情发生时谁拍板、谁被通知、协作缺什么」，功能性演练再回答「在模拟环境里流程能不能跑通」。Ready.gov 还指出，演练能训练人员、澄清角色职责、检验政策与流程，并发现弱点和资源缺口。事件响应阶段可对照站内 [应急响应总览](https://www.souljian.cn/p/incident-response-overview/)；红蓝对抗与重保值守见 [护网与重保经验总结](https://www.souljian.cn/p/red-blue-exercise-experience/)。
+
+FEMA 的 HSEEP 把评估和整改写进同一闭环：演练评估要记录优势、待改进项、能力表现和纠正措施，形成 After-Action Report/Improvement Plan（AAR/IP）；再通过改进计划推动纠正措施落地、维持准备度。也就是说，**演练的交付物不是一张合影，而是一份可追踪的整改计划**。
+
+## 二、选类型：桌面推演与功能性演练
+
+按 NIST SP 800-84 的定义：
+
+| 维度 | 桌面推演（Tabletop） | 功能性演练（Functional） |
+| --- | --- | --- |
+| 形式 | 讨论式，教室或分组讨论 | 在模拟运行环境中实际执行职责 |
+| 是否动用设备/资源 | 不部署设备或其他资源 | 调用人员、流程与资产，如通信、通知、IT 设备 |
+| 检验重点 | 角色、职责、协调、决策、预案内容 | 特定团队和流程的操作准备度 |
+| 规模与成本 | 成本较低，通常 2–8 小时，可讨论一个或多个情景 | 复杂度从单一功能到全规模，设计与协调工作量更大 |
+| 适用时机 | 新预案、跨部门协作、管理层决策、定期复盘 | 已明确流程后，验证执行和系统配合 |
+
+两者不是替代关系：桌面推演先暴露预案、权限和联系人问题；功能性演练才需要把设备、人员和时间排进去。不要一开始就搞全规模，也不要永远停在讨论——如果多次推演都指向「恢复步骤没人会执行」，下一步应做技术测试或功能性演练。
+
+## 三、设计一场桌面推演：目标、角色、情景与评估
+
+### 1. 先把目标写成可评估的句子
+
+不要写「提升安全意识」这种无法观察的目标。改写为：「检验勒索事件发生后 30 分钟内，谁有权决定隔离范围，业务、法务、客户沟通是否被同步通知，恢复点选择由谁批准。」NIST 强调，评估标准要**在演练前**基于目标确定，这样记录员才知道该抓什么信息，事后才能判断目标是否达到。
+
+### 2. 角色要齐，且要写明职责
+
+NIST 的桌面推演文档提到引导员、参与者、评估人员和数据收集者。实践上至少区分：
+
+- **引导员/主持人**：控制节奏，提问，把跑偏的讨论拉回目标；不替参与者做决定。
+- **参与者（玩家）**：真正要在事件中做决定的人，除了安全与运维，还应包括业务负责人、法务/合规、对外沟通、管理层和信息系统的负责人。
+- **评估员/记录员**：对照事先定好的标准，记录决策、时间、依赖和缺口；只记事实，不急着评价。
+- **观察员/支持人员**：不参与决策，负责后勤、计时或技术支持；必要时可设替补，保证关键角色不在场也能推动讨论。
+
+### 3. 情景要真实、简短、带边界
+
+NIST 认为情景不一定越详细越好：过长的情景会让参与者花时间分析细节而不是完成目标，通常简短、聚焦更有效。情景应从本组织的风险与真实事件类型出发，例如勒索软件、数据泄露、云账号被接管、长时间停电；同时明确边界：不真正操作生产系统、不对外发布真实消息。
+
+### 4. 注入与控制：让讨论落到决策上
+
+桌面推演中，引导员给出情景并提出问题；也可以按计划注入变化，让参与者面对新信息重新判断。注入不是为了把大家逼进死胡同，而是检验优先级会不会变、决策要不要升级、谁被遗漏。每个注入结束前，至少收三样东西：**做了什么决定、依据是什么、还缺什么信息或授权**。
+
+### 5. 节奏示例
+
+NIST 指出桌面推演通常持续 2–8 小时，取决于对象、主题和目标。如果只有 90 分钟，可以压缩成一个场景、两轮注入，不要硬塞所有议题。下面只是一个可调整的节奏，不是 NIST 规定的模板：
+
+| 时间 | 环节 | 产出 |
+| --- | --- | --- |
+| 0–5 分钟 | 规则、目标、角色确认 | 参与者知道不评价个人、不做生产操作 |
+| 5–15 分钟 | 情景背景与已知事实 | 共同的事实基线 |
+| 15–55 分钟 | 两到三轮注入，每轮讨论并记录决策 | 决策链、分歧、信息缺口 |
+| 55–70 分钟 | 跨部门联动问题（对内外沟通、升级） | 职责边界与依赖 |
+| 70–80 分钟 | 回顾：哪些目标达到、哪些没达到 | 评估记录 |
+| 80–90 分钟 | 热复盘、下一步与整改认领 | 待办、负责人、期限 |
+
+## 四、示例：勒索事件桌面推演的四次注入
+
+以下只用于说明注入怎么设计，不是真实事件记录；处置流程可参考站内 [勒索软件应急 SOP](https://www.souljian.cn/p/ransomware-response-sop-eight-steps/)：
+
+**背景**：周一早上，一个业务部门报告共享盘文件打不开，多台终端出现勒索信。
+
+1. **注入一（9:05）**：报告显示同一部门三台终端出现相同勒索信。讨论：谁有权决定隔离范围？隔离会不会影响业务？现场证据怎么保留？谁通知业务负责人？
+2. **注入二（9:20）**：备份系统告警，昨晚的备份任务失败，前晚的备份是否可用还没人验证。讨论：恢复点选哪一个？谁批准恢复？怎么确认备份没有被污染？是否有人知道恢复步骤？
+3. **注入三（9:40）**：外部客户询问数据是否泄露，法务问是否需要对外报告。讨论：现在已知的事实是什么？谁对外发声？谁负责法律和监管判断？没查清前对外能说什么？
+4. **注入四（10:00）**：一台恢复后的主机再次出现异常外联。讨论：是恢复介质、凭据还是入口没有清除？回退到哪一步？如何验证干净？
+
+每个注入都不要求「标准答案」，要观察的是决策链是否清楚、信息是否共享、有没有人发现自己不在预案里。事后把观察对应回演练目标，才是评估。
+
+## 五、复盘：从观察到整改闭环
+
+按 NIST SP 800-84，事后报告基于事先确定的评估标准，记录观察与建议并明确后续行动项；HSEEP 的 AAR/IP 进一步把优势、待改进项和纠正措施放在同一份改进计划里。可以用一张表落下来：
+
+| 编号 | 观察到的事实 | 对应目标/预案 | 缺口或根因 | 改进动作 | 负责人 | 期限 | 验证方式 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 隔离决定等了很久 | 目标 1 | 权限未授权到值班角色 | 修订授权矩阵并培训 | 安全负责人 | 日期 | 下次演练观察 |
+| 2 | 备份可用性未验证 | 目标 2 | 恢复演练缺失 | 安排恢复测试 | 运维负责人 | 日期 | 测试报告 |
+
+写改进动作时尽量可验证：「更新预案」不如「把升级路径写清、明确谁有权批准隔离，并在下次推演中走一遍」。整改项要有负责人、期限和验证方式；没有的，不算关闭。复盘也要写清做得好的地方，否则下一次可能把有效动作丢掉。
+
+判断演练是否有效，可以看：事先定的目标有多少被观察到、出现了哪些预案没写的职责空白、哪些依赖（备份、联系人、法务、供应商）没准备好、同一问题是否重复出现、整改项是否按期关闭。**不要把「通过率」当唯一指标**。
+
+## 六、常见误区
+
+- **把演练办成培训或汇报**：全程讲 PPT、领导念稿，参与者没有做决定；演练要问「你现在会怎么做」。
+- **只叫技术人员**：没有业务、法务、对外沟通和管理层，就测不出跨部门依赖和授权空白。
+- **场景写成剧本，答案提前发下去**：参与者背台词，发现不了问题；NIST 提醒情景不必过度详细，但必须有真实的不确定性。
+- **在生产环境做破坏性动作**：真实的断网、删数据、封账号可能造成真故障；需要实操的放到隔离环境并单独授权。
+- **没有评估标准、没有记录**：复盘变成主观感想，无法证明目标是否达到。
+- **整改只列清单**：没有负责人、期限和验证方式，下一次原样复发。
+- **用桌面推演替代技术测试**：讨论不能证明备份能恢复、切换能完成；它和恢复测试、功能性演练要配合使用。
+
+## 七、落地清单
+
+**演练前**：定目标与范围；选类型；列角色和替补；确认决策权限与升级路径；准备简短情景、注入和评估表；定好不碰生产环境的规则与保密要求。
+
+**演练中**：守住时间盒；让真正负责的人回答；记录观察与决策链；把无法当场回答的问题放进「待查」；不做真实生产操作。
+
+**演练后**：当天或尽快做简短复盘；完成 AAR/IP 并分发；为每个整改项定负责人、期限和验证方式；安排下一次演练或检查；跟踪关闭情况。
+
+**局限**：本文未在真实组织执行演练；NIST SP 800-84 与 HSEEP 来自美国联邦与应急管理语境，具体频次、报备与记录要求以适用法规和内部制度为准。桌面推演只验证讨论与决策，不能代替恢复、切换等功能性验证。
+
+## 外部核验
+
+- NIST SP 800-84 · Guide to Test, Training, and Exercise Programs for IT Plans and Capabilities（测试/培训/演练定义、桌面推演与功能性演练、AAR）：[csrc.nist.gov](https://csrc.nist.gov/pubs/sp/800/84/final)
+- NIST SP 800-84 全文 PDF：[nvlpubs.nist.gov](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-84.pdf)
+- NIST SP 800-34 Rev.1 · Contingency Planning Guide for Federal Information Systems（TT&E、预案维护）：[csrc.nist.gov](https://csrc.nist.gov/pubs/sp/800/34/r1/final)
+- FEMA · Homeland Security Exercise and Evaluation Program（AAR/IP、改进计划）：[fema.gov](https://www.fema.gov/emergency-managers/national-preparedness/exercises/hseep)
+- Ready.gov · Testing & Exercises（测试与演练的目的、收益）：[ready.gov](https://www.ready.gov/testing-exercises)
+
+
+## 常见问题
+### 桌面推演和功能性演练有什么区别？
+NIST SP 800-84 的定义：桌面推演是讨论式演练，人员在教室或分组里讨论自己在紧急情况下的角色和应对，由引导员给出情景并提问，不部署设备或其他资源；功能性演练则让人员在模拟运行环境中实际执行职责，检验特定团队、流程和资产的准备情况，例如通信、通知、IT 设备搭建。前者先找预案和协作的缺口，后者再验证执行能力，不能互相替代。
+### 没有预算、没时间，为什么还要演练？
+演练不是额外负担，而是验证预案能不能用。Ready.gov 列的好处包括：训练人员、明确角色职责、检验预案与流程、发现弱点和资源缺口；NIST 也把桌面推演称为验证预案内容是否可行、成本较低的工具。没有预算时，先做一场不带设备的桌面推演，用现有人员和一个真实风险场景，就能暴露「谁来决定、谁没被通知、备份能不能用」这类问题。
+### 演练情景是不是越详细越好？
+不一定。NIST SP 800-84 专门指出一个常见误解：情景不必非常详细；过于冗长的情景会让参与者花时间分析情景本身，而不是完成演练目标。通常是简短、聚焦的情景更有效；如果要详细情景，应确保内容来自预案并有熟悉预案的人核对，引导员也要能把讨论拉回目标。
+### 怎么判断这次演练有效，而不是走形式？
+看三件事：目标是否事先定好、用可观察的评估标准记录讨论与决策；是否产出了写清长处、不足和改进措施的复盘报告；改进措施是否有负责人和期限，并在下一次演练或检查中验证关闭。FEMA 的 HSEEP 用 After-Action Report/Improvement Plan 记录优势、待改进项、能力表现和纠正措施。演练不是考试，不需要「全员通过」，但必须让问题进入整改闭环。
 
 ----
 <!-- article: https://www.souljian.cn/p/spf-dkim-dmarc-setup-and-verify/ -->
