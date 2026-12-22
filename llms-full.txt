@@ -2,10 +2,284 @@
 
 > 站点：https://www.souljian.cn
 > 作者：SoulJian
-> 内容：全站 239 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
+> 内容：全站 241 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
 > 引用时请保留每篇的 URL 与作者署名。
 > 使用边界：文中命令仅用于自有环境或已获授权的系统。
 
+
+----
+<!-- article: https://www.souljian.cn/p/android-local-data-storage-logs-backups/ -->
+# Android 本地数据自查：存储、日志与备份
+
+- URL: https://www.souljian.cn/p/android-local-data-storage-logs-backups/
+- 分类: 工具类
+- 标签: 移动安全、数据安全、APK
+- 发布: 2026-12-22 / 更新: 2026-12-22
+- 摘要: Android App 本地数据自查：SharedPreferences、内部与外部存储、日志和自动备份里有没有敏感数据，附静态 grep、动态核对与加固清单。
+
+
+**只对自有 App 或已获书面授权的 App 做本地数据检查；本文从防御自查视角梳理存储、日志与备份里的敏感数据风险，不涉及绕过他人设备或获取未授权数据。**
+
+**一句话结论**：Android 本地数据自查围绕「写在哪、写得是否加密、会不会被带走」三问展开：内部存储与 SharedPreferences 默认只做应用隔离、并不加密；外部存储、logcat 日志与自动备份最容易把敏感数据带出去；按 OWASP MASVS-STORAGE-1/2 做静态 grep 加授权环境下的动态取数，逐项确认是否加密、是否排除备份、密钥是否在平台 Keystore 里。
+
+适用对象：Android 应用开发与安全评估人员。iOS 侧对应 Keychain、Data Protection 与备份机制，本文不展开。依据 OWASP MASVS/MASTG 页面核对（2026-12-22）。
+
+## 一、先对齐控制项与存储位置
+
+MASVS 把存储安全拆成两条：**MASVS-STORAGE-1** 要求应用安全地存储敏感数据（不论存放在应用私有目录还是公共目录）；**MASVS-STORAGE-2** 要求应用防止敏感数据意外泄露——典型来源包括日志、备份这类系统能力。MASTG 把高发问题归到几个弱点：MASWE-0001（私有存储中未加密的敏感数据）、MASWE-0002（私有存储之外未加密的敏感数据）、MASWE-0005（日志写入敏感数据）、MASWE-0006（备份未排除敏感数据）。
+
+先把落点与默认隔离程度看清：
+
+| 落点 | 默认情况（MASTG） |
+|---|---|
+| 内部存储（`filesDir` 等） | 文件默认按应用容器隔离，其他应用访问不到；卸载时删除；应检查文件模式，使用 `MODE_PRIVATE`，`MODE_WORLD_READABLE/WRITEABLE`（已废弃）有风险 |
+| 外部存储 | 共享存储（可移动或模拟）；Android 10 及以下有相应权限的恶意应用可能访问应用专属外部目录；用户也能改文件；Android 10（API 29）起引入分区存储，启用后其他应用不能访问应用专属目录 |
+| SharedPreferences | 默认落在 `/data/user/0/<包名>/shared_prefs/` 或 `/data/data/<包名>/shared_prefs/`；`MODE_PRIVATE` 只限制访问，不防拿到文件系统访问权的攻击者 |
+| 日志 | logcat 的缓冲区自 Android 4.1 起只对声明 `READ_LOGS` 的特权系统应用开放，但预装应用仍可能带该权限 |
+| 备份 | `allowBackup` 未设置时默认启用；Android 6.0 起 Auto Backup 会同步最多 25MB 应用数据到 Google Drive；设备的 USB 备份/换机传输也是路径 |
+| Android KeyStore | API 18 起提供应用私有密钥存储；多数现代设备为硬件支持（TEE/安全元件）；软件实现依赖每用户主密钥 |
+
+## 二、三个最容易被忽略的落点
+
+**1）SharedPreferences / 数据库 / 文件里的明文数据。** `MODE_PRIVATE` 或应用沙箱不是加密。MASTG-TEST-0287 针对的是运行时通过 SharedPreferences 写入未加密的敏感数据；MASTG-TEST-0207 则不看 API，直接对比应用调用前后的私有数据目录，找新增或修改的文件，并检查其中是否有敏感数据。评估时还要注意：Base64、十六进制、URL 编码、异或或压缩只是混淆，**不是加密**（MASTG-TEST-0207 的评估说明）。
+
+**2）日志。** MASTG-KNOW-0049 说，记录日志有很多正当理由，但记录敏感数据可能把数据暴露给攻击者或恶意应用，也可能违反用户保密要求；常见入口是 `Log`、`Logger`、`System.out.print`、`System.err.print` 与 `printStackTrace`。静态测试 MASTG-TEST-0231 找这些 API 的引用，动态 MASTG-TEST-0203 在授权设备上核对实际运行时有没有把敏感内容写进日志。
+
+**3）备份。** MASTG-KNOW-0050 与 MASTG-TEST-0262 的核心信息：Manifest 里的 `android:allowBackup` 控制能否备份（未设置时默认启用）；Android 11 及以下用 `android:fullBackupContent`、Android 12 及以上用 `android:dataExtractionRules` 引用规则 XML，xml 里用 `exclude` 排除文件；同时可用 `cloud-backup` 与 `device-transfer` 分别排除云备份与设备间传输；另外 `adb backup` 自 Android 12 起受限、并要求 `android:debuggable="true"`。动态侧由 MASTG-TEST-0216 做备份→卸载重装→恢复，看恢复出来的文件里有没有敏感数据。
+
+## 三、静态检查：先 grep，再落矩阵
+
+**第 1 步：定位存储与日志相关 API。** 在反编译输出（自研 jadx/apktool 解包，流程见站内 [APK 反编译与脱壳](https://www.souljian.cn/p/apk-decompile-unpack-jadx-frida/)）里搜：
+
+```bash
+grep -rnE "SharedPreferences|getSharedPreferences|MODE_WORLD_READABLE|MODE_WORLD_WRITEABLE|openFileOutput|getExternalFilesDir|getExternalCacheDir|MediaStore" .
+grep -rnE "Log\.(v|d|i|w|e)\(|Logger|printStackTrace\(|System\.out\.print|System\.err\.print" .
+```
+
+**第 2 步：核对 Manifest 的备份与明文配置。** 检查 `allowBackup`、`fullBackupContent`、`dataExtractionRules`，以及网络安全配置（`networkSecurityConfig`、`cleartextTrafficPermitted`；传输面评估见[Android 证书固定评估](https://www.souljian.cn/p/android-certificate-pinning-assessment/)）：
+
+```bash
+grep -rnE "allowBackup|fullBackupContent|dataExtractionRules|networkSecurityConfig|usesCleartextTraffic" AndroidManifest.xml
+```
+
+再找到规则文件，看有没有把 `token`、`session`、账号等敏感文件排除；同时确认 `res/xml/` 下的网络配置没有意外放开明文。
+
+**第 3 步：列落点矩阵。** 每类落点写清「数据项、是否敏感、是否加密、密钥在哪、是否进备份、谁可访问」：
+
+| 落点 | 查什么 | 典型问题 |
+|---|---|---|
+| SharedPreferences / DataStore | 是否明文存 token、手机号、账号 | 把应用隔离当加密（0287） |
+| SQLite / Room / 内部文件 | 数据库与文件里是否有明文敏感数据 | 只查 SharedPreferences 漏了文件和数据库 |
+| 外部存储 | 应用专属外部目录、公共目录里有没有敏感文件 | 低版本 Android 下可被其他应用读取（0002） |
+| 日志 | 生产包是否仍有日志代码，是否打印敏感字段 | 调试日志带进发布版（0005） |
+| 备份 | `allowBackup`、两类规则文件、云备份与换机传输 | 默认开启且未用 `exclude` 排除敏感文件（0006） |
+| Keystore | 密钥是否在 KeyStore、是否硬件支持、是否需用户认证 | 密钥硬编码或存在 Keystore 外（0003） |
+
+## 四、动态核对：在授权测试设备上看真实落盘
+
+静态检查只能证明「代码可能会写」，动态才能看到「实际写了什么」。如果代码混淆较重、找不到写入 API 的调用点，可在授权环境用 Frida 对相关 API 做运行时观察（入门见站内 [Frida hook 入门](https://www.souljian.cn/p/frida-hook-basics/)），定位到写入点后再回到文件层面核对。MASTG-TEST-0207 的做法很值得照搬：先取一份应用私有目录作基线，把 App 的各功能与敏感输入走一遍，再取一份做 diff，找出新增或修改的文件并检查敏感数据。对自有 debug 构建（`run-as` 仅适用于可调试包）或经书面授权的测试设备，可用：
+
+```bash
+# 查看应用私有目录里的关键落点（仅自有 debug 构建/授权测试设备）
+adb shell run-as <包名> ls -lR shared_prefs databases files
+adb shell run-as <包名> cat shared_prefs/<文件名>.xml
+
+# 看本机日志里有没有敏感内容
+adb logcat -d | grep -iE "authorization|token|password|session|idcard"
+```
+
+外部存储用 `adb shell ls -lR /sdcard/Android/data/<包名>/` 看应用专属外部目录；备份则按 MASTG-TEST-0216 做「备份→卸载重装→恢复→看恢复文件」。如果取到的文件是编码或压缩过的，按 MASTG 的评估建议识别 Base64、十六进制、URL 编码、异或、zip/tar 等，但要记住这些是混淆不是加密。
+
+## 五、加固顺序
+
+1. **先做数据分级**：先定义哪些是敏感数据（令牌、口令、身份证件、金融信息等），不存的就不存。
+2. **加密与密钥**：落盘的敏感数据用密钥加密；密钥放 Android KeyStore，优先硬件支持的实现；可以用用户认证保护密钥，注意 KeyStore 在锁屏时的可用性依赖具体实现。可用 Key Attestation 与 `KeyInfo.isInsideSecureHardware` 判断密钥是否在安全硬件里。
+3. **落点收敛**：敏感数据不要写外部存储；内部文件用 `MODE_PRIVATE`；只建必要的文件与目录。
+4. **日志治理**：生产包删除日志代码（MASTG-BEST-0002），对必须保留的日志做脱敏；把第三方 SDK 的日志也纳入检查。
+5. **备份排除**：按 Android 版本分别配好 `fullBackupContent` 与 `dataExtractionRules`，用 `exclude` 排除敏感文件，云备份与换机传输分别确认；再用 MASTG-TEST-0216 实测恢复结果。
+6. **复测**：静态 grep、动态取数、日志与备份验证都重跑，对照 MASVS-STORAGE-1/2 与 MASWE-0001/0005/0006 标出关闭项。
+
+## 六、常见误区
+
+- **把应用沙箱当加密**：`MODE_PRIVATE` 只挡住其他应用，不挡拿到文件系统的人（MASTG-TEST-0287）。
+- **只查 SharedPreferences**：数据库、文件、外部存储、DataStore、备份里同样可能落敏感数据。
+- **编码当加密**：Base64/十六进制/异或只是混淆（MASTG-TEST-0207）。
+- **以为日志别人看不到**：预装应用可能带 READ_LOGS（MASTG-TEST-0203）。
+- **以为 allowBackup=false 就万事大吉**：备份规则、换机传输与云备份都要核对，最终以恢复结果为准（MASTG-TEST-0216、0262）。
+- **把密钥放在代码或 Keystore 之外**：对应 MASWE-0003，密钥一旦被读走，加密也就形同虚设。
+
+## 七、局限与边界
+
+- 依据 2026-12-22 核对的 OWASP MASVS/MASTG 页面（存储控制项、内部/外部存储、KeyStore、日志、备份知识页与 TEST-0207/0287/0200/0203/0231/0216/0262 等）；MASTG 持续更新，执行前以当前页面为准。
+- 没有在真实 App 与设备上执行检查（无授权样本）；文中 `adb` 与 `grep` 命令是通用示意，仅可在自有 debug 构建或已获书面授权的设备上运行；`verified` 未写。
+- iOS 的 Keychain、Data Protection 与备份机制不在本文范围；本文不涉及越狱、root 或其他绕过设备安全机制的操作。
+
+## 外部核验
+
+- OWASP MASVS-STORAGE-1（敏感数据安全存储）：[mas.owasp.org](https://mas.owasp.org/MASVS/controls/MASVS-STORAGE-1/)
+- OWASP MASVS-STORAGE-2（防止敏感数据泄露）：[mas.owasp.org](https://mas.owasp.org/MASVS/controls/MASVS-STORAGE-2/)
+- OWASP MASTG-KNOW-0041 · Internal Storage（应用隔离、文件模式、MODE_PRIVATE）：[mas.owasp.org](https://mas.owasp.org/MASTG/knowledge/android/MASVS-STORAGE/MASTG-KNOW-0041/)
+- OWASP MASTG-KNOW-0042 · External Storage（共享存储、分区存储）：[mas.owasp.org](https://mas.owasp.org/MASTG/knowledge/android/MASVS-STORAGE/MASTG-KNOW-0042/)
+- OWASP MASTG-KNOW-0043 · Android KeyStore（API 18、用户认证、硬件支持、KeyInfo）：[mas.owasp.org](https://mas.owasp.org/MASTG/knowledge/android/MASVS-STORAGE/MASTG-KNOW-0043/)
+- OWASP MASTG-KNOW-0049 · Logs（日志泄露风险）：[mas.owasp.org](https://mas.owasp.org/MASTG/knowledge/android/MASVS-STORAGE/MASTG-KNOW-0049/)
+- OWASP MASTG-KNOW-0050 · Backups（allowBackup、Auto Backup、25MB、adb backup 限制）：[mas.owasp.org](https://mas.owasp.org/MASTG/knowledge/android/MASVS-STORAGE/MASTG-KNOW-0050/)
+- OWASP MASTG-TEST-0207 · Runtime Storage of Unencrypted Data in the App Sandbox：[mas.owasp.org](https://mas.owasp.org/MASTG/tests/android/MASVS-STORAGE/MASTG-TEST-0207/)
+- OWASP MASTG-TEST-0287 · Runtime Storage of Unencrypted Data via the SharedPreferences API：[mas.owasp.org](https://mas.owasp.org/MASTG/tests/android/MASVS-STORAGE/MASTG-TEST-0287/)
+- OWASP MASTG-TEST-0200 · Files Written to External Storage：[mas.owasp.org](https://mas.owasp.org/MASTG/tests/android/MASVS-STORAGE/MASTG-TEST-0200/)
+- OWASP MASTG-TEST-0203 · Runtime Use of Logging APIs（logcat 与 READ_LOGS）：[mas.owasp.org](https://mas.owasp.org/MASTG/tests/android/MASVS-STORAGE/MASTG-TEST-0203/)
+- OWASP MASTG-TEST-0231 · References to Logging APIs（含 Remove Logging Code 最佳实践）：[mas.owasp.org](https://mas.owasp.org/MASTG/tests/android/MASVS-STORAGE/MASTG-TEST-0231/)
+- OWASP MASTG-TEST-0216 · Sensitive Data Not Excluded From Backup：[mas.owasp.org](https://mas.owasp.org/MASTG/tests/android/MASVS-STORAGE/MASTG-TEST-0216/)
+- OWASP MASTG-TEST-0262 · References to Backup Configurations Not Excluding Sensitive Data：[mas.owasp.org](https://mas.owasp.org/MASTG/tests/android/MASVS-STORAGE/MASTG-TEST-0262/)
+- OWASP MASWE-0001 · Sensitive Data Stored Unencrypted in Private Storage：[mas.owasp.org](https://mas.owasp.org/MASWE/MASVS-STORAGE/MASWE-0001/)
+- OWASP MASWE-0002 · Sensitive Data Stored Unencrypted Outside of Private Storage：[mas.owasp.org](https://mas.owasp.org/MASWE/MASVS-STORAGE/MASWE-0002/)
+- OWASP MASWE-0003 · Cryptographic Keys Stored Outside of Platform Keystore：[mas.owasp.org](https://mas.owasp.org/MASWE/MASVS-STORAGE/MASWE-0003/)
+- OWASP MASWE-0005 · Insertion of Sensitive Data into Logs：[mas.owasp.org](https://mas.owasp.org/MASWE/MASVS-STORAGE/MASWE-0005/)
+- OWASP MASWE-0006 · Sensitive Data Not Excluded From Backup：[mas.owasp.org](https://mas.owasp.org/MASWE/MASVS-STORAGE/MASWE-0006/)
+
+
+## 常见问题
+### 应用沙箱（MODE_PRIVATE）能当加密用吗？
+不能。OWASP MASTG 写得很清楚：MODE_PRIVATE 让其他应用访问不到这个文件，但它不保护数据免受「拿到文件系统访问权的人」读取——例如设备被攻陷、备份提取、或被 root/解锁的设备。需要保护的令牌、口令等敏感数据应加密存储，密钥放到 Android KeyStore 等平台机制里；对应的弱点是 MASWE-0001（私有存储中的敏感数据未加密）。
+### Android 自动备份默认是开的吗？怎么排除敏感文件？
+MASTG 写：未设置时 android:allowBackup 默认启用；Android 6.0（API 23）起有 Auto Backup for Apps，会与用户的 Google Drive 同步最多 25MB 的应用数据。排除方法：Android 11 及以下用 android:fullBackupContent 引用规则 XML，Android 12 及以上用 android:dataExtractionRules；常用文件名 backup_rules.xml 与 data_extraction_rules.xml，用 exclude 排除文件，还可用 cloud-backup 与 device-transfer 分别控制云备份和换机传输。
+### 日志不是只有系统能看吗，为什么还要查？
+logcat 自 Android 4.1（API 16）起只对声明 READ_LOGS 的特权系统应用开放；但 MASTG 提醒，大量预装应用带有 READ_LOGS 权限，仍有泄露风险，因此不建议把敏感数据写入日志（MASTG-TEST-0203）。静态看代码里有没有 Log/Logger/printStackTrace，动态在授权测试设备上看 logcat 输出；上生产前删除日志代码（MASTG-BEST-0002）。
+### 用了 Android KeyStore 是不是数据就安全了？
+不是。KeyStore 提供的是相对安全的密钥存储：API 18 起可存应用私有密钥，并可要求用户认证后才能使用；多数现代设备是硬件支持的实现（TEE 或安全元件），系统也访问不到密钥，可用 Key Attestation 与 KeyInfo 的 isInsideSecureHardware 检查。但 KeyStore 管的是密钥，不是替你加密所有落盘数据——敏感数据仍要先加密再存，日志、备份、外部存储等泄露面也要各自治理。
+
+----
+<!-- article: https://www.souljian.cn/p/android-certificate-pinning-assessment/ -->
+# Android 证书固定评估：配置、实现与验证边界
+
+- URL: https://www.souljian.cn/p/android-certificate-pinning-assessment/
+- 分类: 工具类
+- 标签: 移动安全、证书固定、APP抓包
+- 发布: 2026-12-22 / 更新: 2026-12-22
+- 摘要: Android 证书固定（SSL Pinning）评估：NSC、TrustManager、OkHttp、WebView 四类实现怎么核对，运行时怎么验证与常见缺陷。
+
+
+**只对自有 App 或已获书面授权的 App 做证书固定评估；本文是配置审查与验证方法，不写绕过证书固定或中间人劫持的步骤。**
+
+**一句话结论**：Android 证书固定的评估分三步——先确认有没有做（NSC 的 `<pin-set>`、自定义 TrustManager、OkHttp `CertificatePinner`、WebView/native/跨平台框架各有各的网络栈），再核对实现是否正确（主机名校验、备用 pin 与有效期、是否误信用户 CA、是否还允许明文），最后在授权环境里用拦截验证运行时到底生不生效；固定是加固手段，不是防绕过的保证。
+
+适用对象：Android 应用（含用跨平台框架打包的 App）的开发者与安全评估人员。iOS 侧对应的是 ATS 与 URLSession 的证书校验/固定，方法有相似处，本文以 Android 为例。依据 OWASP MASVS/MASTG 页面核对（2026-12-22）。
+
+## 一、证书固定防什么、不防什么
+
+OWASP MASTG 的《Certificate Pinning》知识页写得很直接：证书固定用于防止中间人（MITM）攻击——确保 App 只与拥有特定身份的远端端点通信；实现正确时有效，实现不当反而可能让攻击者读取和修改通信。同一页把它定位为 **hardening practice, but it is not foolproof**：攻击者可以通过修改 TrustManager 的校验逻辑、替换资源目录里的固定证书、删改 Network Security Configuration 中的 pin 等方式破坏固定——这些改动都要重打包并重签名 APK，所以 OWASP 建议配合完整性校验、运行时验证与混淆等提高门槛。
+
+对应到 MASVS 控制项：
+
+- **MASVS-NETWORK-1**：应用按当前最佳实践保护全部网络流量（加密与认证远端端点，且不得用低层 API 或第三方库把默认安全机制关掉）。
+- **MASVS-NETWORK-2**：应用对**所有受开发者控制的远端端点**做身份固定（identity pinning），而不是只钉住某一个域名。
+- 相关弱点 **MASWE-0028**（Insecure Identity Pinning）对应 CWE-295。
+
+边界提醒：固定只约束「连的是不是这台服务器」。它替代不了服务端授权、输入校验与数据保护；客户端固定也不能阻止设备已被攻陷后的攻击。
+
+## 二、Android 上常见的四类实现
+
+| 实现方式 | 认在哪里 | 要点（OWASP MASTG） |
+|---|---|---|
+| Network Security Configuration（NSC，Android 7.0 / API 24+） | `AndroidManifest.xml` 里 `android:networkSecurityConfig="@xml/network_security_config"`，文件在 `res/xml/`（名称可变） | OWASP 首推的声明式方式；支持明文开关、自定义信任锚、证书固定、debug-only 覆盖；对 HttpsURLConnection 与 WebView 生效（用自定义 TrustManager 时除外）；**native 代码不适用** |
+| 自定义 `TrustManager`（`javax.net.ssl`） | 源码里的 `X509TrustManager`、`checkServerTrusted` 等 | 把服务器证书装进 KeyStore、只信任其中的证书、用自定义 TrustManager 初始化 SSLContext；低层、易出错：`SSLSocket` 不会自动校验主机名，必须自己用 `HostnameVerifier.verify()` 并检查返回值；不要写 trust-all |
+| 第三方网络库 | 如 OkHttp 的 `CertificatePinner` | MASTG 说 OkHttp 的 CertificatePinner 底层也走自定义 TrustManager 来执行固定规则 |
+| WebView / native / 跨平台框架 | WebView 走 NSC；C/C++/Rust 的 `.so` 自行校验；Flutter 用 Dart HttpClient（BoringSSL）而非平台网络栈 | 同一个 App 里不同网络栈的固定行为可能不一致；Flutter、React Native、Cordova 等要按框架实际网络实现单独确认，「只钉了 Java 层」不够 |
+
+NSC 的执行过程（MASTG）：建立连接时先获取并校验证书，再提取公钥，对公钥计算摘要，与本地 pin 集合比对；只要有一个固定摘要匹配，证书链即被视为有效、连接继续。示例里 `pin-set` 写 `expiration`，`pin` 写 `digest="SHA-256"`。
+
+## 三、静态审查：从 Manifest 到代码
+
+**第 1 步：确认网络配置入口。** 对自有或已授权的 APK 与源码，先看 Manifest 里有没有 `android:networkSecurityConfig` 属性。解码后的目录里可以这样定位：
+
+```bash
+grep -rn "networkSecurityConfig" AndroidManifest.xml
+```
+
+**第 2 步：读 NSC。** 找到对应的 XML 后，逐项看 `<base-config>`、`<domain-config>`、`<pin-set>` 的 `expiration`、每个 `<pin>` 的摘要、`cleartextTrafficPermitted`、`trust-anchors` 与 `debug-overrides`：
+
+```bash
+grep -rnE "pin-set|<pin |digest=|expiration=|debug-overrides|cleartextTrafficPermitted|trust-anchors" res/xml
+```
+
+MASTG-KNOW-0014 的两个细节值得记住：一是 `base-config` 作用于所有连接，`domain-config` 会覆盖它；二是面向 Android 9（API 28）及以上的应用，默认配置是 `cleartextTrafficPermitted="false"`、只信任 `system` 证书。`debug-overrides` 是调试用覆盖项，要确认它不会被误用到正式包。
+
+**第 3 步：搜代码里的自定义校验。** 反编译输出（可用 jadx/apktool，步骤见站内 [APK 反编译与脱壳](https://www.souljian.cn/p/apk-decompile-unpack-jadx-frida/)）里搜：
+
+```bash
+grep -rnE "X509TrustManager|checkServerTrusted|HostnameVerifier|CertificatePinner|TrustManagerFactory|SSLSocket" .
+```
+
+看到 `checkServerTrusted` 或 `HostnameVerifier` 的实现要逐处读：MASTG-TEST-0282 列出的危险写法包括 `checkServerTrusted` 直接 return、总是返回 true、把 `CertificateException` 吞掉、以及只用 `checkValidity()` 当完整校验；MASTG-TEST-0283 则关注 `verify(...)` 实现不当导致主机名校验失效。`SSLSocket` 不会自动校验主机名（MASTG-TEST-0234），没调用 `HostnameVerifier.verify()` 就等于跳过。
+
+**第 4 步：列出全部网络栈与第一方域名。** NSC 只覆盖框架管理的流量（HttpsURLConnection、WebView）；native 代码与跨平台框架要另查。然后确认哪些域名是「受开发者控制、承载核心或安全敏感功能」的第一方域名——固定评估只对这组域名提要求，第三方域名不应仅因出现在流量里就被判为「缺 pin」（MASTG-TEST-0242）。
+
+**第 5 步：落一张覆盖矩阵。**
+
+```text
+第一方域名 | 网络栈（NSC/自定义/第三方/native） | 是否固定 | pin 类型与有效期 | 是否有备用 pin | 主机名校验 | 明文策略
+```
+
+## 四、运行时验证：授权环境里怎么确认真的生效
+
+MASTG-TEST-0244 的理由是：有些实现（尤其混淆、动态加载之后）静态看不出来，所以要在运行时用网络拦截判断固定是否真的在执行；它对实现方式不敏感，且只关注第一方域名。做法要点（仅限自有或已书面授权的测试环境）：
+
+1. 准备自有测试账号、测试设备与测试环境，记录范围与时间；
+2. 按授权在本机测试设备上配置拦截代理（工具文档见 mitmproxy），并安装测试 CA；
+3. 走核心与敏感流程（登录、个人信息、支付等），观察第一方域名的连接行为；
+4. 看证据：固定生效时，应用会拒绝测试 CA 签发的证书，MASTG-TEST-0244 给的典型日志是 `I/X509Util: Failed to validate the certificate chain, error: Pin verification failed`；若流量被成功解密且能看到明文请求，说明该域名没有固定或实现失效；
+5. 把运行时结果填回覆盖矩阵：哪些域名固定、哪些没有、哪些 pin 已过期（MASTG-TEST-0243：pin 过期后 Android 不再强制固定，转而依赖 trust anchors）。
+
+**不要为了「让抓包通过」去绕过固定。** 做评估时如果固定拦住了代理，先记录「已固定且生效」；需要看接口时，按授权与开发配合的合规方式（如测试环境配置、开发方提供的测试构建或测试证书）进行。站内 [手机 APP 抓包：Charles 与 mitmproxy](https://www.souljian.cn/p/mobile-app-traffic-capture-cert/) 讲的是抓包配置，[Frida hook 入门](https://www.souljian.cn/p/frida-hook-basics/) 讲的是动态注入，二者都不在本文的评估操作范围内。
+
+## 五、常见缺陷对照表
+
+| 缺陷 | 对应条目 | 证据/判定 |
+|---|---|---|
+| NSC 里没有对第一方域名配置 pin | MASTG-TEST-0242 | 解包看 NSC 的 `<pin-set>` 覆盖域名，与第一方域名清单对照 |
+| pin 已过期 | MASTG-TEST-0243 | 看 `expiration` 是否已过；过期后固定不再强制 |
+| 运行时仍可被拦截解密 | MASTG-TEST-0244 | 授权测试代理下看到明文请求/响应 |
+| `checkServerTrusted` 形同虚设 | MASTG-TEST-0282 | 读每个实现：直接返回、恒 true、吞异常、只查 validity |
+| `SSLSocket` 未校验主机名 / `HostnameVerifier` 不安全 | MASTG-TEST-0234、0283 | 是否调用并检查 `verify()` 返回值 |
+| 允许明文 HTTP | MASTG-TEST-0235、0236 | Manifest 的 `usesCleartextTraffic`（NSC 存在时被忽略）与 NSC 的 `cleartextTrafficPermitted`；动态看流量 |
+
+修复方向：优先用带备用 pin、有合理 `expiration` 的 NSC 固定；不要写 trust-all TrustManager；用 `SSLSocket` 时显式做主机名校验；不要放开明文；native 与跨平台网络栈单独做固定与验证；改完后重新跑静态与运行时检查。MASTG 也提醒：固定只是加固，不能替代完整性校验等其它层次。
+
+## 六、局限与边界
+
+- 依据 2026-12-22 核对的 OWASP MASVS/MASTG 页面（NSC、Certificate Pinning、TEST-0242/0243/0244/0282/0234/0283/0235/0236 等）；MASTG 为持续更新的社区标准，执行前以当前页面为准。
+- 本文没有在真实 App 上执行评估（无授权样本），命令是通用的 grep 示意，不是某个真实应用的结论；`verified` 未写。
+- 只做配置审查与授权验证，不写绕过固定、去 pinning、中间人劫持他人流量的步骤；测试代理与证书仅可用于自有或已书面授权的设备与环境。
+- iOS 的 ATS、URLSession 证书校验与固定不在本文范围，另行参考 Apple 文档与 MASTG 的 iOS 章节。
+
+相关阅读：[Android 本地数据自查：存储、日志与备份](https://www.souljian.cn/p/android-local-data-storage-logs-backups/)
+
+## 外部核验
+
+- OWASP MASTG-KNOW-0014 · Android Network Security Configuration（NSC 能力、manifest 入口、默认配置）：[mas.owasp.org](https://mas.owasp.org/MASTG/knowledge/android/MASVS-NETWORK/MASTG-KNOW-0014/)
+- OWASP MASTG-KNOW-0015 · Certificate Pinning（固定原理、NSC 示例、备用 pin、过期、TrustManager、OkHttp、WebView、native、跨平台框架）：[mas.owasp.org](https://mas.owasp.org/MASTG/knowledge/android/MASVS-NETWORK/MASTG-KNOW-0015/)
+- OWASP MASVS-NETWORK-1（按最佳实践保护全部网络流量）：[mas.owasp.org](https://mas.owasp.org/MASVS/controls/MASVS-NETWORK-1/)
+- OWASP MASVS-NETWORK-2（对受控远端端点做身份固定）：[mas.owasp.org](https://mas.owasp.org/MASVS/controls/MASVS-NETWORK-2/)
+- OWASP MASTG-TEST-0242 · Missing Certificate Pinning in Network Security Configuration：[mas.owasp.org](https://mas.owasp.org/MASTG/tests/android/MASVS-NETWORK/MASTG-TEST-0242/)
+- OWASP MASTG-TEST-0243 · Expired Certificate Pins in the Network Security Configuration：[mas.owasp.org](https://mas.owasp.org/MASTG/tests/android/MASVS-NETWORK/MASTG-TEST-0243/)
+- OWASP MASTG-TEST-0244 · Missing Certificate Pinning in Network Traffic（运行时拦截验证与日志）：[mas.owasp.org](https://mas.owasp.org/MASTG/tests/android/MASVS-NETWORK/MASTG-TEST-0244/)
+- OWASP MASTG-TEST-0282 · Unsafe Custom Trust Evaluation：[mas.owasp.org](https://mas.owasp.org/MASTG/tests/android/MASVS-NETWORK/MASTG-TEST-0282/)
+- OWASP MASTG-TEST-0234 · Missing Implementation of Server Hostname Verification with SSLSockets：[mas.owasp.org](https://mas.owasp.org/MASTG/tests/android/MASVS-NETWORK/MASTG-TEST-0234/)
+- OWASP MASTG-TEST-0283 · Incorrect Implementation of Server Hostname Verification：[mas.owasp.org](https://mas.owasp.org/MASTG/tests/android/MASVS-NETWORK/MASTG-TEST-0283/)
+- OWASP MASTG-TEST-0235 · Android App Configurations Allowing Cleartext Traffic：[mas.owasp.org](https://mas.owasp.org/MASTG/tests/android/MASVS-NETWORK/MASTG-TEST-0235/)
+- OWASP MASTG-TEST-0236 · Cleartext Traffic Observed on the Network：[mas.owasp.org](https://mas.owasp.org/MASTG/tests/android/MASVS-NETWORK/MASTG-TEST-0236/)
+- OWASP MASWE-0028 · Insecure Identity Pinning（CWE-295）：[mas.owasp.org](https://mas.owasp.org/MASWE/MASVS-NETWORK/MASWE-0028/)
+- mitmproxy 官方文档（授权测试环境下的代理与证书）：[docs.mitmproxy.org](https://docs.mitmproxy.org/stable/)
+
+
+## 常见问题
+### Network Security Configuration 的 pin 是证书指纹还是公钥？
+按 OWASP MASTG 的描述，系统拿到远端证书后先校验证书，再提取公钥（X.509 证书的 SubjectPublicKeyInfo），对公钥算摘要，再与本地 pin 比对；示例里用的是 digest="SHA-256"。所以它固定的是公钥摘要，不是整张证书的指纹。证书续期但密钥不变时，公钥 pin 仍然有效。
+### 做了证书固定，就能放开明文 HTTP 吗？
+不能。证书固定解决的是「是否只信任特定身份的服务器」，明文传输是另一项配置。MASTG 写：面向 Android 9（API 28）及以上的应用默认配置为 cleartextTrafficPermitted="false"；明文检查对应 MASTG-TEST-0235（配置允许明文）与 0236（流量中观察到明文）。两者要同时过关，才谈得上传输安全。
+### 为什么必须有备用 pin 和过期时间？
+MASTG-KNOW-0015 明确建议：始终保留一个备用 pin，以应对主证书意外变更；设置合适的 expiration 并及时更新。MASTG-TEST-0243 还提醒：pin 一旦过期，Android 就不再强制固定，转而依赖已配置的 trust anchors，等于应用可能开始信任原本不想信任的 CA。
+### 运行时抓不到包，就说明证书固定生效了吗？
+不一定，也可能是其他网络错误或根本没走到该域名。要看证据：MASTG-TEST-0244 说明，正确实现固定时，即使系统信任了测试 CA，应用也会拒绝其签发的证书，日志里可能出现 "Pin verification failed"；如果拦截后流量被成功解密并看到明文请求，则说明该第一方域名没有固定或实现失效。结论要结合静态配置与运行时日志一起下。
 
 ----
 <!-- article: https://www.souljian.cn/p/personal-information-compliance-audit-guide/ -->
