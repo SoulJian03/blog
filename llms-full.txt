@@ -2,10 +2,271 @@
 
 > 站点：https://www.souljian.cn
 > 作者：SoulJian
-> 内容：全站 241 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
+> 内容：全站 243 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
 > 引用时请保留每篇的 URL 与作者署名。
 > 使用边界：文中命令仅用于自有环境或已获授权的系统。
 
+
+----
+<!-- article: https://www.souljian.cn/p/ssrf-cloud-metadata-hardening-aws-azure/ -->
+# SSRF 与云元数据防护：AWS、Azure 自查清单
+
+- URL: https://www.souljian.cn/p/ssrf-cloud-metadata-hardening-aws-azure/
+- 分类: 云与容器
+- 标签: 云安全、SSRF、metadata、凭据
+- 发布: 2026-12-22 / 更新: 2026-12-22
+- 摘要: SSRF 打云元数据怎么防？以 AWS、Azure 官方文档为准，自查 IMDSv2 与端点访问前提、实例角色最小权限、出站管控和检测，附 CLI 与判定清单。
+
+
+**只对自有云账号或已获书面授权的资产做配置与自查；本文是防御与加固视角，不写攻击复现或利用步骤。**
+
+**一句话结论**：云元数据防护的目标是「即使 SSRF 打到 169.254.169.254，也拿不到有用的东西」：先弄清各家的访问前提（AWS 的 IMDSv2 要 PUT 取 token 并带头，Azure IMDS 要 `Metadata: true` 且不能带 `X-Forwarded-For`），再把实例角色/托管身份收到最小权限，用实例元数据选项、主机防火墙与出站策略压缩可达面，最后靠凭据使用侧的审计与告警兜底——单靠屏蔽一个 IP 不够。
+
+站内已有 [云 metadata SSRF：169.254.169.254](https://www.souljian.cn/p/cloud-metadata-ssrf-169-254/) 讲这个地址是什么、SSRF 打进去会拿到什么，[CSRF 与 SSRF 的区别](https://www.souljian.cn/p/csrf-ssrf-principles-defense/) 讲 SSRF 的基本原理；这篇只做防守方自查，按云厂商官方文档给出可核对项（2026-12-22 核对）。GCP 官方文档在本机访问返回 000，按「来源实测 200 才写」本文不写 GCP 的具体事实。
+
+## 一、AWS 与 Azure 的元数据服务：先对齐访问前提
+
+| 项目 | AWS EC2 | Azure VM |
+|---|---|---|
+| 端点 | `169.254.169.254`；另有 IPv6 `fd00:ec2::254`（仅 Nitro 实例、IPv6 支持的子网） | `169.254.169.254`；只能在 VM 内访问，通信不出主机 |
+| 访问前提 | IMDSv1 为请求/响应式；IMDSv2 为会话式：先 `PUT /latest/api/token` 并带 `X-aws-ec2-metadata-token-ttl-seconds`（TTL 1 秒至 6 小时，示例 21600），再带 `X-aws-ec2-metadata-token` 请求；带 token 的元数据请求只允许 GET/HEAD，带 `X-Forwarded-For` 的 PUT 会被拒绝 | 请求必须含 `Metadata: true` 头，且不能含 `X-Forwarded-For`，否则一律拒绝；API 无认证、对 VM 内所有进程开放 |
+| 默认状态 | 默认可使用 IMDSv1、IMDSv2 或两者；可配置为只接受 IMDSv2（此时 IMDSv1 调用失败） | 无 IMDSv2 式开关；文档称不应把 IMDS 当敏感数据通道 |
+| 能拿到的身份凭据 | 实例角色的临时凭据 | 托管身份令牌（文档示例用于访问 Key Vault 等 Azure 服务） |
+| 官方加固入口 | 实例元数据选项（版本、hop limit、启用/禁用、IPv6 端点）、账户级默认值与强制 | 本地防火墙按进程限制访问、不要把 IMDS 放在代理后面、最小化托管身份角色 |
+
+AWS 文档还有一个细节：**默认的 PUT 响应 hop limit 是 1**，可以调整；在容器环境里 hop limit 1 可能让调用收不到响应，AWS 建议考虑改成 2，或把 Region 等设置直接传给容器。IMDSv2 会话令牌由请求头指定 TTL，最小 1 秒、最大 6 小时（示例用 21600 秒）。
+
+## 二、AWS 自查：查选项、强 IMDSv2、再看权限
+
+```bash
+# 1) 查看实例当前的元数据选项（只读）
+aws ec2 describe-instances --instance-ids <instance-id> \
+  --query 'Reservations[].Instances[].MetadataOptions' --output json
+
+# 2) 调整单台实例：只接受 IMDSv2，保持元数据服务开启
+aws ec2 modify-instance-metadata-options --instance-id <instance-id> \
+  --http-tokens required --http-endpoint enabled --http-put-response-hop-limit 1
+
+# 3) 账户级默认值（每个 Region 单独配置；另可用 --http-tokens-enforced enabled 在启动时强制 IMDSv2）
+aws ec2 modify-instance-metadata-defaults --http-tokens required --http-put-response-hop-limit 1
+```
+
+读这几条时注意官方约束：
+
+- 可配置项包括：实例元数据服务启用/禁用（禁用后任何代码都访问不到实例元数据）、IPv6 端点、元数据版本（IMDSv2 only / 两者皆可）、hop limit 1–64、实例标签访问。
+- 配置层次与优先级（从高到低）：实例级（启动时指定）> 账户级默认（按 Region）> AMI（`imds-support=v2.0` 时启动自动用 IMDSv2、hop limit 2）；**账户级默认不影响已有实例**。
+- 对运行中实例修改后会先显示 pending，后续 describe 变为 applied。
+- AWS 文档给的迁移顺序是：先确认实例上所有软件支持 IMDSv2 → 再把默认改为 `httpTokens=required`（禁用 IMDSv1）→ 最后再启用强制；并提醒容器环境可考虑 hop limit 2。
+- 如果实例根本不需要元数据，可把 `--http-endpoint` 设为 `disabled`（先确认无依赖：实例角色凭据、启动脚本等都可能依赖它）。
+- 凭据权限：实例元数据里的角色凭据权限就是实例角色被授予的权限。按 IAM 最小权限原则删掉不需要的权限（AWS 有完整的 IAM 最佳实践与 EC2 实例角色文档）。如果怀疑凭据已经泄露，影响范围自查步骤见站内 [云 AK/SK 泄露：一对密钥能撬开多大范围](https://www.souljian.cn/p/cloud-ak-sk-credential-leak/)。
+
+## 三、Azure 自查：限制谁能访问 IMDS
+
+Azure 文档的关键事实已在第一节列出：请求必须带 `Metadata: true`、不能带 `X-Forwarded-For`；IMDS 在 VM 内对所有进程开放、无认证；它不是敏感数据的通道。官方给出的建议包括：
+
+- 如果并非每个进程都需要 IMDS，用**本地防火墙规则**限制对元数据端点的访问——例如只允许已知系统进程访问，拒绝其余进程；
+- 访问 IMDS 时必须绕过代理（文档要求 HTTP 客户端禁用代理，`curl` 示例用 `--noproxy "*"`），IMDS 不支持放在代理后面；
+- IMDS 请求必须从 VM 的主网卡、主 IP 发出，且 DHCP 必须启用。
+
+在自有 VM 内可以用官方示例验证元数据服务是否可达（若防火墙已限制，这里会失败——这是预期）：
+
+```bash
+curl -s -H Metadata:true --noproxy "*" "http://169.254.169.254/metadata/instance?api-version=2025-04-07" | jq
+```
+
+对托管身份：只启用/分配必要的身份，用 Azure RBAC 把角色授予到最小范围，并定期清理不用的身份与角色分配；IMDS 能请求到托管身份令牌，令牌能访问什么由角色决定。Azure 文档中关于获取托管身份的步骤见「Acquire an access token」页面。
+
+## 四、SSRF 防线：把「打到元数据」变难、变没用
+
+OWASP SSRF Prevention Cheat Sheet 的办法可以叠成多层：
+
+- **优先 allowlist**：应用只能请求确定的、可信的目标时，用白名单而不是黑名单；deny-list 容易被绕过，只作最后手段。
+- **禁用自动跟随重定向**：防止校验后的 URL 被重定向到内网或元数据地址。
+- **DNS rebinding 防护**：OWASP 明确指出只用域名白名单不能防 DNS rebinding——要把解析后的目的 IP 与允许网段比对，并确保 HTTP 客户端只连接校验过的地址（连接与校验之间不能再次解析绑定到不同 IP）。
+- **黑名单兜底范围**：OWASP 列出的最小范围包括 AWS IMDS 的 `169.254.169.254` 与 `fd00:ec2::254`、Azure IMDS 的 `169.254.169.254`、`169.254.0.0/16`（还覆盖 ECS 任务凭据 `169.254.170.2` 等）、回环、私网、IPv6 链路本地/唯一本地、组播等。
+- **迁 IMDSv2 并禁用 IMDSv1**：OWASP 明确说 IMDSv2 是 additional defense-in-depth，可缓解部分 SSRF；对 AWS 用户建议迁移到 IMDSv2 并停用 IMDSv1——这正是第二节 `--http-tokens required` 的用途。
+
+## 五、一页自查清单
+
+| 检查项 | AWS 侧做法 | Azure 侧做法 | 证据/判据 |
+|---|---|---|---|
+| 元数据服务是否必需 | 不需要则 `--http-endpoint disabled`；需要则保持开启并收紧 | 不需要的进程用本地防火墙挡住 | 配置/防火墙规则 + 复测 |
+| 强制 IMDSv2 | `--http-tokens required`；可账户级默认/启动强制 | 无 IMDSv2 开关；依赖 `Metadata: true`、禁 `X-Forwarded-For` 与进程限制 | describe 输出 / 文档约束 |
+| hop limit | 默认 1；容器环境评估是否设 2 | — | `MetadataOptions` |
+| 账户级默认 | `modify-instance-metadata-defaults`，注意不影响已有实例 | — | 账户配置记录 |
+| 身份权限 | 实例角色最小权限 | 托管身份最小 RBAC 角色 | IAM/角色分配审查 |
+| 应用层 SSRF | allowlist、禁自动重定向、按解析 IP 校验 | 同 | 代码审查与测试 |
+| 审计 | 用 CloudTrail 查角色凭据的 API 调用 | 用云上审计日志 | 日志与告警 |
+
+## 六、常见误区
+
+- **「屏蔽 169.254.169.254 就安全了」**：OWASP 明确说 deny-list 容易被绕过、优先 allowlist，且还要管重定向与 DNS rebinding。
+- **「IMDSv2 是银弹」**：OWASP 称为 additional defense-in-depth；能控制 PUT 与 header 的 SSRF 仍可能够到，角色权限与主机限制同样重要。
+- **「Azure 没 IMDSv2，所以没法防」**：Azure 靠 `Metadata: true` / 拒绝 `X-Forwarded-For`、本地防火墙限制进程、最小权限托管身份一起防。
+- **「实例角色只是读一下，给大点没事」**：元数据里的凭据就是这个角色的权限，权限越大泄漏后果越重。
+- **「应用不需要元数据，所以不用管」**：默认 AWS 实例可用 IMDSv1/v2（除非改成 only v2 或禁用）；不用的能力应该关掉或限制。
+
+## 七、局限与边界
+
+- 依据 2026-12-22 核对的官方文档：AWS EC2 用户指南（IMDSv1/v2、选项配置、实例元数据访问注意事项）、AWS CLI 参考（describe-instances、modify-instance-metadata-options、modify-instance-metadata-defaults）、AWS IAM 最佳实践与 EC2 实例角色文档、Azure 实例元数据服务文档、Azure 托管身份文档、OWASP SSRF Prevention Cheat Sheet。各云文档会更新，执行前以当前页面为准。
+- 本机访问 GCP 官方文档为 000，本文未写 GCP 具体配置；需要 GCP 时请另行核对官方文档。
+- 文中命令与配置未在真实云账号执行（没有可用测试账号）；`verified` 未写；不写攻击复现或利用步骤，只对自有或已获书面授权的资产做配置与验证。
+
+## 外部核验
+
+- AWS EC2 · Use the Instance Metadata Service to access instance metadata（IMDSv1/v2、PUT 取 token、TTL、hop limit 默认 1、只接受 IMDSv2 后 IMDSv1 失败）：[docs.aws.amazon.com](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-instance-metadata-service.html)
+- AWS EC2 · Configure the Instance Metadata Service options（可配置项、账户/AMI/实例层次与优先级、v2.0 AMI）：[docs.aws.amazon.com](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-instance-metadata-options.html)
+- AWS EC2 · Access instance metadata for an EC2 instance（迁移顺序、容器 hop limit 2、实例元数据访问注意事项）：[docs.aws.amazon.com](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instancedata-data-retrieval.html)
+- AWS EC2 · IAM roles for Amazon EC2（实例角色）：[docs.aws.amazon.com](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/iam-roles-for-amazon-ec2.html)
+- AWS IAM · Security best practices（最小权限等）：[docs.aws.amazon.com](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html)
+- AWS CLI · ec2 describe-instances：[docs.aws.amazon.com](https://docs.aws.amazon.com/cli/latest/reference/ec2/describe-instances.html)
+- AWS CLI · ec2 modify-instance-metadata-options（http-tokens、hop limit 1–64、http-endpoint）：[docs.aws.amazon.com](https://docs.aws.amazon.com/cli/latest/reference/ec2/modify-instance-metadata-options.html)
+- AWS CLI · ec2 modify-instance-metadata-defaults（账户级默认、http-tokens-enforced）：[docs.aws.amazon.com](https://docs.aws.amazon.com/cli/latest/reference/ec2/modify-instance-metadata-defaults.html)
+- Microsoft Learn · Azure Instance Metadata Service（169.254.169.254、Metadata: true、拒绝 X-Forwarded-For、无认证、不是敏感数据通道、防火墙建议、代理要求）：[learn.microsoft.com](https://learn.microsoft.com/en-us/azure/virtual-machines/instance-metadata-service)
+- Microsoft Learn · Managed identities for Azure resources（托管身份概览）：[learn.microsoft.com](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview)
+- Microsoft Learn · Use managed identities on a virtual machine to acquire access token（从 IMDS 请求托管身份令牌）：[learn.microsoft.com](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token)
+- AWS CloudTrail · Working with CloudTrail event history（用事件历史追溯角色凭据的 API 调用，时间窗 90 天）：[docs.aws.amazon.com](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/view-cloudtrail-events.html)
+- OWASP · Server Side Request Forgery Prevention Cheat Sheet（allowlist、禁重定向、DNS rebinding、IMDSv2、deny-list 最小范围）：[cheatsheetseries.owasp.org](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html)
+
+
+## 常见问题
+### 把 169.254.169.254 屏蔽掉，能防住 SSRF 打元数据吗？
+不够。OWASP SSRF Prevention Cheat Sheet 说 deny-list 容易被绕过、应优先 allowlist；不得已时才屏蔽最小范围（包括 AWS IMDS 的 169.254.169.254、IPv6 端点 fd00:ec2::254，以及 169.254.0.0/16 等链路本地、私网、回环、组播范围）。同时要禁掉自动跟随重定向、并按 DNS 解析出的 IP 做校验后再连接（防 DNS rebinding）。屏蔽地址只是兜底，还要配合最小权限、实例元数据选项和出站控制。
+### AWS 强制 IMDSv2 后，SSRF 是不是就打不到了？
+OWASP 把 IMDSv2 称为 additional defense-in-depth，能挡住一部分 SSRF（需要能发 PUT 取 token 并带自定义 header），但不是绝对安全。AWS 文档建议先把实例上软件都确认支持 IMDSv2，再把 http-tokens 设为 required（此时 IMDSv1 调用会失败），之后才考虑账户级强制；同时把实例角色权限收到最小。
+### Azure 没有 IMDSv2，是不是防不了？
+Azure IMDS 的访问前提是请求必须带 Metadata: true 且不能带 X-Forwarded-For，否则服务直接拒绝；但它是无认证的，VM 内任何进程都能访问，文档明确说它不是敏感数据的通道。防御重点是：不需要访问的进程就别让它访问（文档建议用本地防火墙规则只允许特定进程）、给托管身份最小角色权限、并且不要把 IMDS 放在代理后面。
+### 实例角色或托管身份权限为什么重要？
+元数据服务能拿到实例身份相关的凭据：AWS 是实例角色凭据，Azure 可从 IMDS 请求托管身份令牌（文档示例用它去访问 Key Vault 等 Azure 服务）。凭据的权限就是角色或身份被授予的权限，角色给大了，泄漏后的损失会成倍放大。所以强制 IMDSv2、限制访问、最小权限、审计要一起做；拿到泄露凭据后的影响范围自查见站内云 AK/SK 泄露文章。
+
+----
+<!-- article: https://www.souljian.cn/p/wechat-miniprogram-capture-troubleshooting/ -->
+# 微信小程序抓包排错：抓不到请求的几种原因
+
+- URL: https://www.souljian.cn/p/wechat-miniprogram-capture-troubleshooting/
+- 分类: 工具类
+- 标签: 小程序抓包、微信小程序、移动安全
+- 发布: 2026-12-22 / 更新: 2026-12-22
+- 摘要: 微信小程序抓包抓不到请求？按请求是否发出、代理是否收到、证书信任、forceCellularNetwork、HTTP/3 与 QUIC、WebSocket、缓存与域名配置排查。
+
+
+**只对自有小程序或已获书面授权的小程序抓包；本文只做排错，不写绕过证书固定或入侵他人系统的步骤。**
+
+**一句话结论**：抓不到小程序请求，先别急着怪证书固定。按「请求有没有发出 → 流量有没有到代理 → 证书有没有被信任 → 走的协议/通道 HTTP 代理能不能看到 → 是不是根本没发请求」的顺序排查：官方文档能直接对上的原因包括服务器域名/端口与证书配置、开发者工具的域名校验开关，以及 `forceCellularNetwork`、`useHighPerformanceMode` 下的 HTTP/3（QUIC）、`wx.connectSocket` 的 wss 与 `enableCache` 缓存等。
+
+适用对象：已按 [微信小程序抓包：PC 端与手机端两条路](https://www.souljian.cn/p/wechat-miniprogram-traffic-capture/) 或 [小程序渗透：抓包、协议、接口与业务逻辑](https://www.souljian.cn/p/wechat-miniprogram-pentest/) 配好代理和证书、却仍然抓不到请求的测试人员。本文基于微信官方文档与 mitmproxy 官方文档核对（2026-12-22）；工具用法与未公开利用不在范围。
+
+## 一、先分清：是「请求失败」还是「抓包没看到」
+
+微信网络文档列了服务器域名与 TLS 的硬要求，很多「抓不到」其实是请求根本没发出去或在 TLS 层失败：
+
+- 每个小程序需要事先设置通讯域名，小程序只可以与指定域名通信（覆盖 `wx.request`、`wx.uploadFile`、`wx.downloadFile`、`wx.connectSocket`）。
+- 域名只支持 https（请求、上传、下载）与 wss（WebSocket）；域名不能用 IP（局域网 IP 除外）或 localhost。
+- 端口规则：https 域名配了端口就只能请求该端口，例如配置了 `https://myserver.com:8080` 后请求 8080 之外的端口都会失败；不配端口时，URL 里连默认 443 都不能写；wss 域名无需配置端口，默认允许该域名下所有端口。
+- 证书要求：证书有效、被系统信任、域名与证书一致、信任链完整；TLS 必须 1.2 及以上；iOS 不支持自签名证书并要满足 ATS 要求。
+- 基础库 2.4.0 起网络接口允许与局域网 IP 通信，但不允许与本机 IP 通信；2.7.0 起提供 UDP（`wx.createUDPSocket`），2.18.0 起提供 TCP（`wx.createTCPSocket`，只允许同局域网非本机 IP 和已配置的域名）。
+- 开发者工具里可以临时开启「开发环境不校验请求域名、TLS 版本及 HTTPS 证书」，此时开发者工具中和手机开启调试模式时都不校验；官方建议域名配置成功后关闭该选项，并在各平台测试。**手机出现「开调试模式能发请求、关调试模式不能发」时，先核对是否跳过了域名校验，再核对服务器域名和证书配置。**
+
+所以第一步不是看代理，而是看小程序自身的 `fail` 回调/错误信息与后台域名、证书配置。
+
+## 二、代理根本没收到流量
+
+| 常见原因 | 怎么确认 | 处理 |
+|---|---|---|
+| 手机在用蜂窝网络，或用了 `forceCellularNetwork` | `wx.request`（2.21.0+）与 `wx.connectSocket`（2.29.0+）有 `forceCellularNetwork` 参数，默认 false，设 true 会强制走蜂窝 | 手机连 Wi-Fi 并设好 Wi-Fi 代理；代码里关掉该参数再试 |
+| 代理监听地址不对 | `mitmproxy`/Charles 若只监听 127.0.0.1，手机连不上 | 监听局域网地址/0.0.0.0，确认电脑与手机同网段 |
+| PC 端规则漏了进程 | 站内抓包实战提到：新版 PC 微信的小程序容器进程是 `WeChatAppEx.exe`（老版本是 `WeChat.exe`），Proxifier 规则没覆盖就看不到 | 规则覆盖容器进程，协议包含 HTTPS |
+| 系统代理未生效或冲突 | 有些网络请求不走系统代理；另有其他代理/VPN 接管 | 用控制实验验证（见下） |
+
+先做控制实验：在**同一台设备**上用浏览器访问一个 HTTPS 页面，看代理有没有记录；如果浏览器也看不到，问题在代理可达性、证书或网络，不在小程序。
+
+```bash
+# 本机确认代理端口在监听（端口按你的工具设置，例：8888）
+lsof -iTCP:8888 -sTCP:LISTEN
+
+# 在能抓包的接口上看有没有 UDP 443（QUIC）流量
+sudo tcpdump -ni <接口> 'udp port 443'
+```
+
+## 三、代理有 CONNECT，但看不到内容
+
+这层主要是 TLS 信任问题：
+
+- iOS 装完证书要去「通用 → 关于本机 → 证书信任设置」打开开关；
+- Android 7+ 不再信任用户证书，需要系统证书区（真机需 root 或 Magisk 模块）或模拟器；步骤见站内抓包实战那篇。
+- 如果控制实验（浏览器）能抓、只有小程序内容解密不了，再考虑小程序容器层的证书固定。站内抓包实战的总结是：小程序容器对证书固定比普通 App 宽松，多数情况装好系统证书就能抓；确认是否真的 pinning、怎么评估，见 [Android 证书固定评估](https://www.souljian.cn/p/android-certificate-pinning-assessment/)。本文不写绕过方法。
+
+## 四、协议与参数：HTTP 代理看不到的那部分
+
+mitmproxy 的协议文档写明：支持 HTTP/1、HTTP/2、WebSocket、HTTP/3 与通用 TCP/UDP 代理，但 **HTTP/3 只在 reverse proxy、local 和 WireGuard 模式下可用**。普通的显式 HTTP 代理（客户端把代理设为 `IP:端口`）走 CONNECT 转发 TCP，不会代理 UDP/QUIC。微信 `wx.request` 的相关参数正好可能把请求带离这条通道：
+
+- `useHighPerformanceMode`：默认 true，从基础库 v3.5.0 起在 Android 端默认开启。官方说明该模式「默认支持 HTTP3……除声明了 enableChunked 后会走 HTTP1 以外，均会自动开启 HTTP2/HTTP3 等优化能力」，且 `enableQuic`、`enableHttp2` 参数会被强制开启；暂仅支持 Android，iOS/PC 设置后仍用原 request 模块。
+- `enableQuic`：默认 false；官方描述为是否开启 QUIC/h3 协议（各端实现有差异，以文档为准）。
+- `enableHttp2`：默认 false。
+- `enableChunked`：默认 false；开启 transfer-encoding chunked，文档说明该模式下不走 HTTP2/HTTP3 而走 HTTP1。
+- `enableCache`：默认 false；开启 HTTP 缓存后可能命中缓存，抓不到新请求。
+- `wx.connectSocket`：`url` 要求是 wss 接口地址，且有 `timeout`、`forceCellularNetwork` 等参数；mitmproxy 支持 WebSocket，抓不到时要先确认请求是否真的建立、用的是不是 wss。
+
+此外，小程序还能用 `wx.createUDPSocket`（UDP）与 `wx.createTCPSocket`（TCP），它们更不是 HTTP 代理的对象。
+
+**代码层怎么找**：把 wxapkg 解包看源码（wxapkg 的拿取与解包见站内抓包实战那篇），在输出目录搜这些关键字：
+
+```bash
+grep -rnE "forceCellularNetwork|useHighPerformanceMode|enableQuic|enableHttp2|enableChunked|enableCache|wx\.connectSocket|createUDPSocket|createTCPSocket" .
+```
+
+出现 `useHighPerformanceMode`（Android 默认开启）或 `enableQuic: true`，就要把 QUIC/UDP 纳入排查：用上面的 `tcpdump` 看是否有 UDP 443；如果需要解密 HTTP/3，得用 mitmproxy 文档列出的支持模式（reverse proxy、local、WireGuard）或在授权范围内评估，而不是继续用普通的显式代理。
+
+## 五、请求根本没发：缓存、云托管与「服务端渲染」
+
+- **缓存**：`enableCache` 开启后可能命中 HTTP 缓存；换账号、清缓存再进页面复测。
+- **微信云托管**：网络文档写它可通过 `callContainer` 和 `connectContainer` 通过微信私有协议向云托管服务发起 HTTPS 调用和 WebSocket 通信，且无需配置通讯域名。遇到走云托管的请求抓不到时，先确认它是否属于这类通道。
+- **数据并非每次请求**：页面初始化已拿到数据、数据来自本地缓存或服务端渲染时，抓包看不到新的业务请求，不等于抓包失败。
+
+## 六、一页排错顺序
+
+| 现象 | 先查 | 判据/下一步 |
+|---|---|---|
+| 小程序直接报网络失败 | 服务器域名、端口、TLS/证书、域名校验是否被跳过 | 对照官方文档逐条核对；看 fail 回调 |
+| 浏览器能抓、小程序不能 | 小程序容器证书信任、pinning | 系统证书是否生效；见证书固定评估 |
+| 代理完全没记录 | 蜂窝/`forceCellularNetwork`、监听地址、PC 进程规则 | 控制实验；改参数重试 |
+| 只看到 CONNECT 或连接失败 | 证书信任 | 打开证书信任；iOS 开关、Android 7+ 系统证书 |
+| HTTPS 域名解不开、但有 UDP 443 | `useHighPerformanceMode`/`enableQuic` | QUIC 走 UDP，普通代理看不到 |
+| 偶尔/部分请求缺失 | `enableCache`、云托管、服务端渲染 | 清缓存、换账号、确认通道 |
+
+## 七、常见误区
+
+- **抓不到就认定证书固定**：域名/端口、代理未生效、蜂窝、QUIC、缓存都排在它前面。
+- **只测开发者工具**：开发者工具勾了「不校验域名」，手机开调试模式也不校验；真机发布版行为可能不同。
+- **手机用 4G 还设 Wi-Fi 代理**：代理不生效，先连 Wi-Fi 或确认 `forceCellularNetwork`。
+- **把 CONNECT 当成明文**：CONNECT 只是隧道；内容是否可见取决于 TLS 是否被解密。
+- **忽略 UDP/QUIC**：HTTP 代理看不到 UDP，Android 上 `useHighPerformanceMode` 默认开 HTTP/3 后更要注意。
+
+## 八、局限与边界
+
+- 依据 2026-12-22 核对的微信官方文档（网络使用说明、wx.request、wx.connectSocket）与 mitmproxy 官方文档（Protocols 页）；微信版本、基础库版本与平台差异以官方当前页面为准。
+- 没有在真实小程序上做端到端复现（无授权测试环境/测试机）；文中命令为通用示例；`verified` 未写。
+- 只对自有或已获书面授权的小程序抓包；本文不写绕过证书固定、改包或入侵的步骤；需要评估固定时走站内证书固定评估的方法，且仅在授权范围内进行。
+
+## 外部核验
+
+- 微信官方 · 网络使用说明（域名配置、端口规则、TLS 要求、跳过域名校验、云托管私有协议、UDP/TCP 能力）：[developers.weixin.qq.com](https://developers.weixin.qq.com/miniprogram/dev/framework/ability/network.html)
+- 微信官方 · wx.request（timeout 默认 60000、useHighPerformanceMode、enableQuic、enableChunked、enableCache、forceCellularNetwork）：[developers.weixin.qq.com](https://developers.weixin.qq.com/miniprogram/dev/api/network/request/wx.request.html)
+- 微信官方 · wx.connectSocket（wss 接口地址、forceCellularNetwork、timeout）：[developers.weixin.qq.com](https://developers.weixin.qq.com/miniprogram/dev/api/network/websocket/wx.connectSocket.html)
+- mitmproxy 官方 · Protocols（HTTP/2、WebSocket、HTTP/3 仅 reverse proxy/local/WireGuard 模式、TCP/UDP 代理）：[docs.mitmproxy.org](https://docs.mitmproxy.org/stable/concepts/protocols/)
+- mitmproxy 官方文档首页：[docs.mitmproxy.org](https://docs.mitmproxy.org/stable/)
+- tcpdump 手册（授权测试中抓底层包）：[tcpdump.org](https://www.tcpdump.org/manpages/tcpdump.1.html)
+
+
+## 常见问题
+### 开发者工具里能抓到、真机上抓不到，先查什么？
+先查证书与域名校验两件事：iOS 装完证书要在“证书信任设置”里打开；Android 7+ 不信任用户证书，要用系统证书或模拟器。另外微信网络文档说，开发者工具里可以临时开启「开发环境不校验请求域名、TLS 版本及 HTTPS 证书」，手机开启调试模式时也不校验；官方建议域名配好后关闭该选项测试。手机出现“开调试模式能发请求、关调试点不能发”时，先核对是否跳过了域名校验，再核对服务器域名和证书配置。
+### 开了代理却什么都看不到，可能是什么原因？
+先看流量有没有到代理：手机用蜂窝网络时 Wi-Fi 代理不生效；wx.request 的 forceCellularNetwork（2.21.0+）和 wx.connectSocket 的同名参数（2.29.0+）默认 false，设了 true 会强制走蜂窝；PC 端 Proxifier 规则容易漏掉小程序容器进程（站内旧文提过新版是 WeChatAppEx.exe，老版本是 WeChat.exe）；代理监听地址若只绑 127.0.0.1，手机也连不上。最后才需要底层抓包看是不是 UDP/QUIC。
+### 小程序默认会走 HTTP/3 吗？
+官方 wx.request 文档写：useHighPerformanceMode 默认 true，从基础库 v3.5.0 起在 Android 端默认开启；该模式下除声明了 enableChunked 会走 HTTP1 外，会自动开启 HTTP2/HTTP3 等优化能力。enableQuic 默认 false，但开启高性能模式后会被强制开启；iOS/PC 暂不生效。QUIC 走 UDP，普通 HTTP 代理看不到，所以 Android 上抓不到时要把这条列入排查。
+### 抓不到请求，是不是证书固定？
+不一定，它排在后几项。先排除域名与端口配置、手机代理是否生效、证书是否被信任、请求是否走了 QUIC/UDP 或缓存。站内抓包实战里总结过：小程序容器对证书固定比普通 App 宽松，多数情况装好系统证书就能抓；如果证书信任已确认、代理收到 CONNECT 却连接失败或被重置，才考虑容器层的证书固定，并按授权用评估方式确认（见站内 Android 证书固定评估），不要对未授权目标做绕过。
 
 ----
 <!-- article: https://www.souljian.cn/p/android-local-data-storage-logs-backups/ -->
