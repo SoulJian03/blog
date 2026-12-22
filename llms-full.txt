@@ -3580,6 +3580,8 @@ kubectl auth can-i --list --as=system:serviceaccount:default:default
 - Kubernetes RBAC 官方文档（提权防护、bind 与 escalate 的定义）：[kubernetes.io](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)
 - ServiceAccount 管理（1.24 起 token 不再存 Secret、投影有效期）：[kubernetes.io](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/)
 
+延伸阅读：[K8s 加固 checklist：一份可执行的审计清单](https://www.souljian.cn/p/kubernetes-hardening-audit-checklist/)
+
 
 ## 常见问题
 ### 为什么 kubectl auth can-i --list 看到一片 yes，不能判成默认 SA 权限过大？
@@ -3815,6 +3817,8 @@ curl -k -sS -o /dev/null -w '%{http_code}\n' https://NODE:10250/pods
 如果 10250 只对控制面开放，外部扫描看不到，不代表节点内部没有风险；拿到一个低权限 Pod 后，仍可能从 Pod 网络访问节点 10250。所以修复不能只看安全组，还要看 kubelet 自身的匿名认证和 RBAC。这类检查只做一次不够，节点扩容、重装或托管升级后都要抽测，至少每季度复测一次并写入节点基线。
 
 自查顺序可以压缩成一句话：先看 401/403/200，再看 `/pods` 返回什么，最后才判断 `/exec` 是否需要 WebSocket 验证。把这三步分开，报告才不会把“端口开放”写成“已经拿到容器”。
+
+延伸阅读：[K8s 加固 checklist：一份可执行的审计清单](https://www.souljian.cn/p/kubernetes-hardening-audit-checklist/)
 
 
 ----
@@ -7696,7 +7700,7 @@ wevtutil qe Security /q:"*[System[(EventID=4625)]]" /c:20 /f:text
 2. **`net user` 报错正常、Security 日志要提权、4688 要开审核**——这三条都会让排查结果看起来"干净"，其实是没看到。
 3. **只查 HKLM 启动项会漏用户级持久化**，用 `Win32_StartupCommand` 补上。
 
-延伸阅读：[Linux 应急响应：先止损，再取证](https://www.souljian.cn/p/linux-incident-response-steps/) · [时间线分析](https://www.souljian.cn/p/forensic-timeline-analysis/) · [EDR 专项：从告警到攻击链还原](https://www.souljian.cn/p/edr-alert-attack-chain/) · [威胁情报落地](https://www.souljian.cn/p/threat-intelligence-ioc-usage/)
+延伸阅读：[Linux 应急响应：先止损，再取证](https://www.souljian.cn/p/linux-incident-response-steps/) · [时间线分析](https://www.souljian.cn/p/forensic-timeline-analysis/) · [EDR 专项：从告警到攻击链还原](https://www.souljian.cn/p/edr-alert-attack-chain/) · [威胁情报落地](https://www.souljian.cn/p/threat-intelligence-ioc-usage/) · [Windows 事件日志取证：登录、进程、服务三类关键 ID](https://www.souljian.cn/p/windows-event-log-forensics-login-process-service/)
 
 
 ## 常见问题
@@ -7715,7 +7719,7 @@ wevtutil qe Security /q:"*[System[(EventID=4625)]]" /c:20 /f:text
 - 分类: 漏洞
 - 标签: ActiveMQ、CVE-2023-46604、OpenWire、反序列化、RCE、漏洞应急
 - 发布: 2026-12-03 / 更新: 2026-12-05
-- 摘要: ActiveMQ 5.15.16/5.16.7/5.17.6/5.18.3 之前版本，OpenWire 反序列化未认证 RCE。含资产识别、检测与修复路径。
+- 摘要: ActiveMQ 5.15.16/5.16.7/5.17.6/5.18.3 之前版本，OpenWire 反序列化未认证 RCE：影响版本、检测与修复路径。
 
 
 ## 一句话结论
@@ -8344,7 +8348,7 @@ ss -tln | awk '$4 ~ /^0\.0\.0\.0/ || $4 ~ /^\*/' | wc -l
 > 排查发现 ptunnel ×2、udp/53 监听、/tmp 下三个脚本，经核对均为当日授权实验产物，**无未知进程、无异常外连、无未授权计划任务**。
 
 **如果写成"发现 ICMP 隧道后门"，就是把实验室当成了被入侵的生产机**——**这类误报在护网里会直接消耗掉一整天。**
-延伸阅读：[Linux/Windows 入侵排查指南](https://www.souljian.cn/p/host-intrusion-investigation-guide/) · [Volatility 内存取证](https://www.souljian.cn/p/volatility-memory-forensics-plugins/) · [告警降噪与误报处置](https://www.souljian.cn/p/alert-noise-reduction-false-positive/)
+延伸阅读：[Linux/Windows 入侵排查指南](https://www.souljian.cn/p/host-intrusion-investigation-guide/) · [Volatility 内存取证](https://www.souljian.cn/p/volatility-memory-forensics-plugins/) · [告警降噪与误报处置](https://www.souljian.cn/p/alert-noise-reduction-false-positive/) · [内存取证进阶：Volatility 抓恶意进程与外联](https://www.souljian.cn/p/volatility3-malware-process-netscan/)
 
 ## 外部核验
 
@@ -9959,7 +9963,7 @@ netstat -ano | findstr 7777
 
 出口封禁已披露的域名与 IP；按特征全网扫描；把这次的事件写成一条可复用的排查清单。CNCERT 给的四条建议很实操：只从官网下载、自查 Run 项与计划任务、出口封禁、装终端防护并保持更新。
 
-延伸阅读：[应急响应总览](https://www.souljian.cn/p/incident-response-overview/) · [应急响应处置与事件溯源实战](https://www.souljian.cn/p/incident-response-forensics-practice/) · [Linux 应急响应：先止损，再取证，最后清理](https://www.souljian.cn/p/linux-incident-response-steps/) · [Volatility 内存取证](https://www.souljian.cn/p/volatility-memory-forensics-plugins/) · [银狐的驻留与 C2](https://www.souljian.cn/p/silver-fox-persistence-c2/)
+延伸阅读：[应急响应总览](https://www.souljian.cn/p/incident-response-overview/) · [应急响应处置与事件溯源实战](https://www.souljian.cn/p/incident-response-forensics-practice/) · [Linux 应急响应：先止损，再取证，最后清理](https://www.souljian.cn/p/linux-incident-response-steps/) · [Volatility 内存取证](https://www.souljian.cn/p/volatility-memory-forensics-plugins/) · [银狐的驻留与 C2](https://www.souljian.cn/p/silver-fox-persistence-c2/) · [Windows 事件日志取证：登录、进程、服务三类关键 ID](https://www.souljian.cn/p/windows-event-log-forensics-login-process-service/)
 
 > 资料出处：[CNCERT 金钩 G03 报告](https://www.cert.org.cn/portal/yjtb/eydmtb/2026/11/27ae286da3f0454ead6047d81b8b8b90.htm) · [国家计算机病毒应急处理中心预警](http://www.cverc.org.cn/head/zhaiyao/news20260521-yhyj.htm)
 
@@ -10130,7 +10134,7 @@ CNCERT 在 2026 年 11 月的「金钩（G03）」报告里写得很具体：仿
 - 群里出现「裁员」「违纪」「补偿」类文件，先找本人核实，别直接点。
 - 拿不准的文件先传 [国家计算机病毒协同分析平台](https://virus.cverc.org.cn) 过一遍。
 
-延伸阅读：[样本初判：拿到一个可疑文件，先看这六项](https://www.souljian.cn/p/malware-sample-triage-first-look/) · [银狐的驻留与 C2](https://www.souljian.cn/p/silver-fox-persistence-c2/) · [银狐应急：一台疑似中招的终端怎么查](https://www.souljian.cn/p/silver-fox-endpoint-investigation/) · [PoC、Exp、Payload、木马、大马小马](https://www.souljian.cn/p/poc-exp-payload-webshell-terms/)
+延伸阅读：[样本初判：拿到一个可疑文件，先看这六项](https://www.souljian.cn/p/malware-sample-triage-first-look/) · [银狐的驻留与 C2](https://www.souljian.cn/p/silver-fox-persistence-c2/) · [银狐应急：一台疑似中招的终端怎么查](https://www.souljian.cn/p/silver-fox-endpoint-investigation/) · [PoC、Exp、Payload、木马、大马小马](https://www.souljian.cn/p/poc-exp-payload-webshell-terms/) · [远控木马排查清单：银狐之后的同类样本](https://www.souljian.cn/p/remote-access-trojan-investigation-checklist/)
 
 > 资料出处：[CNCERT 金钩 G03 报告](https://www.cert.org.cn/portal/yjtb/eydmtb/2026/11/27ae286da3f0454ead6047d81b8b8b90.htm) · [国家计算机病毒应急处理中心预警](http://www.cverc.org.cn/head/zhaiyao/news20260521-yhyj.htm)
 
@@ -11875,7 +11879,7 @@ $ grep -n 'run:.*\${{\s*github\.event' .github/workflows/*.yml
 
 **CI/CD 的风险排序和直觉相反**：**不是"有没有漏洞"，而是"信任边界在哪"。** 这个 workflow 只做构建和发布，不处理外部 PR 内容，所以真正的风险只剩"上游 action 被改"这一条。
 
-延伸阅读：[云 AK/SK 泄露](https://www.souljian.cn/p/cloud-ak-sk-credential-leak/) · [容器逃逸五条路](https://www.souljian.cn/p/container-escape-five-paths/) · [Jenkins 未授权](https://www.souljian.cn/p/jenkins-unauthorized-rce/)
+延伸阅读：[云 AK/SK 泄露](https://www.souljian.cn/p/cloud-ak-sk-credential-leak/) · [容器逃逸五条路](https://www.souljian.cn/p/container-escape-five-paths/) · [Jenkins 未授权](https://www.souljian.cn/p/jenkins-unauthorized-rce/) · [容器镜像供应链：Dockerfile 到 registry 投毒](https://www.souljian.cn/p/container-image-supply-chain-dockerfile-registry/)
 
 <img src="/img/cicd-supply-chain.svg" alt="CI/CD 四个环节与各自的信任边界">
 
@@ -12040,7 +12044,7 @@ Linux 侧对应 `linux.pslist`、`linux.bash`（历史命令）、`linux.check_s
 - **边分析边写盘**：分析机与被分析的镜像要分开，镜像只读挂载。
 - **只看进程不看驱动**：内核驱动型后门不在 `pslist` 里，要看 `windows.modules`。
 
-延伸阅读：[Linux 应急响应](https://www.souljian.cn/p/linux-incident-response-steps/) · [磁盘镜像与时间线](https://www.souljian.cn/p/disk-imaging-file-recovery/) · [时间线分析](https://www.souljian.cn/p/forensic-timeline-analysis/)
+延伸阅读：[Linux 应急响应](https://www.souljian.cn/p/linux-incident-response-steps/) · [磁盘镜像与时间线](https://www.souljian.cn/p/disk-imaging-file-recovery/) · [时间线分析](https://www.souljian.cn/p/forensic-timeline-analysis/) · [内存取证进阶：Volatility 抓恶意进程与外联](https://www.souljian.cn/p/volatility3-malware-process-netscan/)
 
 > 工具出处：[Volatility 3](https://github.com/volatilityfoundation/volatility3) · [WinPmem](https://github.com/Velocidex/WinPmem)
 
@@ -12198,7 +12202,7 @@ $ find /tmp/ir/evidence -newer /tmp/ir/ref -type f -printf "%T+ %p\n"
 
 **这套动作的顺序不能乱**：先算哈希（证据原始状态）→ 再做镜像（保留副本）→ 再在副本上操作（`strings`/`debugfs`）→ 每次都记录哈希。**原始介质全程只读，一次都不要写。**
 
-延伸阅读：[Volatility 内存取证](https://www.souljian.cn/p/volatility-memory-forensics-plugins/) · [时间线分析](https://www.souljian.cn/p/forensic-timeline-analysis/) · [Linux 应急响应](https://www.souljian.cn/p/linux-incident-response-steps/)
+延伸阅读：[Volatility 内存取证](https://www.souljian.cn/p/volatility-memory-forensics-plugins/) · [时间线分析](https://www.souljian.cn/p/forensic-timeline-analysis/) · [Linux 应急响应](https://www.souljian.cn/p/linux-incident-response-steps/) · [勒索软件应急 SOP：从隔离到恢复的八步](https://www.souljian.cn/p/ransomware-response-sop-eight-steps/)
 
 > 工具出处：[TestDisk / PhotoRec](https://www.cgsecurity.org/wiki/TestDisk_Download) · [Autopsy](https://www.autopsy.com/download/)
 
@@ -12418,7 +12422,7 @@ flowsint-celery-prod
 
 **加固只有一句话：不给 `--privileged`、不挂 `docker.sock`、不挂宿主机目录。** 需要调试时用 `--cap-add` 精确授予单项能力，而不是直接开特权。
 
-延伸阅读：[Docker 与 K8s 的暴露面](https://www.souljian.cn/p/docker-k8s-exposure-2375-10250/) · [Linux 提权：SUID、内核漏洞与 Docker 逃逸](https://www.souljian.cn/p/linux-privesc-suid-kernel-docker/) · [CI/CD 供应链](https://www.souljian.cn/p/cicd-supply-chain-attack-path/)
+延伸阅读：[Docker 与 K8s 的暴露面](https://www.souljian.cn/p/docker-k8s-exposure-2375-10250/) · [Linux 提权：SUID、内核漏洞与 Docker 逃逸](https://www.souljian.cn/p/linux-privesc-suid-kernel-docker/) · [CI/CD 供应链](https://www.souljian.cn/p/cicd-supply-chain-attack-path/) · [容器镜像供应链：Dockerfile 到 registry 投毒](https://www.souljian.cn/p/container-image-supply-chain-dockerfile-registry/)
 
 <img src="/img/container-escape.svg" alt="容器逃逸五条路径与对应判定">
 
@@ -12564,7 +12568,7 @@ TimeCreated          Id
 
 一份能给别人看的时间线，应当包含：时间轴图（一张）、事件表（带原始日志引用）、结论段（起点、手法、影响范围）。**每个结论都能追溯到一条原始记录**，这是取证报告和猜测的分界线。
 
-延伸阅读：[应急响应总览](https://www.souljian.cn/p/incident-response-overview/) · [Volatility 内存取证](https://www.souljian.cn/p/volatility-memory-forensics-plugins/) · [磁盘镜像与文件恢复](https://www.souljian.cn/p/disk-imaging-file-recovery/) · [access.log 找攻击痕迹](https://www.souljian.cn/p/access-log-attack-trace-analysis/)
+延伸阅读：[应急响应总览](https://www.souljian.cn/p/incident-response-overview/) · [Volatility 内存取证](https://www.souljian.cn/p/volatility-memory-forensics-plugins/) · [磁盘镜像与文件恢复](https://www.souljian.cn/p/disk-imaging-file-recovery/) · [access.log 找攻击痕迹](https://www.souljian.cn/p/access-log-attack-trace-analysis/) · [内存取证进阶：Volatility 抓恶意进程与外联](https://www.souljian.cn/p/volatility3-malware-process-netscan/)
 
 <img src="/img/forensic-timeline.svg" alt="时间线分析：多源事件归一化后读因果">
 
@@ -13892,7 +13896,7 @@ curl -H "Host: 你的域名" http://<WAF_IP>:<监听端口>
 - **只封不查**：封了 IP 但不排查已经中招的机器，等于关掉了烟雾报警器。
 - **情报不落库**：情报在聊天群里传，复盘时找不到来源。
 
-延伸阅读：[ELK 日志平台搭建](https://www.souljian.cn/p/elk-log-platform-setup/) · [Suricata 与 Zeek 规则](https://www.souljian.cn/p/suricata-zeek-rule-writing/) · [样本初判](https://www.souljian.cn/p/malware-sample-triage-first-look/) · [银狐的驻留与 C2](https://www.souljian.cn/p/silver-fox-persistence-c2/)
+延伸阅读：[ELK 日志平台搭建](https://www.souljian.cn/p/elk-log-platform-setup/) · [Suricata 与 Zeek 规则](https://www.souljian.cn/p/suricata-zeek-rule-writing/) · [样本初判](https://www.souljian.cn/p/malware-sample-triage-first-look/) · [银狐的驻留与 C2](https://www.souljian.cn/p/silver-fox-persistence-c2/) · [ATT&CK 入门：15 个战术与本站文章映射](https://www.souljian.cn/p/mitre-attack-tactics-site-mapping/)
 
 <img src="/img/intel-to-detection.svg" alt="威胁情报三层到检测规则的落地路径">
 
@@ -16582,7 +16586,7 @@ CS 深化的关键是：**正反向连接选对场景、Staged/Stageless 选对�
 
 > 工具出处：Cobalt Strike：https://www.cobaltstrike.com/（商业版，需 License）。
 
-延伸阅读：[CobaltStrike 部署](https://www.souljian.cn/p/cobalt-strike-deployment-beacon-online/) · [Vshell 深度实战](https://www.souljian.cn/p/vshell-c2-modules-evasion/) · [MSF 深度实战](https://www.souljian.cn/p/metasploit-modules-payload-post/) · [Yakit 用法](https://www.souljian.cn/p/yakit-mitm-web-fuzzer/)
+延伸阅读：[CobaltStrike 部署](https://www.souljian.cn/p/cobalt-strike-deployment-beacon-online/) · [Vshell 深度实战](https://www.souljian.cn/p/vshell-c2-modules-evasion/) · [MSF 深度实战](https://www.souljian.cn/p/metasploit-modules-payload-post/) · [Yakit 用法](https://www.souljian.cn/p/yakit-mitm-web-fuzzer/) · [C2 选型：Cobalt Strike、Sliver、Havoc](https://www.souljian.cn/p/c2-framework-comparison-cobalt-strike-sliver-havoc/)
 
 ## 外部核验
 
@@ -16744,7 +16748,7 @@ CobaltStrike 的价值不在“上线”，在**上线之后能不能稳住、�
 
 > 工具出处：Cobalt Strike：https://www.cobaltstrike.com/（商业版，需 License）。
 
-延伸阅读：[CobaltStrike 插件与免杀](https://www.souljian.cn/p/cobalt-strike-plugins-evasion-detection/) · [Vshell 深度实战](https://www.souljian.cn/p/vshell-c2-modules-evasion/) · [MSF 深度实战](https://www.souljian.cn/p/metasploit-modules-payload-post/)
+延伸阅读：[CobaltStrike 插件与免杀](https://www.souljian.cn/p/cobalt-strike-plugins-evasion-detection/) · [Vshell 深度实战](https://www.souljian.cn/p/vshell-c2-modules-evasion/) · [MSF 深度实战](https://www.souljian.cn/p/metasploit-modules-payload-post/) · [C2 选型：Cobalt Strike、Sliver、Havoc](https://www.souljian.cn/p/c2-framework-comparison-cobalt-strike-sliver-havoc/)
 
 ## 外部核验
 
@@ -16914,7 +16918,7 @@ Vshell 让“单点失陷 → 集群控制”变得很轻量。用它会**生成
 
 ---
 
-延伸阅读：[CobaltStrike 插件、免杀与检](https://www.souljian.cn/p/cobalt-strike-plugins-evasion-detection/) · [MSF 深度实战](https://www.souljian.cn/p/metasploit-modules-payload-post/) · [CobaltStrike 部署与 Bea](https://www.souljian.cn/p/cobalt-strike-deployment-beacon-online/) · [Yakit 用法](https://www.souljian.cn/p/yakit-mitm-web-fuzzer/)
+延伸阅读：[CobaltStrike 插件、免杀与检](https://www.souljian.cn/p/cobalt-strike-plugins-evasion-detection/) · [MSF 深度实战](https://www.souljian.cn/p/metasploit-modules-payload-post/) · [CobaltStrike 部署与 Bea](https://www.souljian.cn/p/cobalt-strike-deployment-beacon-online/) · [Yakit 用法](https://www.souljian.cn/p/yakit-mitm-web-fuzzer/) · [C2 选型：Cobalt Strike、Sliver、Havoc](https://www.souljian.cn/p/c2-framework-comparison-cobalt-strike-sliver-havoc/)
 
 ## 外部核验
 
@@ -17137,7 +17141,7 @@ $ sudo grep -c "Failed password" /var/log/auth.log
 
 **这五条命令的价值不在于`记住`，而在于形成固定顺序**：连接 → 监听 → 持久化 → 登录 → 日志。**每次都按同一顺序跑，才不会漏项。**
 
-延伸阅读：[应急响应总览](https://www.souljian.cn/p/incident-response-overview/) · [Linux 应急响应](https://www.souljian.cn/p/linux-incident-response-steps/) · [access.log 找攻击痕迹](https://www.souljian.cn/p/access-log-attack-trace-analysis/) · [银狐应急](https://www.souljian.cn/p/silver-fox-endpoint-investigation/) · [WebShell 流量特征](https://www.souljian.cn/p/webshell-traffic-detection/)
+延伸阅读：[应急响应总览](https://www.souljian.cn/p/incident-response-overview/) · [Linux 应急响应](https://www.souljian.cn/p/linux-incident-response-steps/) · [access.log 找攻击痕迹](https://www.souljian.cn/p/access-log-attack-trace-analysis/) · [银狐应急](https://www.souljian.cn/p/silver-fox-endpoint-investigation/) · [WebShell 流量特征](https://www.souljian.cn/p/webshell-traffic-detection/) · [Sysmon 部署与关键事件 ID：从安装到第一条告警](https://www.souljian.cn/p/sysmon-deploy-key-event-ids/)
 
 ## 外部核验
 
@@ -17767,7 +17771,7 @@ EDR 检测横向行为
 
 横向移动 = “凭据 + 可达服务 + 权限”。先抓凭据（mimikatz），再用 CrackMapExec/impacket 批量试，是主流打法。防守核心是**防凭据泄露（LAPS/Credential Guard）+ 控横向通道（分段/EDR）**。
 
-延伸阅读：[Pass-the-Hash](https://www.souljian.cn/p/pass-the-hash-attack-defense/) · [域内横向三种通道](https://www.souljian.cn/p/domain-lateral-smb-wmi-winrm/)
+延伸阅读：[Pass-the-Hash](https://www.souljian.cn/p/pass-the-hash-attack-defense/) · [域内横向三种通道](https://www.souljian.cn/p/domain-lateral-smb-wmi-winrm/) · [横向移动手法地图：SMB、WMI、WinRM、PsExec 对比](https://www.souljian.cn/p/lateral-movement-smb-wmi-winrm-psexec/)
 
 ## 实测：同一个普通用户，三种协议三种结果
 
@@ -19299,7 +19303,7 @@ Windows 上常见六处，Linux 上三类。攻击者要的是"重启后还在"�
 
 护网场景里，**持久化往往是"被发现的那一刻"**。所以防守方不必追求"完全防住落地"，重点是"落地后 24 小时内能发现"。基线 + 日志 + 时间线，这三样比任何一个高级检测引擎都实用。
 
-延伸阅读：[权限维持实战](https://www.souljian.cn/p/persistence-windows-linux-backdoor/)
+延伸阅读：[权限维持实战](https://www.souljian.cn/p/persistence-windows-linux-backdoor/) · [持久化手法地图：注册表、服务、计划任务、WMI 订阅](https://www.souljian.cn/p/persistence-map-registry-service-scheduled-task-wmi/)
 
 ## 实测：六种驻留位置，哪一种在日志里留不下痕迹
 
@@ -19862,13 +19866,13 @@ curl -s -i -H "Origin: https://b.example" http://TARGET/api | grep -i allow-orig
 
 ----
 <!-- article: https://www.souljian.cn/p/csrf-ssrf-principles-defense/ -->
-# CSRF与SSRF入门（原理对比与防御）
+# CSRF 与 SSRF 的区别：原理、攻击链与防御
 
 - URL: https://www.souljian.cn/p/csrf-ssrf-principles-defense/
 - 分类: 漏洞
 - 标签: CSRF、SSRF、伪造请求、Web安全、对比
 - 发布: 2026-08-29 / 更新: 2026-08-30
-- 摘要: CSRF 与 SSRF 完整对比：原理差异、攻击链、检测方法、防御措施，帮助区分这两个容易混淆的概念。
+- 摘要: CSRF 与 SSRF 有什么区别？一个借用户的浏览器身份，一个让服务器替你发请求。本文对比两者原理、攻击链、检测与防御。
 
 
 ## 一、CSRF vs SSRF 核心区别
@@ -19992,6 +19996,16 @@ transferred 25 to bob, balance=825, origin_seen=(none)
 
 - Redis 官方文档：[redis.io](https://redis.io/docs/latest/)
 
+
+## 常见问题
+### CSRF 和 SSRF 有什么区别？
+CSRF 是借受害者的浏览器和登录态去发请求（浏览器 → 目标站）；SSRF 是让目标服务器替攻击者发出请求（服务器 → 内网）。前者滥用用户身份，后者滥用服务器的网络位置。防御也不同：CSRF 靠 SameSite Cookie、CSRF Token 与 Origin 校验，SSRF 靠 URL 白名单、禁用非 http 协议、禁止内网 IP 与网络隔离。
+### 服务端不校验 Origin，就一定能打 CSRF 吗？
+不一定。现代浏览器默认 SameSite=Lax，跨站 POST 不会带 Cookie，打不通；只有 SameSite=None; Secure 或没写 SameSite 的 Cookie 才会带。验证顺序是先看 Set-Cookie 的 SameSite，再看服务端有没有校验 Origin。
+### SSRF 为什么危险？
+因为它让服务器替攻击者访问内部：常见目标是内网 Redis、MySQL、K8s API 和云元数据 169.254.169.254。拿到云凭据或命中内网未授权服务后，就可能进一步 getshell。
+### CSRF 和 SSRF 的防御能通用吗？
+不能通用。CSRF 工作在浏览器侧，靠 SameSite Cookie、CSRF Token、Referer/Origin 校验与敏感操作用 POST；SSRF 工作在服务器侧，靠 URL 白名单、禁协议、禁内网 IP、出站限制与网络隔离。两边要分别做。
 
 ----
 <!-- article: https://www.souljian.cn/p/dhcp-dora-process-risks/ -->
@@ -20521,7 +20535,7 @@ $ curl -s http://127.0.0.1:2375/images/json
 4. 容器禁止 `--privileged`、禁止挂 `docker.sock`、禁止挂宿主根目录
 5. 镜像构建用多阶段，别把 `.git`、`.env`、构建工具打进最终镜像
 
-延伸阅读：[代码审计入门](https://www.souljian.cn/p/code-audit-entry-point-dataflow/)
+延伸阅读：[代码审计入门](https://www.souljian.cn/p/code-audit-entry-point-dataflow/) · [容器镜像供应链：Dockerfile 到 registry 投毒](https://www.souljian.cn/p/container-image-supply-chain-dockerfile-registry/)
 
 
 ## 常见问题
@@ -20805,7 +20819,7 @@ EDR 的用法可以总结成一句话：**看到告警先追进程树，看到�
 
 **一条实战判断**：EDR 的价值在"事后还原"而不只是"事前拦截"。告警响了以后，能不能拉出完整进程树、命令行、落地文件、外连记录，决定了你能不能查清。
 
-延伸阅读：[蜜罐](https://www.souljian.cn/p/honeypot-capabilities-limits/) · [堡垒机](https://www.souljian.cn/p/bastion-host-security-boundary/) · [态势感知专项](https://www.souljian.cn/p/security-situational-awareness-platform/) · [防火墙专项与下一代防火墙](https://www.souljian.cn/p/firewall-ngfw-special-topic/)
+延伸阅读：[蜜罐](https://www.souljian.cn/p/honeypot-capabilities-limits/) · [堡垒机](https://www.souljian.cn/p/bastion-host-security-boundary/) · [态势感知专项](https://www.souljian.cn/p/security-situational-awareness-platform/) · [防火墙专项与下一代防火墙](https://www.souljian.cn/p/firewall-ngfw-special-topic/) · [ATT&CK 入门：15 个战术与本站文章映射](https://www.souljian.cn/p/mitre-attack-tactics-site-mapping/)
 
 
 ## 常见问题
@@ -22509,7 +22523,7 @@ $ for u in /login /script /manage /api/json; do
 - **「有登录页就没问题」**：匿名可读 + 老版本动态路由，两样都不需要账号。
 - **「升级 Jenkins 很麻烦」**：比被拿一次便宜得多。
 
-延伸阅读：[Nacos 未授权](https://www.souljian.cn/p/nacos-unauthorized-exploitation/) · [Log4j2 复现](https://www.souljian.cn/p/log4j2-rce-reproduction-mitigation/) · [用友 NC 常见入口](https://www.souljian.cn/p/yonyou-nc-bsh-rce-file-read/) · [Fastjson 反序列化](https://www.souljian.cn/p/fastjson-deserialization-rce/)
+延伸阅读：[Nacos 未授权](https://www.souljian.cn/p/nacos-unauthorized-exploitation/) · [Log4j2 复现](https://www.souljian.cn/p/log4j2-rce-reproduction-mitigation/) · [用友 NC 常见入口](https://www.souljian.cn/p/yonyou-nc-bsh-rce-file-read/) · [Fastjson 反序列化](https://www.souljian.cn/p/fastjson-deserialization-rce/) · [GitHub Actions 注入与 secrets 泄露](https://www.souljian.cn/p/github-actions-workflow-injection-secrets-leak/)
 
 ## 外部核验
 
@@ -26604,7 +26618,7 @@ NTLM 认证只用哈希证明"我知道口令"，不发口令本身。所以**�
 - **「内网信任所有机器」**：横向移动的全部前提就是"一台机器被拿下后能碰其他机器"。
 - **「装了杀软就拦住」**：PtH 用的是正常认证协议，杀软很难判，靠日志和策略。
 
-延伸阅读：[内网横向移动技术全景](https://www.souljian.cn/p/lateral-movement-techniques-overview/) · [域内横向三种通道](https://www.souljian.cn/p/domain-lateral-smb-wmi-winrm/)
+延伸阅读：[内网横向移动技术全景](https://www.souljian.cn/p/lateral-movement-techniques-overview/) · [域内横向三种通道](https://www.souljian.cn/p/domain-lateral-smb-wmi-winrm/) · [横向移动手法地图：SMB、WMI、WinRM、PsExec 对比](https://www.souljian.cn/p/lateral-movement-smb-wmi-winrm-psexec/)
 
 ## 外部核验
 
@@ -27268,7 +27282,7 @@ java.io.StreamCorruptedException: invalid stream header: 6C2E5072
 | WAF | `rememberMe` 值长度 > 200 且非标准 Base64 → 高度可疑 |
 
 **第 3 条最实用**：正常用户登录一次之后 `rememberMe` 是有效密文，**不会触发 `deleteMe`**；只有扫描器拿垃圾值去试探才会。所以"`deleteMe` 出现频率"是一个很好的告警指标。
-延伸阅读：[用友 NC 常见入口](https://www.souljian.cn/p/yonyou-nc-bsh-rce-file-read/) · [Fastjson 反序列化](https://www.souljian.cn/p/fastjson-deserialization-rce/) · [WebLogic-CVE-2020-14](https://www.souljian.cn/p/weblogic-cve-2020-14882-rce/) · [Nacos 未授权](https://www.souljian.cn/p/nacos-unauthorized-exploitation/)
+延伸阅读：[用友 NC 常见入口](https://www.souljian.cn/p/yonyou-nc-bsh-rce-file-read/) · [Fastjson 反序列化](https://www.souljian.cn/p/fastjson-deserialization-rce/) · [WebLogic-CVE-2020-14](https://www.souljian.cn/p/weblogic-cve-2020-14882-rce/) · [Nacos 未授权](https://www.souljian.cn/p/nacos-unauthorized-exploitation/) · [Java 反序列化审计：ysoserial 链与真实审计点](https://www.souljian.cn/p/java-deserialization-audit-ysoserial/)
 
 ## 外部核验
 
@@ -29485,12 +29499,12 @@ public function __construct($options = [])
 | WAF 拦 `_method=__construct` | 特征极强，但只能防已知链 |
 
 **"页脚暴露版本号"这条最容易被忽略**——它让攻击者不用猜、不用扫，直接知道该用哪条链。**关掉 `app_debug` 和自定义错误页是基础中的基础。**
-延伸阅读：[Nacos 未授权](https://www.souljian.cn/p/nacos-unauthorized-exploitation/) · [用友 NC 常见入口](https://www.souljian.cn/p/yonyou-nc-bsh-rce-file-read/) · [Fastjson 反序列化](https://www.souljian.cn/p/fastjson-deserialization-rce/) · [Confluence-OGNL-RCE复](https://www.souljian.cn/p/confluence-ognl-rce/)
+延伸阅读：[Nacos 未授权](https://www.souljian.cn/p/nacos-unauthorized-exploitation/) · [用友 NC 常见入口](https://www.souljian.cn/p/yonyou-nc-bsh-rce-file-read/) · [Fastjson 反序列化](https://www.souljian.cn/p/fastjson-deserialization-rce/) · [Confluence-OGNL-RCE复](https://www.souljian.cn/p/confluence-ognl-rce/) · [PHP 代码审计：从危险函数到可利用链](https://www.souljian.cn/p/php-code-audit-dangerous-functions-to-rce/)
 
 
 ----
 <!-- article: https://www.souljian.cn/p/waf-bypass-principles/ -->
-# WAF 原理：它拦什么，又拦不住什么
+# WAF 绕过原理：它拦什么，又拦不住什么
 
 - URL: https://www.souljian.cn/p/waf-bypass-principles/
 - 分类: 安全服务
@@ -29727,7 +29741,7 @@ WAF 拦截 /wls-wsat/ 路径
 
 CVE-2020-14882 是 WebLogic 最危险的漏洞之一（无需登录即可 RCE）。防御核心是**升级补丁 + 关闭 T3**。
 
-延伸阅读：[用友 NC 常见入口](https://www.souljian.cn/p/yonyou-nc-bsh-rce-file-read/) · [Fastjson 反序列化](https://www.souljian.cn/p/fastjson-deserialization-rce/) · [Nacos 未授权](https://www.souljian.cn/p/nacos-unauthorized-exploitation/) · [ThinkPHP 5.x RCE](https://www.souljian.cn/p/thinkphp-5x-rce/)
+延伸阅读：[用友 NC 常见入口](https://www.souljian.cn/p/yonyou-nc-bsh-rce-file-read/) · [Fastjson 反序列化](https://www.souljian.cn/p/fastjson-deserialization-rce/) · [Nacos 未授权](https://www.souljian.cn/p/nacos-unauthorized-exploitation/) · [ThinkPHP 5.x RCE](https://www.souljian.cn/p/thinkphp-5x-rce/) · [Java 反序列化审计：ysoserial 链与真实审计点](https://www.souljian.cn/p/java-deserialization-audit-ysoserial/)
 
 ## 补充实测：从 302 到 touch
 
@@ -31417,7 +31431,7 @@ ms-wbt-server         3389/tcp
 - 有 WAF 就够：审计看的是代码，WAF 在运行时才生效。
 - 工具扫完就完事：工具不判业务逻辑，越权和流程绕过它一律看不到。
 
-延伸阅读：[Docker 与 K8s 的暴露面](https://www.souljian.cn/p/docker-k8s-exposure-2375-10250/) · [grep 正则表达式速查](https://www.souljian.cn/p/regexp-grep-syntax-basics/)
+延伸阅读：[Docker 与 K8s 的暴露面](https://www.souljian.cn/p/docker-k8s-exposure-2375-10250/) · [grep 正则表达式速查](https://www.souljian.cn/p/regexp-grep-syntax-basics/) · [PHP 代码审计：从危险函数到可利用链](https://www.souljian.cn/p/php-code-audit-dangerous-functions-to-rce/)
 
 ## 实测：六个入口、四个 sink，工具只报出三个
 
@@ -32372,7 +32386,7 @@ written-by-unserialize
 
 **第二行是 PHP 里最实用的一条**——`allowed_classes` 能直接把 POP 链掐断，成本几乎为零。
 
-延伸阅读：[XXE](https://www.souljian.cn/p/xxe-file-read-ssrf/) · [目录穿越](https://www.souljian.cn/p/path-traversal-exploitation/) · [文件上传](https://www.souljian.cn/p/file-upload-bypass-webshell/) · [PHP 反序列化](https://www.souljian.cn/p/php-unserialize-pop-chain/)
+延伸阅读：[XXE](https://www.souljian.cn/p/xxe-file-read-ssrf/) · [目录穿越](https://www.souljian.cn/p/path-traversal-exploitation/) · [文件上传](https://www.souljian.cn/p/file-upload-bypass-webshell/) · [PHP 反序列化](https://www.souljian.cn/p/php-unserialize-pop-chain/) · [Java 反序列化审计：ysoserial 链与真实审计点](https://www.souljian.cn/p/java-deserialization-audit-ysoserial/)
 
 ## 外部核验
 
@@ -32788,7 +32802,7 @@ T-1   封禁/关停动作的审批流程确认（谁批、多久批、怎么回�
 
 护网的分数来自三件事：**告警能不能在几分钟内定性、事件能不能用分钟级时间线讲清、处置动作能不能回滚**。设备是底座，闭环才是成绩。备战期做完暴露面和日志链路，值守期守住三张表，复盘期把经验沉淀成规则和流程——这套动作在任何一次重保里都能直接复用。
 
-延伸阅读：[等保 2.0](https://www.souljian.cn/p/classified-protection-2-0-basics/)
+延伸阅读：[等保 2.0](https://www.souljian.cn/p/classified-protection-2-0-basics/) · [红队报告怎么写：从发现到修复建议](https://www.souljian.cn/p/red-team-report-writing-finding-to-remediation/)
 
 
 ## 常见问题
@@ -33380,7 +33394,7 @@ $ curl "http://127.0.0.1:8100/ping?host=127.0.0.1%3Bid"   → 同样回显 uid=5
 
 **踩不到坑的两个原因**：`shell=True`（把字符串交给 shell 解析）、参数未做白名单（host 应该是域名/IP，却被允许含分号）。**两者去掉任意一个，这条链就断了。**
 
-延伸阅读：[代码执行与命令执行](https://www.souljian.cn/p/rce-code-execution-vs-command-execution/) · [文件包含](https://www.souljian.cn/p/lfi-rfi-file-inclusion/) · [SQL 注入原理](https://www.souljian.cn/p/sql-injection-types-defense/) · [PHP 文件包含进阶](https://www.souljian.cn/p/php-file-inclusion-filter-chain/)
+延伸阅读：[代码执行与命令执行](https://www.souljian.cn/p/rce-code-execution-vs-command-execution/) · [文件包含](https://www.souljian.cn/p/lfi-rfi-file-inclusion/) · [SQL 注入原理](https://www.souljian.cn/p/sql-injection-types-defense/) · [PHP 文件包含进阶](https://www.souljian.cn/p/php-file-inclusion-filter-chain/) · [PHP 代码审计：从危险函数到可利用链](https://www.souljian.cn/p/php-code-audit-dangerous-functions-to-rce/)
 
 
 ----
@@ -33962,7 +33976,7 @@ WebShell：find /var/www -mtime -3
 
 权限维持是**持久化控制的最后一道保险**。检测核心是**定期审计 SSH 密钥 + 计划任务 + 用户列表**。
 
-延伸阅读：[C2 持久化](https://www.souljian.cn/p/c2-persistence-detection-tradecraft/)
+延伸阅读：[C2 持久化](https://www.souljian.cn/p/c2-persistence-detection-tradecraft/) · [持久化手法地图：注册表、服务、计划任务、WMI 订阅](https://www.souljian.cn/p/persistence-map-registry-service-scheduled-task-wmi/)
 
 ## 实测：Linux 四个驻留位置，其中一个是"自曝式"
 
@@ -36018,7 +36032,7 @@ $ curl -s -o /dev/null -w "%{http_code}" -X OPTIONS https://www.souljian.cn/
 
 **整条流程里，真正耗时的是 ② 和 ③，不是 ④。** 因为**决定测试方向的永远是"这是什么资产"，而不是"跑什么工具"。**
 
-延伸阅读：[渗透思路](https://www.souljian.cn/p/full-site-penetration-attack-chain/) · [小程序渗透测试实战](https://www.souljian.cn/p/wechat-miniprogram-pentest/) · [输入框怎么测](https://www.souljian.cn/p/input-field-security-testing/) · [登录窗口怎么测](https://www.souljian.cn/p/login-page-security-testing/)
+延伸阅读：[渗透思路](https://www.souljian.cn/p/full-site-penetration-attack-chain/) · [小程序渗透测试实战](https://www.souljian.cn/p/wechat-miniprogram-pentest/) · [输入框怎么测](https://www.souljian.cn/p/input-field-security-testing/) · [登录窗口怎么测](https://www.souljian.cn/p/login-page-security-testing/) · [红队报告怎么写：从发现到修复建议](https://www.souljian.cn/p/red-team-report-writing-finding-to-remediation/)
 
 
 ## 常见问题
@@ -36561,7 +36575,7 @@ C:\Users\J>reg query "HKLM\Software\Microsoft\Windows\CurrentVersion\Run"
 
 入侵排查 = 账号 + 进程 + 文件 + 启动项 + 日志 五查。无论 Linux 还是 Windows，先看异常再取证，能快速定位大部分入侵痕迹。
 
-延伸阅读：[access.log 找攻击痕迹](https://www.souljian.cn/p/access-log-attack-trace-analysis/) · [Linux 应急响应](https://www.souljian.cn/p/linux-incident-response-steps/) · [应急响应处置与事件溯源实战](https://www.souljian.cn/p/incident-response-forensics-practice/) · [银狐应急](https://www.souljian.cn/p/silver-fox-endpoint-investigation/)
+延伸阅读：[access.log 找攻击痕迹](https://www.souljian.cn/p/access-log-attack-trace-analysis/) · [Linux 应急响应](https://www.souljian.cn/p/linux-incident-response-steps/) · [应急响应处置与事件溯源实战](https://www.souljian.cn/p/incident-response-forensics-practice/) · [银狐应急](https://www.souljian.cn/p/silver-fox-endpoint-investigation/) · [Windows 事件日志取证：登录、进程、服务三类关键 ID](https://www.souljian.cn/p/windows-event-log-forensics-login-process-service/)
 
 
 ## 常见问题
