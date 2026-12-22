@@ -2,10 +2,290 @@
 
 > 站点：https://www.souljian.cn
 > 作者：SoulJian
-> 内容：全站 245 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
+> 内容：全站 247 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
 > 引用时请保留每篇的 URL 与作者署名。
 > 使用边界：文中命令仅用于自有环境或已获授权的系统。
 
+
+----
+<!-- article: https://www.souljian.cn/p/spf-dkim-dmarc-setup-and-verify/ -->
+# SPF、DKIM、DMARC：邮件伪造防线怎么配和验
+
+- URL: https://www.souljian.cn/p/spf-dkim-dmarc-setup-and-verify/
+- 分类: 网络知识
+- 标签: 钓鱼、DNS、认证、安全建设
+- 发布: 2026-12-22 / 更新: 2026-12-22
+- 摘要: SPF、DKIM、DMARC 邮件认证怎么配和验：记录职责、对齐规则、DNS 查询命令、p=none 到 reject 的落地顺序与常见误配。
+
+
+**只对自有域名或已获书面授权的域名做邮件认证配置与验证；本文是防御与运维自查视角，不写伪造发件人、钓鱼或绕过邮件网关的步骤。**
+
+**一句话结论**：防邮件域名被仿冒要三件套协同：**SPF** 声明哪些服务器可以代表域名发信（看信封 MAIL FROM），**DKIM** 用公钥签名邮件（看签名域 `d=` 与 DNS 公钥），**DMARC** 要求收件人可见的 From 域与通过的 SPF/DKIM 对齐，并规定失败处置与报告；先配 SPF、DKIM，再用 `_dmarc` 的 `p=none` 观察，确认对齐后收紧到 quarantine 或 reject，最后用 DNS 查询与邮件头 `Authentication-Results` 验证。
+
+适用对象：管理自有域名发信的运维、邮件管理员与安全人员，同样适用于使用第三方邮件服务的情况。依据 RFC 7208、RFC 6376、RFC 7489 与 Microsoft 官方文档核对（2026-12-22）。DNS 解析的基础可先看 [DNS 是怎么工作的：一次解析走了哪几步](https://www.souljian.cn/p/dns-resolution-process/)。
+
+## 一、三种记录各管什么
+
+| 机制 | 依据 | 校验/声明的身份 | 发布在 DNS 哪里 |
+|---|---|---|---|
+| **SPF** | RFC 7208 | 授权哪些主机可以用该域名作为 **MAIL FROM** 身份发信（收件方用 SPF TXT 记录核对 SMTP 传输中的发件地址） | 域名本身的 TXT（以 `v=spf1` 开头） |
+| **DKIM** | RFC 6376 | 对邮件做数字签名，声明签名域（`d=`）与选择器（`s=`），收件方用 DNS 公钥验签 | `<selector>._domainkey.<domain>` 的 TXT（Microsoft 365 用 CNAME） |
+| **DMARC** | RFC 7489 | 把收件人看到的 RFC 5322.From 域与通过校验的 SPF（MAIL FROM）或 DKIM（`d=`）对齐，并定义策略与报告 | `_dmarc.<domain>` 的 TXT |
+
+几个容易混的点：
+
+- **SPF 不检查 From 头**。RFC 7208 管的是「授权哪些主机使用该域名为 MAIL FROM 身份发信」；收件人看到的 From 是 RFC 5322.From。两者可以不同，这正是 DMARC 要对齐的原因。
+- **DKIM 的 d= 是签名域**。RFC 6376 用 selector（`s=`）支持一个域同时使用多把公钥；签名覆盖选定的头与正文，收件方按 selector 查 DNS 公钥验签。
+- **DMARC 是策略层**：RFC 7489 说 DMARC 要求 RFC 5322.From 域与一个「已通过校验的身份」（SPF 认证的 MAIL FROM 或 DKIM 的 `d=`）对齐；只要 SPF 或 DKIM 之一通过且对齐，DMARC 就通过。`p=` 的取值：`none` 不要求特定动作、`quarantine` 要求视为可疑、`reject` 要求拒收。`adkim`、`aspf` 分别控制 DKIM 与 SPF 的对齐模式，默认是 `r`（relaxed），可选 `s`（strict）。
+
+## 二、怎么配：记录示例与顺序
+
+用 `example.com` 作占位域名（RFC 2606 的示例域），实际替换成自己的域。三条记录各管一段：
+
+```dns
+; SPF：一条 TXT，v=spf1 开头，把发信服务商授权进来，最后跟 all
+example.com.                      TXT "v=spf1 include:_spf.example.net -all"
+
+; DKIM：selector1 的公钥（由发信服务商给出；TXT 或服务商指定的 CNAME）
+selector1._domainkey.example.com. TXT "v=DKIM1; k=rsa; p=<公钥内容>"
+
+; DMARC：先只监控，把聚合报告发到自己的邮箱
+_dmarc.example.com.               TXT "v=DMARC1; p=none; rua=mailto:dmarc@example.com"
+```
+
+**SPF（RFC 7208 + Microsoft 要点）**：
+
+- 生效记录以 `v=spf1` 开头，机制里用 `include:` 把第三方发信服务授权进来，最后用 `all` 收口：`-all` 表示未授权来源应失败（hard fail），`~all` 是软失败（softfail）；Microsoft 文档建议同时配了 DKIM 与 DMARC 的域使用 `-all`。注意 RFC 7489 的 DMARC 判定里，SPF 的 fail 与 softfail 都不算通过。
+- **每个域名只能有一条 SPF 记录**——Microsoft 文档明确这一点；有多个发信服务时把 `include` 合并进同一条记录，别发布两条 `v=spf1`。
+- **DNS 查询有全局上限**：RFC 7208 规定 include、a、mx、ptr、exists 机制与 redirect 修饰符都会触发 DNS 查询，评估时总次数 MUST 不超过 10 次，超过返回 **permerror**；空结果（void lookups）SHOULD 限制为 2 次，超过也是 permerror。include 别层层套娃。
+- Microsoft 还建议 SPF TXT 的 TTL 最低 3600 秒，避免 DNS 查询超时；MS 365 自定义域通常需要 `include:spf.protection.outlook.com`（按其文档）。
+
+**DKIM（RFC 6376 + Microsoft 要点）**：在发信服务商处生成密钥对并开启签名，把公钥发布到 DNS 的 `<selector>._domainkey.<domain>`。记录格式为 `v=DKIM1; k=rsa; p=<公钥>`（RFC 6376 §3.6.1 的键记录格式）。Microsoft 365 的 DKIM 记录是 CNAME（如 `selector1._domainkey`、`selector2._domainkey` 指向微软的 DKIM 基础设施），官方文档提醒：**在该用 CNAME 的地方直接建 TXT，会显示 CNAME 缺失、DKIM 不通过**；其他邮件系统多用 TXT。
+
+**DMARC（RFC 7489 + Microsoft 要点）**：记录必须发布在 `_dmarc.<domain>`；`v=DMARC1` 开头；`p=` 选 `none|quarantine|reject`；`rua=` 指定聚合报告（`ruf=` 是取证报告，可选）；`pct=` 控制策略覆盖比例；对齐模式由 `adkim`、`aspf` 控制。Microsoft 文档把 `p=none` 描述为测试与调优用的策略，并说明聚合报告是周期性汇总、取证报告接近即时。先 `p=none` 观察，再收紧。
+
+**推荐顺序**：先把所有合法发信源（办公邮箱、营销/事务邮件服务、子业务、第三方代发）盘清楚，再发布 SPF → 开启 DKIM → 发布 DMARC 监控（`p=none` + `rua`）→ 修对齐与误配 → 收紧到 `quarantine` → `reject` → 持续看报告与轮换 DKIM 密钥。
+
+## 三、怎么验：DNS 查询与邮件头
+
+先在 DNS 层看三条记录是否在、格式是否对（`dig +short` 直接看 TXT）：
+
+```bash
+# SPF：有没有、是不是只有一条 v=spf1、机制与 all
+dig +short TXT example.com
+
+# DKIM：邮件头 DKIM-Signature 的 s= 和 d= 决定查哪个名字（这里以 selector1 为例）
+dig +short TXT selector1._domainkey.example.com
+
+# DMARC：策略、对齐模式、报告地址
+dig +short TXT _dmarc.example.com
+```
+
+`nslookup -type=TXT _dmarc.example.com` 也可以（Microsoft 文档的排错建议之一）。注意 TXT 可能被拆成多段字符串、带引号显示，这是 DNS 的呈现方式，无需惊慌。
+
+再发测试邮件到自有或已授权的邮箱，读收件方添加的 `Authentication-Results`（RFC 8601）头：看 `spf=`、`dkim=`、`dmarc=` 的结果与对应的域。重点确认：
+
+| 检查项 | 看什么 | 典型误配 |
+|---|---|---|
+| SPF 记录 | 是否只有一条 `v=spf1`、是否包含全部发信源、`all` 是什么 | 多条 SPF、漏 include、查询超 10 次 |
+| SPF 对齐 | SPF 通过的 MAIL FROM 域是否与 From 域对齐 | SPF pass 但域不同，DMARC 仍失败 |
+| DKIM 记录 | selector 与邮件头一致，公钥能查到 | selector 写错、TXT/CNAME 用错、轮换未更新 |
+| DMARC 记录 | `_dmarc` 有记录、策略与 `rua` 正确 | 记录写错位置、地址不监控、长期 p=none |
+| 收件结果 | `Authentication-Results` 里三项结果与对齐 | 只看一项就下结论 |
+
+## 四、常见误配与误区
+
+- **「SPF 配了就防住伪造」**：SPF 对的是 MAIL FROM，发件人可见 From 在 DMARC 里才对；不配 DMARC 仍可能被仿冒。
+- **两条 SPF 记录**：多个服务各发一条 `v=spf1` 是典型错误；要合并成一条，子域单独发信时单独配。
+- **include 套娃超限**：超过 10 次 DNS 查询返回 permerror，等于 SPF 失效；定期用检查工具或手工数机制。
+- **`~all` 当成「拒绝」**：软失败只表示未授权，不等于拒收；配合 DKIM/DMARC 后按需要选 `-all`。
+- **DKIM 配了但不生效**：selector 写错、公钥没发布、在 M365 上把 CNAME 写成 TXT，都会导致验签失败。
+- **DMARC 永远 `p=none`**：只是监控，没有约束；在确认合法邮件都对齐后要逐步收紧。
+- **忘了子域**：子域也可能被冒用；按 RFC 7489 的组织域与 `_dmarc` 规则检查覆盖范围，别只配主域。
+
+## 五、落地顺序
+
+| 阶段 | 动作 | 判据 |
+|---|---|---|
+| 1. 盘点 | 列出所有发信通道、信封发件人域与子域 | 清单完整 |
+| 2. SPF | 一条记录合并全部授权来源，注意 10 次查询上限 | 合法来源 pass、未授权 fail |
+| 3. DKIM | 各通道开启签名，发布公钥（TXT 或服务商要求的 CNAME） | 测试邮件 dkim=pass |
+| 4. DMARC 监控 | `_dmarc` 发 `p=none` 与 `rua` | 报告能收到，对齐问题能定位 |
+| 5. 收紧 | `quarantine` → `reject` | 合法邮件不误伤，伪造被处置 |
+| 6. 运营 | 看聚合报告、轮换 DKIM 密钥、审计 DNS 变更 | 持续有效 |
+
+DMARC 拦的是「域名被仿冒发信」这一层。钓鱼邮件的其他入口与防护可回头看 [初始访问手法地图：从钓鱼到暴露面](https://www.souljian.cn/p/initial-access-techniques-map-phishing-exposure/)。
+
+## 六、局限与边界
+
+- 依据 2026-12-22 核对的 RFC 7208（SPF，Standards Track，取代 RFC 4408）、RFC 6376（DKIM，Standards Track）、RFC 7489（DMARC，Informational）、RFC 5321/5322（MAIL FROM 与 From 身份）以及 Microsoft 官方 SPF/DMARC/DKIM 配置文档；规范与厂商行为会更新，以当前文档为准。
+- 没有在真实域名上做端到端发信验证（无自有测试域）；示例中的 `example.com`、selector1、`dmarc@example.com` 均为占位；`verified` 未写。
+- 只针对自有或已获书面授权的域名做配置与验证；不写伪造发件人、绕过邮件网关或钓鱼的具体做法。
+
+## 外部核验
+
+- RFC 7208 · Sender Policy Framework (SPF)（`v=spf1`、MAIL FROM 身份、10 次 DNS 查询上限与 void lookups、`-all`/`~all` 语义）：[rfc-editor.org](https://www.rfc-editor.org/rfc/rfc7208.html)
+- RFC 6376 · DomainKeys Identified Mail (DKIM)（selector、`v=DKIM1` 键记录、`d=` 与 `s=`）：[rfc-editor.org](https://www.rfc-editor.org/rfc/rfc6376.html)
+- RFC 7489 · DMARC（`_dmarc`、`p=none/quarantine/reject`、对齐模式 `adkim/aspf`、`rua/ruf`、聚合与取证报告）：[rfc-editor.org](https://www.rfc-editor.org/rfc/rfc7489.html)
+- RFC 5321 · Simple Mail Transfer Protocol（MAIL FROM / 信封发件人）：[rfc-editor.org](https://www.rfc-editor.org/rfc/rfc5321.html)
+- RFC 5322 · Internet Message Format（From 邮件头）：[rfc-editor.org](https://www.rfc-editor.org/rfc/rfc5322.html)
+- RFC 8601 · Message Header Field for Indicating Message Authentication Status（`Authentication-Results`）：[rfc-editor.org](https://www.rfc-editor.org/rfc/rfc8601.html)
+- Microsoft Learn · Set up SPF to identify valid email sources for your Microsoft 365 domain（一条 SPF 记录、include、`-all`、TTL、10 次查询、仅针对 MAIL FROM）：[learn.microsoft.com](https://learn.microsoft.com/en-us/defender-office-365/email-authentication-spf-configure)
+- Microsoft Learn · Set up DMARC to validate email in Microsoft 365（`p=none` 调优、聚合/取证报告、对齐、排错）：[learn.microsoft.com](https://learn.microsoft.com/en-us/defender-office-365/email-authentication-dmarc-configure)
+- Microsoft Learn · How to use DKIM for email in your custom domain（selector1/selector2 的 CNAME、TXT 与 CNAME 混用的报错）：[learn.microsoft.com](https://learn.microsoft.com/en-us/defender-office-365/email-authentication-dkim-configure)
+
+
+## 常见问题
+### 配了 SPF 为什么还会被伪造？
+SPF 校验的是信封发件人（MAIL FROM / RFC 5321.MailFrom）的域名，不是收件人看到的 RFC 5322.From 头。攻击者可以用自己的 MAIL FROM 通过 SPF，却在 From 头里写你的域名。DMARC 正是要求 RFC 5322.From 的域名与通过校验的 SPF 或 DKIM 标识对齐；所以三件套要一起配。
+### SPF 记录为什么会报 permerror？
+RFC 7208 规定，SPF 评估时 include、a、mx、ptr、exists 机制和 redirect 修饰符都触发 DNS 查询，总次数 MUST 限制为 10 次，超过就返回 permerror；void lookups（查询结果为空）SHOULD 限制为 2 次，超过也是 permerror。另外每个域名只能有一条 SPF TXT 记录（Microsoft 文档明确），多条应合并或拆到子域处理。
+### DMARC 的 p=none、quarantine、reject 怎么选？
+RFC 7489 定义三种策略：none 是不要求收件方对未通过 DMARC 的邮件采取特定动作；quarantine 是视为可疑（可能进垃圾箱或打标）；reject 是要求拒收。落地通常从 p=none 加 rua 聚合报告开始，确认所有合法发信源都通过对齐后再收紧；Microsoft 文档也把 p=none 描述为测试与调优策略。
+### DKIM 的 selector 是什么、怎么查？
+RFC 6376 用 selector 让一个域名可以同时使用多把公钥。签名邮件的 DKIM-Signature 头里有 s=（selector）与 d=（签名域），验证方按 <selector>._domainkey.<domain> 去查 DNS（TXT；Microsoft 365 则是 CNAME 指向其 DKIM 基础设施）。所以要先读邮件头里的 s= 和 d=，再按真实的 selector 去查，不要固定写死一个名字。
+
+----
+<!-- article: https://www.souljian.cn/p/password-storage-self-check-argon2id-bcrypt-scrypt/ -->
+# 密码存储自查：bcrypt、scrypt 与 Argon2id
+
+- URL: https://www.souljian.cn/p/password-storage-self-check-argon2id-bcrypt-scrypt/
+- 分类: 安全服务
+- 标签: 账号安全、凭据泄露、安全建设、认证
+- 发布: 2026-12-22 / 更新: 2026-12-22
+- 摘要: 密码存储自查：Argon2id、scrypt、bcrypt、PBKDF2 怎么选参数，NIST 口令要求、旧哈希升级、代码检查与正确写法示例。
+
+
+**只对自有系统或已获书面授权的系统做口令存储自查；本文是防御与开发自查视角，不写破解、撞库或绕过认证的方法。**
+
+**一句话结论**：密码只应存「慢哈希 + 每口令唯一盐」，不要明文、可逆加密，也不要用 MD5、SHA-1 或裸 SHA-256；按 OWASP 的推荐优先 Argon2id（≥19 MiB、迭代 2、并行 1），不可用时用 scrypt（2^17、块大小 8、并行 1），遗留 bcrypt 用 work factor ≥10（注意 72 字节上限），FIPS-140 场景用 PBKDF2-HMAC-SHA-256 ≥600,000 次；再按 NIST SP 800-63B-4 设计登录侧策略，并做好旧哈希迁移与算法升级。
+
+适用对象：应用/后端开发者与安全评估人员。依据 OWASP Password Storage Cheat Sheet、NIST SP 800-63B-4、RFC 9106/7914/8018 与 argon2-cffi 官方文档核对（2026-12-22）。
+
+## 一、先分清：哈希、加密与编码
+
+OWASP 的口径很直接：口令永远不应明文存储；在几乎一切场景下，口令应当用现代自适应哈希算法（Argon2id、bcrypt、PBKDF2 等）安全地哈希，而不是加密或明文保存。因为哈希是单向的，拿到哈希也无法直接「解密」出原来的口令；加密则不同，密钥一旦泄露就可逆还原，因此不能替代口令哈希。**编码**（如 Base64、十六进制）只是可逆的表示形式转换，不提供保密性，也不能当作加密或口令哈希使用。
+
+同时，快哈希不能用于口令存储：OWASP 指出，裸 SHA-256 这类快哈希会让攻击者能快速做大量猜测，而 MD5、SHA-1 本来就是为快而设计的；现代口令哈希「应该慢」，并且能通过 work factor 调整成本。它还说，你不需要隐藏应用用的是哪种口令哈希算法——配置正确时算法公开也无妨。对应弱点可归类为 CWE-916（口令哈希计算强度不足）与 CWE-759（未加盐的单向哈希）。
+
+**盐（salt）**：每个口令都必须加唯一盐，防止攻击者使用彩虹表这类预计算表；成熟的库会自己生成和管理盐。
+
+**pepper（可选）**：OWASP 把它当作额外的纵深防御，一个 pepper 由所有已存口令共享（区别于每口令独有的盐），不应公开、也不应与口令数据库放在一起，应放进密钥保险库或 HSM；pepper 一旦泄露就得更换，而更换需要用户再次输入口令的配合（可能被迫全员重置）；OWASP 也提醒单独使用 pepper 并不能提供额外的安全特性。
+
+## 二、算法与参数：OWASP 的最低配置
+
+| 算法 | OWASP 的最低建议 | 适用场景 |
+|---|---|---|
+| **Argon2id** | 内存 19 MiB、迭代次数 2、并行度 1 | 首选（可用时） |
+| **scrypt** | CPU/内存成本参数 ≥2^17、块大小 8（1024 字节）、并行度 1 | 没有 Argon2id 时 |
+| **bcrypt** | work factor ≥10，注意密码输入 72 字节上限 | 遗留系统 |
+| **PBKDF2** | work factor ≥600,000，内部哈希 HMAC-SHA-256 | 必须满足 FIPS-140 时 |
+
+这些是「最低线」而不是标准答案：OWASP 的口径是 minimum configuration，实际部署要结合服务器硬件做基准测试再调高成本，让单次校验耗时在可接受范围内。
+
+RFC 方面：**RFC 9106** 描述 Argon2，一个主变体是 Argon2id（前半个首次遍历按 Argon2i、之后按 Argon2d），并规定任何实现都 MUST 支持 Argon2id；**RFC 7914** 描述 scrypt；**RFC 8018**（PKCS #5）是 PBKDF2 的基础文档。选型时优先用现代内存硬算法，而不是「加个盐 + SHA-256」。
+
+## 三、代码与数据自查
+
+**第 1 步：搜出可疑写法。** 在自有代码库里找快哈希与自拼盐的痕迹（正则按语言调整）：
+
+```bash
+grep -rnE "hashlib\.(md5|sha1|sha256)|MessageDigest\.getInstance\(\"(MD5|SHA-?1|SHA-256)\"\)|createHash\(['\"](md5|sha1|sha256)|password.*(md5|sha1|sha256)" .
+```
+
+再确认 KDF 是否用得规范（并在结果里看有没有硬编码盐、固定 salt）：
+
+```bash
+grep -rnE "argon2|scrypt|bcrypt|pbkdf2|password_hash\(|generate_password_hash|crypt\(" .
+```
+
+**第 2 步：看存储列与日志。** 口令列应存「算法 + 参数 + 盐 + 哈希」的整体编码（库自带格式或 PHC 字符串），列长度要留足以容纳算法升级；不要只存哈希把盐写成全局常量，也不要把哈希值和 pepper 放一起。检查登录日志与异常信息：不应把口令、盐或哈希打进日志。
+
+**第 3 步：旧哈希迁移。** OWASP 对使用 MD5/SHA-1 的旧应用给出两条路：
+
+1. 用户下次输入口令（通常登录时）用新算法重新哈希，并让用户改新密码，使旧弱哈希失效；在此之前旧哈希仍在库里，按风险排序处理；
+2. 把现有旧哈希作为更安全算法的输入（例如旧哈希再经新的 KDF），过渡到新存储格式。
+
+迁移期间继续限制登录尝试、保持风控，别让旧系统的弱点顺带把「限速」也丢掉。站内 [登录窗口怎么测：十个检查点与认证绕过判法](https://www.souljian.cn/p/login-page-security-testing/) 可以从攻击面反查登录与重置流程；登录后的会话安全见 [Cookie 与 Session：会话是怎么被认出来的](https://www.souljian.cn/p/cookie-session-mechanism/)。哈希凭据被窃取后的横向使用与防御可对照 [Pass-the-Hash：三个前提、怎么判、怎么防](https://www.souljian.cn/p/pass-the-hash-attack-defense/)。
+
+## 四、可复制的正确写法示例（Python / argon2-cffi）
+
+用成熟的库，不要自己拼盐、写循环或发明格式。argon2-cffi 官方文档的示例是：
+
+```python
+from argon2 import PasswordHasher
+from argon2.exceptions import VerifyMismatchError
+
+ph = PasswordHasher()  # argon2-cffi；文档示例输出形如 m=65536,t=3,p=4
+
+def hash_password(pw: str) -> str:
+    return ph.hash(pw)
+
+def verify_password(pw: str, stored: str) -> bool:
+    try:
+        ph.verify(stored, pw)
+    except VerifyMismatchError:
+        return False
+    return True
+
+# 登录成功后可用 ph.check_needs_rehash(stored) 判断是否按新参数重新哈希并更新存储
+```
+
+文档里 `PasswordHasher()` 的输出形如 `$argon2id$v=19$m=65536,t=3,p=4$...`（64 MiB 内存、3 次迭代、并行 4），高于 OWASP 的最低配置；`verify` 成功返回 True、失败抛 `VerifyMismatchError`，`check_needs_rehash` 用于参数升级后的重算。生产环境请按自己的硬件和并发压力测一次耗时，再决定参数。
+
+## 五、登录侧策略：NIST SP 800-63B-4 的要点
+
+口令哈希只是存储侧；登录侧还决定了在线猜测与撞库的难度。NIST SP 800-63B-4 对口令认证器与验证方的要求可以概括为：
+
+- **长度与字符**：单因素口令最短 **15 个字符**；仅作为多因素一部分的口令最短 **8 个字符**；建议允许至少 64 个字符，接受打印 ASCII 与空格，并建议接受 Unicode（每个码点算一个字符）。
+- **不要组合规则、不要周期改密**：SHALL NOT 要求混用字符类型；SHALL NOT 要求定期改密码，但有证据表明认证器已泄露时必须强制改。
+- **黑名单**：拒绝常用、预期或已泄露的口令（要求用户重选）。
+- **限速**：必须实现限速机制，限制失败的认证尝试；标准写的是对同一账户、同一认证器的连续失败尝试不超过 100 次就禁用该认证器（具体按认证器类型）。
+- **可用性**：必须允许密码管理器与自动填充，SHOULD 允许粘贴，SHOULD 提供显示口令的选项。
+- **其它**：不得允许存储未认证者可见的口令提示；不得用安全问题（KBA）；校验整个提交的口令（不得截断）；Unicode 口令建议做 NFC 规范化。
+
+与旧式「8 位起、大小写数字符号、90 天换一次」相比，这组要求的取向是长度 + 黑名单 + 限速，而不是口令复杂度表演。
+
+## 六、常见错误清单
+
+- **明文或可逆加密存口令**：密钥泄露即可还原；哈希才是正确方向。
+- **MD5/SHA-1/裸 SHA-256**：快哈希让离线猜测变便宜；「加盐」也救不了速度问题。
+- **全局固定盐/无盐**：彩虹表与撞库成本骤降。
+- **自己实现 KDF**：用成熟库（如 argon2-cffi）并保留 `needs_rehash` 升级路径。
+- **忽略 bcrypt 的输入上限**：OWASP 提醒 bcrypt 有 72 字节限制，长口令场景要评估。
+- **参数定死、永不升级**：硬件在变，应该定期评估并重算参数。
+- **靠前端哈希代替存储安全**：传输安全靠 TLS；存储安全靠服务端慢哈希。
+- **日志/URL/错误信息里出现口令**：从入口就泄露。
+
+## 七、局限与边界
+
+- 依据 2026-12-22 核对的 OWASP Password Storage Cheat Sheet、NIST SP 800-63B-4（csrc.nist.gov 与 pages.nist.gov 版本）、RFC 9106/7914/8018、CWE-916/759 与 argon2-cffi 25.1.0 文档；这些是通用基线与最低参数，实际参数以压测与本组织合规要求为准。
+- 未在真实系统上做吞吐压测，也未运行上面的 Python 示例（代码取自 argon2-cffi 文档的用法组织）；`verified` 未写。
+- 只覆盖口令存储与登录侧的基本要求，不涉及破解、撞库、离线攻击方法。
+
+## 外部核验
+
+- OWASP · Password Storage Cheat Sheet（算法选择、最低参数、盐与 pepper、旧哈希升级）：[cheatsheetseries.owasp.org](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
+- NIST SP 800-63B-4 · Digital Identity Guidelines: Authentication and Authenticator Management（口令长度、组合规则、限速等）：[csrc.nist.gov](https://csrc.nist.gov/pubs/sp/800/63/b/4/final)
+- NIST SP 800-63B-4（HTML 版）：[pages.nist.gov](https://pages.nist.gov/800-63-4/sp800-63b.html)
+- RFC 9106 · Argon2 Memory-Hard Function（Argon2id 为主变体）：[rfc-editor.org](https://www.rfc-editor.org/rfc/rfc9106.html)
+- RFC 7914 · scrypt：[rfc-editor.org](https://www.rfc-editor.org/rfc/rfc7914.html)
+- RFC 8018 · PKCS #5: Password-Based Cryptography Specification（PBKDF2）：[rfc-editor.org](https://www.rfc-editor.org/rfc/rfc8018.html)
+- CWE-916 · Use of Password Hash With Insufficient Computational Effort：[cwe.mitre.org](https://cwe.mitre.org/data/definitions/916.html)
+- CWE-759 · Use of a One-Way Hash without a Salt：[cwe.mitre.org](https://cwe.mitre.org/data/definitions/759.html)
+- argon2-cffi 25.1.0 · API Reference（PasswordHasher、verify、check_needs_rehash 示例）：[argon2-cffi.readthedocs.io](https://argon2-cffi.readthedocs.io/en/stable/api.html)
+- argon2-cffi 官方文档首页：[argon2-cffi.readthedocs.io](https://argon2-cffi.readthedocs.io/en/stable/)
+
+
+## 常见问题
+### MD5 加盐、SHA-256 加盐行不行？
+不行。OWASP Password Storage Cheat Sheet 说 MD5、SHA-1 这类快哈希本来就是为快而设计的，裸 SHA-256 同样不适合存密码——攻击者可以快速做大量猜测；必须用慢的、内存硬的自适应哈希（Argon2id、bcrypt、PBKDF2 等），并为每个口令使用唯一盐。加盐只防预计算彩虹表，不解决快哈希的问题。
+### Argon2id、scrypt、bcrypt、PBKDF2 到底选哪个？
+OWASP 的建议顺序：首选 Argon2id，最低配置 19 MiB 内存、迭代次数 2、并行度 1；没有 Argon2id 时用 scrypt（CPU/内存成本不低于 2^17、块大小 8、并行度 1）；遗留 bcrypt 系统用 work factor 10 及以上，并注意 72 字节的输入上限；需要 FIPS-140 合规时用 PBKDF2（work factor 600,000 及以上、内部哈希 HMAC-SHA-256）。这些是最低线，实际按硬件压测调高。
+### 旧系统用 MD5/SHA-1 存的密码怎么迁移？
+OWASP 给的思路是：用户下次输入密码（通常是登录时）用新算法重新哈希，并让用户改新密码（旧哈希随之弃用）；或者把旧哈希作为更安全算法的输入，例如旧哈希再经新的 KDF 过渡。旧弱哈希在重算前仍会留在库里，要按风险排优先级；迁移期间继续做好登录限速与风控。
+### NIST 还要求定期改密码、必须大小写数字符号混用吗？
+NIST SP 800-63B-4 的立场相反：口令验证方 SHALL NOT 要求周期性强制改密（有证据表明认证器已泄露时 SHALL 强制改），也 SHALL NOT 施加字符组合规则；要求单因素口令最短 15 个字符、多因素中使用的口令最短 8 个字符，并建议允许至少 64 个字符的长度、接受打印 ASCII 与空格；同时要检查常用/泄露口令黑名单、实施限速、允许密码管理器与粘贴。
 
 ----
 <!-- article: https://www.souljian.cn/p/c2-traffic-detection-beacon-protocol-tls-fingerprint/ -->
