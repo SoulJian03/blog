@@ -2,10 +2,294 @@
 
 > 站点：https://www.souljian.cn
 > 作者：SoulJian
-> 内容：全站 243 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
+> 内容：全站 245 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
 > 引用时请保留每篇的 URL 与作者署名。
 > 使用边界：文中命令仅用于自有环境或已获授权的系统。
 
+
+----
+<!-- article: https://www.souljian.cn/p/c2-traffic-detection-beacon-protocol-tls-fingerprint/ -->
+# C2 流量特征与检测：心跳、协议与 TLS 指纹
+
+- URL: https://www.souljian.cn/p/c2-traffic-detection-beacon-protocol-tls-fingerprint/
+- 分类: 安全服务
+- 标签: C2、流量分析、检测、应急响应
+- 发布: 2026-12-22 / 更新: 2026-12-22
+- 摘要: C2 流量怎么检测：从心跳周期、HTTP/DNS 报文到 TLS 指纹（JA3/JA4）与 mTLS，给只读排查命令、日志信号和误报判据，只做授权环境防御。
+
+
+**只在自有网络或已获书面授权的环境中做流量与日志检测；本文是防御视角，不写 C2 部署、profile 构造或规避检测的方法。**
+
+**一句话结论**：C2 检测不是找一个「特征串」，而是把身份、节律、协议、加密元数据与主机行为串起来：先看谁（进程/账号）在什么时间与哪里通信，再看心跳周期与抖动、HTTP/DNS 报文的异常形状、TLS 元数据与指纹（JA3/JA4）、证书；任一单点都可能是业务噪声，多个弱信号指向同一目的时才提高置信度。
+
+站内 [C2 选型：Cobalt Strike、Sliver、Havoc](https://www.souljian.cn/p/c2-framework-comparison-cobalt-strike-sliver-havoc/) 对比了框架的许可与通道，[Vshell C2 实战](https://www.souljian.cn/p/vshell-c2-modules-evasion/) 讲工具与默认特征；这篇专门整理检测思路，参考 MITRE ATT&CK、Zeek/Wireshark 与 JA3/JA4 官方资料（2026-12-22 核对）。所有命令为只读分析示例。
+
+## 一、从 ATT&CK 看：C2 通信在躲什么
+
+MITRE ATT&CK 把这类行为放在 Command and Control 战术下：
+
+- **T1071 Application Layer Protocol**：用应用层协议混入现有流量，命令与结果嵌在协议流量里；常见的有 web、文件传输、邮件、DNS、发布订阅，内部 enclave 内常用 SMB、SSH、RDP。
+- **T1071.001 Web Protocols**：HTTP/S、WebSocket 等 web 协议普遍存在，包与头字段多，可以藏数据并模仿正常流量。
+- **T1071.004 DNS**：DNS 普遍、在完成网络认证前也可能被允许；DNS 隧道与 DNS beacon 被用来传命令和数据。
+- **T1573 Encrypted Channel**：用加密算法掩盖 C2 流量（子技术 T1573.001 对称加密、T1573.002 非对称加密），而不是依赖协议自带保护。
+
+ATT&CK 页面里也给了检测策略作参考（各页面 2026-12-22 核对）：T1071 的 DET0444 举了异常进程使用常见应用层协议、高外发字节或非常用端口的例子；T1071.004 的 DET0400 提到非浏览器/非系统进程的高频 DNS、长或频繁的子域；T1573 的 DET0273 提到「通常不发起网络连接的进程建立出站加密会话、客户端发送大于接收、非标准证书链」等。这些是**行为类型**，不是某个工具名字对应的固定 IOC——真正做事的是把行为转成你自己环境的基线。
+
+## 二、五类可观测信号
+
+### 1. 节律与流量形状（连接日志 / NetFlow / 代理日志）
+
+看连接记录里的（源、目的、目的端口、时间、字节数、时长）：固定间隔、低抖动、长连接或反复的短连接；`orig_bytes` 与 `resp_bytes` 方向不对称；陌生目的与非常用端口。用 Zeek 日志（JSON 输出）做统计：
+
+```bash
+# 按 源→目的:端口 统计出站连接次数（conn.log 为 JSON 时）
+cat conn*.log | jq -r '[."id.orig_h", ."id.resp_h", ."id.resp_p"] | @tsv' | sort | uniq -c | sort -rn | head -30
+
+# 看字节方向与时长（把大外发/长连接排出来人工看）
+cat conn*.log | jq -r '[."id.orig_h", ."id.resp_h", ."id.resp_p", ."orig_bytes", ."resp_bytes", ."duration"] | @tsv' | sort -k4 -rn | head -30
+```
+
+判据：对同一（源、目的、端口）算相邻连接的间隔中位数与离散度，与同主机/同网段基线比；固定间隔 + 陌生目的地 + 异常进程（来自 EDR/进程日志）才值得深挖。ATT&CK 的检测策略里也把「异常进程」「高外发字节」「非常用端口」作为线索，而不是把周期本身当结论。
+
+### 2. 明文层：HTTP(S) / WebSocket
+
+T1071.001 说 HTTP/S 的字段与 header 很多，可藏数据——ATT&CK 页面就记录过用 Cookie 头携带数据的案例。可以看：固定 URI 路径、与业务不符的 UA、异常 header、POST/响应体长度固定或不寻常、状态码、访问新注册或不在资产清单里的域名。Zeek `http.log`（JSON）字段包括 `method`、`host`、`uri`、`user_agent`、`status_code`、`request_body_len`、`response_body_len`：
+
+```bash
+cat http*.log | jq -r '[.method, .host, .uri, .user_agent, .status_code, .request_body_len, .response_body_len] | @tsv' | sort | uniq -c | sort -rn | head -30
+```
+
+如果流量已经解密到代理或 TLS 检查层，这些字段同样适用于代理日志；解密要按授权与合规做（ATT&CK 把 SSL/TLS Inspection 列为 T1573 的缓解 M1020）。
+
+### 3. DNS
+
+T1071.004 说 DNS 很普遍、可能在网络认证前就被放行、字段可藏数据；DET0400 的检测例子包括非浏览器/非系统进程发起的高频 DNS、长或频繁的子域。`dns.log`（JSON）里有 `query`、`qtype_name`、`rcode_name`、`answers` 等：
+
+```bash
+# 高频查询、类型与响应码分布
+cat dns*.log | jq -r '[.query, .qtype_name, .rcode_name] | @tsv' | sort | uniq -c | sort -rn | head -30
+```
+
+从 pcap 也可以看查询域名（`dns.flags.response == 0` 表示查询）：
+
+```bash
+tshark -r capture.pcap -Y "dns.flags.response == 0" -T fields -e dns.qry.name | sort | uniq -c | sort -rn | head -30
+```
+
+再看 TXT/NULL 等查询类型占比、子域长度与随机性、NXDOMAIN 峰值；但 CDN、广告、遥测会有类似形态，务必结合进程与域名资产清单。
+
+### 4. TLS 元数据、证书与指纹（JA3/JA4）
+
+加密不等于不可见：TLS 握手与证书的元数据仍可用于分析（以实际抓包与部署为准）。Zeek 的 `ssl.log` 可看到 `server_name`、`version`、`cipher`、`curve`、`next_protocol`、`subject`、`issuer` 等；加载 JA3/JA3S 包后，`ssl.log` 会追加 `ja3` 与 `ja3s` 字段（Zeek 日志文档的说明）。
+
+```bash
+# Zeek（未加载 JA3 包时 ja3/ja3s 为 null；至少能看 SNI 与证书主体）
+cat ssl*.log | jq -r '[.server_name, .ja3, .ja3s] | @tsv' | sort | uniq -c | sort -rn | head -30
+
+# 从 pcap 看 TLS ClientHello 的目的端口与 SNI
+tshark -r capture.pcap -Y "tls.handshake.type == 1" \
+  -T fields -e ip.dst -e tcp.dstport -e tls.handshake.extensions_server_name
+```
+
+**JA3** 是 Salesforce 2017 年提出的 TLS 客户端指纹方法，目标是便于生成与共享情报；README 说明 Salesforce 已不再积极维护，原作者在 FoxIO 维护更新的 TLS 客户端指纹技术 **JA4**。**JA4+** 是 FoxIO 的系列网络指纹方法，包含 JA4（TLS 客户端）、JA4S（服务端）、JA4H（HTTP 客户端）、JA4X（X.509 证书）等（README 的方法表）。在检测里：与主流浏览器/已知业务客户端明显不同的指纹、同一陌生指纹出现在多个无关目的、证书自签或主体与域名不符等，都值得列为线索；但**指纹不是身份**——库升级、移动 App、代理设备都会造成不同指纹，不能单凭它定性。
+
+### 5. mTLS 与加密通道
+
+mTLS 是双向证书认证，内容看不到，但连接元数据、握手参数与主机行为仍可分析。ATT&CK 的 S0633 记录 Sliver 是开源跨平台 C2 框架，README 写明其 implant 支持 mTLS、WireGuard、HTTP(S)、DNS 等通道；S0154 记录 Cobalt Strike 可走 HTTP/HTTPS、SMB 命名管道、DNS 等。通道越多，检测越不能只盯 HTTP：DNS 走 `dns.log`，非 HTTP 的 TLS/UDP 连接走连接日志与 pcap，内容不可见时就把重点放在「谁、多久一次、去哪、带多少」的元数据与主机侧（进程、命令行、持久化）上。
+
+## 三、从信号到结论：最少闭环
+
+1. **定范围与基线**：先确定网段、时间窗与同一主机平时的目的地/端口/频率；没有基线，周期也能被解释成误报。
+2. **对齐多源日志**：连接（conn/NetFlow/防火墙）、HTTP 代理、DNS、TLS 元数据，加主机侧进程/账号/持久化与 EDR；按同一时间窗对齐。
+3. **交叉验证**：同一时间、同一目的、同一进程是否同时出现周期节律、URI/UA 异常、DNS 或证书/指纹异常、字节方向比异常。
+4. **固定证据**：保存 pcap、日志时间窗与告警详情，再做阻断或隔离（信息不要只留一个截图）。
+5. **复核**：把确认的线索写成规则或查询（写法与误报验证见 [Suricata 与 Zeek 规则](https://www.souljian.cn/p/suricata-zeek-rule-writing/)），用业务白名单回放压低噪声。
+
+## 四、误报与判据
+
+| 信号 | 常见误报源 | 还需要什么证据 |
+|---|---|---|
+| 固定周期外联 | 监控探活、更新检查、心跳上报 | 目的域名/IP 是否受控、进程身份、URI/UA 或证书 |
+| 长/高熵 DNS | CDN、广告、遥测 | 发起进程、域名历史、是否与其它信号同窗 |
+| 未知 JA3/JA4 | 浏览器/库版本、移动 App、代理设备 | 指纹是否与已知工具/业务客户端匹配，主机是否一致 |
+| 非常用端口 | 自定义业务、开发测试 | 资产清单与变更记录 |
+| 证书异常 | 内部自签测试、企业 CA | 内部 CA 清单、证书主体与资产对应 |
+| 大外发 | 备份、上传、同步 | 目的、计划任务、进程与数据分类 |
+
+## 五、防御与加固
+
+- 用 ATT&CK 页面列出的缓解方向：T1071 与 T1071.004 的 `M1037 Filter Network Traffic`（网络流量过滤）与 `M1031 Network Intrusion Prevention`；T1573 的 `M1031` 与 `M1020 SSL/TLS Inspection`。
+- 出站按最小必要管控：只允许业务必需的目的；IDP/DNS/代理日志与流量分析要有足够保留期；检测规则要覆盖 DNS、代理、连接与 TLS 元数据，不要只依赖单一传感器。
+- 主机与网络关联：把 EDR/系统日志里的进程、命令行、持久化与网络目的对齐；这部分思路可对照站内 C2 持久化与检测类文章。
+
+## 六、局限与边界
+
+- 依据 2026-12-22 核对的资料：MITRE ATT&CK T1071、T1071.001、T1071.004、T1573、T1573.001、T1573.002 页面（含页面中的检测策略与缓解）、S0154（Cobalt Strike）、S0633（Sliver）、Sliver README、salesforce/ja3 与 FoxIO-LLC/ja4 README、Zeek 日志文档（conn/http/dns/ssl）、tshark 手册。ATT&CK 与工具会更新，以当前页面为准。
+- 命令为只读分析的通用示例，没有在真实授权流量上执行；Zeek 日志需按其版本与 JSON/TSV 配置调整，JA3 需要相应 Zeek 包才会出现 ja3/ja3s 字段；`verified` 未写。
+- 只做防御检测，不提供 C2 部署、profile 构造或规避检测的方法；访问日志与抓包需遵守授权、隐私与合规要求。
+
+## 外部核验
+
+- MITRE ATT&CK · T1071 Application Layer Protocol（应用层协议混入流量、T1071 子技术、检测策略 DET0444）：[attack.mitre.org](https://attack.mitre.org/techniques/T1071/)
+- MITRE ATT&CK · T1071.001 Web Protocols（HTTP/S、WebSocket 藏数据）：[attack.mitre.org](https://attack.mitre.org/techniques/T1071/001/)
+- MITRE ATT&CK · T1071.004 DNS（DNS 隧道与 DNS beacon、检测策略 DET0400）：[attack.mitre.org](https://attack.mitre.org/techniques/T1071/004/)
+- MITRE ATT&CK · T1573 Encrypted Channel（用加密掩盖 C2 流量；缓解 M1020 SSL/TLS Inspection）：[attack.mitre.org](https://attack.mitre.org/techniques/T1573/)
+- MITRE ATT&CK · T1573.001 Symmetric Cryptography：[attack.mitre.org](https://attack.mitre.org/techniques/T1573/001/)
+- MITRE ATT&CK · T1573.002 Asymmetric Cryptography：[attack.mitre.org](https://attack.mitre.org/techniques/T1573/002/)
+- MITRE ATT&CK · S0154 Cobalt Strike（商业远程访问工具，HTTP/SMB/DNS 通道）：[attack.mitre.org](https://attack.mitre.org/software/S0154/)
+- MITRE ATT&CK · S0633 Sliver（开源跨平台 C2 框架）：[attack.mitre.org](https://attack.mitre.org/software/S0633/)
+- BishopFox/sliver · README（mTLS、WireGuard、HTTP(S)、DNS 通道）：[github.com](https://github.com/BishopFox/sliver)
+- salesforce/ja3 · JA3 README（2017 年提出、生成方式与维护说明）：[github.com](https://github.com/salesforce/ja3)
+- FoxIO-LLC/ja4 · JA4+ README（JA4/JA4S/JA4H/JA4X 等方法）：[github.com](https://github.com/FoxIO-LLC/ja4)
+- Zeek · conn.log 字段文档（id.orig_h、id.resp_h、orig_bytes、resp_bytes、duration）：[docs.zeek.org](https://docs.zeek.org/en/current/reference/logs/conn.html)
+- Zeek · http.log 字段文档（method、host、uri、user_agent、status_code、request_body_len、response_body_len）：[docs.zeek.org](https://docs.zeek.org/en/current/reference/logs/http.html)
+- Zeek · dns.log 字段文档（query、qtype_name、rcode_name、answers）：[docs.zeek.org](https://docs.zeek.org/en/current/reference/logs/dns.html)
+- Zeek · ssl.log 字段文档（server_name、subject、issuer、JA3/JA3S 包追加 ja3/ja3s）：[docs.zeek.org](https://docs.zeek.org/en/current/reference/logs/ssl.html)
+- tshark 手册（pcap 只读解析）：[wireshark.org](https://www.wireshark.org/docs/man-pages/tshark.html)
+
+
+## 常见问题
+### C2 心跳只靠固定周期就能判断吗？
+不够。周期与低抖动是重要信号，但业务轮询、探活、更新检查和监控上报也会周期外联。ATT&CK 的 T1071 检测策略里举的例子包括异常进程使用常见应用层协议、高外发字节、非常用端口等；要把它和 URI/UA、流量方向比、TLS 指纹/证书、主机进程与持久化等证据相互印证，多个弱信号指向同一目的时才提高置信度。
+### TLS 加密后 C2 就没法检测了吗？
+不是。ATT&CK T1573（Encrypted Channel）的检测策略举例包括：通常不发起网络连接的进程建立了出站加密 TLS 会话、流量不对称（客户端发送大于接收）、非标准证书链等。即使看不到内容，连接时间与间隔、包大小、SNI、JA3/JA4 指纹与证书属性仍可分析，再结合主机行为；确有需要时可按合规做 SSL/TLS 检查（T1573 页面把 SSL/TLS Inspection 列为缓解 M1020）。
+### JA3 和 JA4 有什么区别？
+JA3 是 Salesforce 在 2017 年提出的 TLS 客户端指纹方法，目标是易于生成和共享威胁情报；其 README 说明 Salesforce 已不再积极维护，原作者 John Althouse 在 FoxIO 维护更新的 TLS 客户端指纹技术，即 JA4。JA4+ 是 FoxIO 的系列网络指纹方法，包含 JA4（TLS 客户端）、JA4S（服务端）、JA4H（HTTP 客户端）、JA4X（X.509 证书）等。两者都是分析信号，不能单凭指纹定性。
+### mTLS 的 C2 怎么防？
+mTLS 是双向证书认证，内容确实看不到，但防守仍有多层可做：连接元数据（周期性/长期出站、陌生目的与端口、证书属性）、JA3/JA4 指纹，以及主机侧的进程、命令行、持久化与 EDR 告警。站内 C2 选型对比里写过 Sliver 官方支持 mTLS、WireGuard、HTTP(S)、DNS 等通道，所以检测方案要覆盖这些通道，而不是只盯 HTTP 明文。
+
+----
+<!-- article: https://www.souljian.cn/p/ios-traffic-capture-certificate-pinning-assessment/ -->
+# iOS 抓包与证书固定评估：ATS、信任设置与校验
+
+- URL: https://www.souljian.cn/p/ios-traffic-capture-certificate-pinning-assessment/
+- 分类: 工具类
+- 标签: 移动安全、证书固定、APP抓包
+- 发布: 2026-12-22 / 更新: 2026-12-22
+- 摘要: iOS 抓包与证书固定评估：ATS 默认要求与例外、手动信任证书、NSPinnedDomains 与 URLSessionDelegate 校验怎么查，附 plist 检查命令。
+
+
+**只对自有 App 或已获书面授权的 App 做抓包与证书固定评估；本文是配置审查与验证方法，不写绕过证书固定或中间人劫持他人流量的步骤。**
+
+**一句话结论**：iOS 要分三层看——**ATS** 管 URL Loading System 的默认安全要求（TLS 1.2+、证书信任链等），但不管低层 API、IP 地址与 .local 等场景；**手动安装的抓包证书**要在「证书信任设置」里打开完全信任才生效；**证书固定**可以用 Info.plist 的 `NSPinnedDomains`（ATS 内置）或 `URLSessionDelegate` 的自定义信任评估——后者一旦接管，默认 ATS 校验就交给 App，必须逐处核对。
+
+站内 [手机 APP 抓包：Charles 与 mitmproxy](https://www.souljian.cn/p/mobile-app-traffic-capture-cert/) 讲了抓包配置，[HTTP 与 HTTPS：抓包能看到什么，看不到什么](https://www.souljian.cn/p/http-https-traffic-capture/) 讲了传输加密的边界；Android 侧的同类评估见 [Android 证书固定评估](https://www.souljian.cn/p/android-certificate-pinning-assessment/)。本文以 iOS 为例，依据 OWASP MASVS/MASTG 与 Apple 文档核对（2026-12-22）。
+
+## 一、iOS 的连接栈：ATS 管什么、不管什么
+
+OWASP MASTG 的《iOS App Transport Security》写道：从 iOS 9 开始，ATS 是对 **URL Loading System（通常是 URLSession）** 连接执行的一组安全检查，要求使用 HTTPS。默认的服务器信任评估会验证：证书未过期、名称匹配服务器 DNS、签名有效且信任链可追到操作系统信任库里的 CA，或由用户/系统管理员在客户端安装的 CA。ATS 还要求一组最低安全条件：**TLS 1.2 或更高、AES-128/256 加密、证书用 RSA 2048 位以上或 ECC 256 位以上的密钥签名、指纹用 SHA-256 或更高、支持基于 ECDHE 的完全前向保密（PFS）**。
+
+但 ATS **不是万能的**（MASTG-KNOW-0071）：
+
+- 只适用于 URL Loading System（URLSession 以及其上的 API）；**BSD Sockets 等低层 API 以及在其上自行实现的 TLS 不适用**。
+- 只适用于公网主机名；**IP 地址、未限定域名的单标签主机名、`.local` 本地主机**不受 ATS 保护。
+- 可以通过 Info.plist 的 ATS 例外关闭特定场景的保护。
+
+ATS 例外写在 `NSAppTransportSecurity` 下（MASTG-TEST-0322、0342）：`NSAllowsArbitraryLoads`、`NSAllowsArbitraryLoadsInWebContent`（WebView 全部）、`NSAllowsArbitraryLoadsForMedia`（AVFoundation 媒体）、`NSAllowsLocalNetworking`，以及 `NSExceptionDomains` 下的 `NSExceptionAllowsInsecureHTTPLoads`；另外 `NSExceptionMinimumTLSVersion` 可允许低于 TLS 1.2，`NSExceptionRequiresForwardSecrecy` 设为 false 可关闭 PFS 要求。MASTG-TEST-0322 还提醒：**iOS 10+ 上，存在细粒度例外时 `NSAllowsArbitraryLoads` 会被忽略**；TEST-0342 指出按域名配置的弱 TLS 例外在 `NSIncludesSubdomains` 为 true 时影响范围更广。
+
+低层 API 不受 ATS 约束，仍可能发出明文流量——MASTG-TEST-0323 列出的不受 ATS 影响接口包括 Network framework、CFNetwork 与 BSD Sockets。
+
+## 二、抓包时的证书信任：手动安装不等于信任
+
+Apple 支持文档《Trust manually installed certificate profiles in iOS, iPadOS, and visionOS》说得很直接：**手动安装含证书载荷的描述文件后，证书不会自动被信任用于 SSL**；要打开 SSL/TLS 信任，进入「设置 > 通用 > 关于本机 > 证书信任设置」，在「启用对根证书的完全信任」下为该证书打开开关。通过 Apple Configurator 或 MDM 安装的证书载荷才会自动受信任。
+
+所以 iOS 抓包的标准顺序是：
+
+1. 装好抓包工具的根证书描述文件；
+2. **到「证书信任设置」手动完全信任**；
+3. 在同一台设备上用 Safari 访问一个 HTTPS 页面，确认代理有记录；
+4. 再运行 App 的核心流程。如果 Safari 能抓到、只有这个 App 不能，问题就落在 App 层的 ATS 配置、证书固定、自定义信任评估或低层网络 API 上。
+
+## 三、静态评估：看 Info.plist 与信任评估代码
+
+**第 1 步：看 ATS 配置。** 解包得到 App 包里的 `Info.plist`，在 macOS 上转成 JSON 查看 `NSAppTransportSecurity`：
+
+```bash
+plutil -convert json -o - Info.plist | jq '.NSAppTransportSecurity'
+```
+
+**第 2 步：查固定与信任评估的实现。** 在源码或反编译输出中搜这些关键词（`plutil` 导出的 plist 与源码分开看）：
+
+```bash
+grep -rnE "NSPinnedDomains|URLSessionDelegate|WKNavigationDelegate|SecTrustEvaluateWithError|useCredential|didReceive.*challenge" .
+```
+
+**第 3 步：按检查表逐项落结论。**
+
+| 检查项 | 看哪里 | 判据/对应测试 |
+|---|---|---|
+| ATS 全局或 WebView 放开 | `NSAllowsArbitraryLoads`、`NSAllowsArbitraryLoadsInWebContent`、`NSAllowsArbitraryLoadsForMedia`、`NSAllowsLocalNetworking` | 出现即记录为放宽；TEST-0322 |
+| 域级弱 TLS 例外 | `NSExceptionMinimumTLSVersion` 低于 1.2、`NSExceptionRequiresForwardSecrecy=false` | TEST-0342；注意 `NSIncludesSubdomains` |
+| ATS 固定（NSPinnedDomains） | `NSAppTransportSecurity` → `NSPinnedDomains`，是否覆盖第一方核心域名 | TEST-0385；第三方域名不应仅因出现在流量里就被判缺失 |
+| 自定义信任评估 | `URLSessionDelegate` 或 task 级 `urlSession(_:task:didReceive:completionHandler:)`；WebView 的 `WKNavigationDelegate` | TEST-0396 / 0397 |
+| 低层网络 API | Network framework、CFNetwork、BSD Sockets | TEST-0323：ATS 不适用 |
+| 实际协商的 TLS 版本 | 抓包看运行时协商结果 | TEST-0348：静态配置不等于实际 |
+
+**关于 NSPinnedDomains**：这是 Apple 内置的 ATS 固定机制，在 Info.plist 的 `NSPinnedDomains` 里声明期望的 CA 或叶子证书公钥哈希。MASTG-TEST-0385 提醒它只覆盖 URL Loading System 的连接（例如 URLSession），不覆盖手动 URLSessionDelegate 信任评估、第三方库、native 代码固定等实现，要和其他测试、运行时行为一起看；相关第一方域名是受开发者控制、承载核心或安全敏感功能的端点。
+
+**关于 URLSessionDelegate**：MASTG-TEST-0396 说明，App 一旦实现 `urlSession(_:didReceive:completionHandler:)`（session 级）或 `urlSession(_:task:didReceive:completionHandler:)`（task 级），URL Loading System 就把**整个证书校验决定交给 App**，完全绕过默认的 ATS 检查。不安全写法是：还没调用 `SecTrustEvaluateWithError` 先失败判定，就直接 `completionHandler(.useCredential, URLCredential(trust: serverTrust))`。WebView 里类似的是 `WKNavigationDelegate` 的 webView challenge 方法（MASTG-TEST-0397）。MASTG-KNOW-0072 进一步强调：只要出现 URLAuthenticationChallenge 的自定义处理（无论最终是否调用 `SecTrustEvaluateWithError`），系统默认的 ATS 强制评估就已被补充或替换——每条这样的代码路径都要人工审查。
+
+## 四、运行时验证（授权环境）
+
+1. 用自有测试设备与测试环境，记录范围与时间；按第二节装好代理证书并**手动开启完全信任**；
+2. Safari 控制实验通过后，再走 App 的核心与敏感流程（登录、账号数据、支付等）；
+3. 代理里第一方域名连接失败、而静态代码里确有 NSPinnedDomains 或自定义信任评估 → 记录「固定生效」的迹象；
+4. 如果 App 用低层 API 或第三方 TLS 栈（ATS 不适用），系统 HTTP 代理可能看不到，需要用底层抓包手段（在授权范围内）确认实际协议与 TLS 版本（TEST-0348 的做法）；
+5. 对每条自定义 challenge 处理路径核对：是否调用信任评估、是否接受本应被拒的证书。
+
+**不要为了抓到包去绕过固定。** 固定拦住了代理时，先记录并走授权内的替代方式（App 自身的测试环境配置、开发配合的测试构建），结论按 MASVS-NETWORK-2 的「对所有受控远端端点做身份固定」来评。
+
+## 五、加固与修复建议
+
+- **保住 ATS 默认**：没有业务理由不用 `NSAllowsArbitraryLoads`；`NSExceptionMinimumTLSVersion` 不要低于 TLS 1.2，`NSExceptionRequiresForwardSecrecy` 别关；必须例外时按具体域名最小化并避免把 `NSIncludesSubdomains` 放大。
+- **固定做对**：用 NSPinnedDomains（覆盖 URL Loading System）时给第一方核心域名配置固定，并保留备用身份与轮换流程（MASTG-KNOW-0072 把缺少备用 pin、未在证书/密钥轮换前更新固定值列为可用性风险）；不要只钉一家 CA 或只钉一张证书却不留退路。
+- **审查所有信任评估**：出现 URLSessionDelegate / WKNavigationDelegate 的 challenge 方法，逐个确认先调 `SecTrustEvaluateWithError`（或保留默认处理），不接受未经评估的 serverTrust；能保留默认信任时不要自定义。
+- **低层与第三方栈**：Network framework、CFNetwork、BSD Sockets 与第三方 TLS 库不受 ATS 覆盖，要单独确认有没有做证书校验与固定。
+
+## 六、常见误区
+
+- **「装了抓包证书就能抓」**：手动装的证书必须到「证书信任设置」里开启完全信任（Apple 102390）。
+- **「ATS 就是证书固定」**：ATS 是默认 CA 信任评估，固定是把信任限定到特定身份（KNOW-0072）。
+- **「只查 NSPinnedDomains 就够了」**：自定义 delegate、第三方库、native 与低层 API 都可能另有实现（TEST-0385 的提醒）。
+- **「ATS 配了 HTTPS，低层 API 也安全」**：Network framework/CFNetwork/BSD Sockets 不受 ATS 约束（TEST-0323）。
+- **「固定加上就永远没问题」**：pin 的配置与轮换不当会让正常业务中断（KNOW-0072）。
+
+## 七、局限与边界
+
+- 依据 2026-12-22 核对的 OWASP MASVS/MASTG iOS 网络页面（KNOW-0071/0072/0073，TEST-0322/0323/0342/0348/0385/0396/0397）与 Apple 官方文档（支持文档 102390、NSAppTransportSecurity、Preventing Insecure Network Connections）；iOS 版本与 ATS 细则会更新，以 Apple 当前文档为准。
+- 没有在真实 iOS App 与设备上执行（无授权样本）；文中命令为示例；`verified` 未写。
+- 只对自有或已获书面授权的 App 做抓包与评估；不写绕过固定、中间人劫持或未授权测试的步骤。
+
+## 外部核验
+
+- OWASP MASTG-KNOW-0071 · iOS App Transport Security（iOS 9 起、默认服务器信任要求与最低安全要求、ATS 适用范围）：[mas.owasp.org](https://mas.owasp.org/MASTG/knowledge/ios/MASVS-NETWORK/MASTG-KNOW-0071/)
+- OWASP MASTG-KNOW-0072 · Server Trust Evaluation（自定义信任评估、URLAuthenticationChallenge、固定与备用 pin/轮换风险）：[mas.owasp.org](https://mas.owasp.org/MASTG/knowledge/ios/MASVS-NETWORK/MASTG-KNOW-0072/)
+- OWASP MASTG-KNOW-0073 · iOS Network APIs（URL Loading System 与低层网络栈）：[mas.owasp.org](https://mas.owasp.org/MASTG/knowledge/ios/MASVS-NETWORK/MASTG-KNOW-0073/)
+- OWASP MASTG-TEST-0322 · App Transport Security Configurations Allowing Cleartext Traffic：[mas.owasp.org](https://mas.owasp.org/MASTG/tests/ios/MASVS-NETWORK/MASTG-TEST-0322/)
+- OWASP MASTG-TEST-0323 · Uses of Low-Level Networking APIs for Cleartext Traffic（Network framework/CFNetwork/BSD Sockets 不受 ATS 影响）：[mas.owasp.org](https://mas.owasp.org/MASTG/tests/ios/MASVS-NETWORK/MASTG-TEST-0323/)
+- OWASP MASTG-TEST-0342 · References to Weak ATS TLS Policy Exceptions in Info.plist：[mas.owasp.org](https://mas.owasp.org/MASTG/tests/ios/MASVS-NETWORK/MASTG-TEST-0342/)
+- OWASP MASTG-TEST-0348 · Insecure TLS Protocols in Network Traffic（运行时协商版本）：[mas.owasp.org](https://mas.owasp.org/MASTG/tests/ios/MASVS-NETWORK/MASTG-TEST-0348/)
+- OWASP MASTG-TEST-0385 · Missing Certificate Pinning in ATS（NSPinnedDomains）：[mas.owasp.org](https://mas.owasp.org/MASTG/tests/ios/MASVS-NETWORK/MASTG-TEST-0385/)
+- OWASP MASTG-TEST-0396 · References to URLSessionDelegate Bypassing Certificate Validation：[mas.owasp.org](https://mas.owasp.org/MASTG/tests/ios/MASVS-NETWORK/MASTG-TEST-0396/)
+- OWASP MASTG-TEST-0397 · References to WKNavigationDelegate Bypassing Certificate Validation：[mas.owasp.org](https://mas.owasp.org/MASTG/tests/ios/MASVS-NETWORK/MASTG-TEST-0397/)
+- OWASP MASVS-NETWORK-1（按最佳实践保护网络流量）：[mas.owasp.org](https://mas.owasp.org/MASVS/controls/MASVS-NETWORK-1/)
+- OWASP MASVS-NETWORK-2（对受控远端端点做身份固定）：[mas.owasp.org](https://mas.owasp.org/MASVS/controls/MASVS-NETWORK-2/)
+- OWASP MASWE-0028 · Insecure Identity Pinning（CWE-295）：[mas.owasp.org](https://mas.owasp.org/MASWE/MASVS-NETWORK/MASWE-0028/)
+- Apple Support · Trust manually installed certificate profiles in iOS, iPadOS, and visionOS（证书信任设置与 MDM/Configurator 自动信任）：[support.apple.com](https://support.apple.com/en-us/102390)
+- Apple Developer · NSAppTransportSecurity（ATS 配置键）：[developer.apple.com](https://developer.apple.com/documentation/bundleresources/information_property_list/nsapptransportsecurity)
+- Apple Developer · Preventing Insecure Network Connections：[developer.apple.com](https://developer.apple.com/documentation/security/preventing_insecure_network_connections)
+- mitmproxy 官方文档（授权测试环境下的代理与证书）：[docs.mitmproxy.org](https://docs.mitmproxy.org/stable/)
+
+
+## 常见问题
+### iOS 装了抓包工具的证书，为什么还是抓不到 HTTPS？
+手动安装的证书描述文件不会自动被信任。Apple 支持文档说，要到「设置 > 通用 > 关于本机 > 证书信任设置」，在「启用对根证书的完全信任」里打开该证书；通过 Apple Configurator 或 MDM 安装的证书载荷才会自动受信任。如果同一设备上用 Safari 访问 HTTPS 正常、只有某个 App 抓不到，再看 App 的 ATS 配置与证书校验（NSPinnedDomains、URLSessionDelegate 等）。
+### ATS 不是已经要求 HTTPS 了吗，为什么还要证书固定？
+ATS 是 URL Loading System 的默认信任评估：校验证书未过期、名称匹配服务器 DNS、签名有效且信任链能追到系统信任的 CA，并要求 TLS 1.2+、AES-128/256、RSA 2048+/ECC 256+、SHA-256+、PFS 等（MASTG-KNOW-0071）。证书固定是在此之上把信任限定到特定的预期身份，即使攻击者控制了系统信任的 CA 也能防 MITM（MASTG-KNOW-0072）；它是 hardening，但不是万无一失。
+### NSPinnedDomains 和 URLSessionDelegate 里的固定有什么区别？
+NSPinnedDomains 是 Info.plist 里 NSAppTransportSecurity 下的 Apple 内置 ATS 固定机制，通过声明期望的 CA 或叶子证书公钥哈希，作用于 URL Loading System（如 URLSession）；MASTG-TEST-0385 指出它只覆盖 ATS 路径，不代表覆盖了所有网络实现。URLSession 的 delegate 方法一实现，整个证书校验决定就交给 App，完全绕过默认 ATS 检查；不在调用 SecTrustEvaluateWithError 前直接用 useCredential(trust:) 是不安全写法（MASTG-TEST-0396）。
+### 备用的 pin 与证书轮换怎么考虑？
+MASTG-KNOW-0072 把固定配置错误列为可用性风险：没有备用 pin，或者在服务器证书或密钥轮换前没有更新固定值，App 会拒绝本来有效的连接、导致业务通信中断。所以评估固定时，除了看有没有做，还要看有没有备用身份与更新/轮换流程。
 
 ----
 <!-- article: https://www.souljian.cn/p/ssrf-cloud-metadata-hardening-aws-azure/ -->
@@ -510,7 +794,7 @@ MASTG-TEST-0244 的理由是：有些实现（尤其混淆、动态加载之后�
 - 依据 2026-12-22 核对的 OWASP MASVS/MASTG 页面（NSC、Certificate Pinning、TEST-0242/0243/0244/0282/0234/0283/0235/0236 等）；MASTG 为持续更新的社区标准，执行前以当前页面为准。
 - 本文没有在真实 App 上执行评估（无授权样本），命令是通用的 grep 示意，不是某个真实应用的结论；`verified` 未写。
 - 只做配置审查与授权验证，不写绕过固定、去 pinning、中间人劫持他人流量的步骤；测试代理与证书仅可用于自有或已书面授权的设备与环境。
-- iOS 的 ATS、URLSession 证书校验与固定不在本文范围，另行参考 Apple 文档与 MASTG 的 iOS 章节。
+- iOS 的 [ATS、URLSession 证书校验与固定](https://www.souljian.cn/p/ios-traffic-capture-certificate-pinning-assessment/) 不在本文范围，另行参考 Apple 文档与 MASTG 的 iOS 章节。
 
 相关阅读：[Android 本地数据自查：存储、日志与备份](https://www.souljian.cn/p/android-local-data-storage-logs-backups/)
 
