@@ -2,10 +2,430 @@
 
 > 站点：https://www.souljian.cn
 > 作者：SoulJian
-> 内容：全站 278 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
+> 内容：全站 282 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
 > 引用时请保留每篇的 URL 与作者署名。
 > 使用边界：文中命令仅用于自有环境或已获授权的系统。
 
+
+----
+<!-- article: https://www.souljian.cn/p/ai-coding-tool-security-boundary/ -->
+# AI 编程工具的安全边界：规则、MCP 与代码建议
+
+- URL: https://www.souljian.cn/p/ai-coding-tool-security-boundary/
+- 分类: AI 安全
+- 标签: AI安全、MCP、工具调用、安全建设
+- 发布: 2026-12-23 / 更新: 2026-12-23
+- 摘要: AI 编程工具的安全边界：规则文件、MCP 服务与工具权限、代码建议与自动执行的授权与审查，以及使用方/配置方检查清单。
+
+
+**只对自有或已获授权的代码仓库、开发机与账号配置 AI 编程工具；规则文件、依赖与 MCP 服务须来自可信来源并经审查。本文是使用方/配置方的权限与审查方法，不提供绕过权限、向他人仓库投毒或未授权访问的步骤；未在真实仓库或工具上执行验证。**
+
+**一句话结论**：AI 编程工具的风险来自“上下文（规则文件、仓库内容、MCP 工具描述）× 权限（命令、文件、网络、凭据）× 自动执行”的叠加；规则文件是给模型的上下文而非安全边界，真正的边界由权限与审批配置、沙箱与网络隔离、最小权限令牌、MCP 服务来源与版本控制、以及代码审查来共同决定。
+
+依据 MCP 官方规范的 Security Best Practices 与 Local Server Security、Anthropic Claude Code 文档（Security、Memory、Permissions）与 GitHub Copilot 文档（云端代理风险与缓解、content exclusion、本地沙箱）核对（2026-12-23）。
+
+## 一、AI 编程工具接触哪些东西
+
+把工具能力拆成三层，风险就清楚了：
+
+1. **上下文**：仓库代码、issue/PR/README、依赖与文档、网页（工具抓取）、规则文件（如 Claude Code 的 `CLAUDE.md`、`.claude/rules/`、`AGENTS.md`）与记忆；MCP 服务器还会提供 resources、prompts 与 **tools**（MCP 规范把 Server Features 定义为 Resources、Prompts、Tools）。
+2. **工具与权限**：读写文件、执行 Bash/终端、发起网络请求、调用 MCP 工具、访问模型 API 凭据等。
+3. **执行方式**：是“建议后人工采纳”，还是“自动编辑并执行命令/推送代码”？是否在沙箱里、能否访问生产凭据。
+
+Anthropic 的 Memory 文档说明了 `CLAUDE.md` 的加载、`.claude/rules/` 分层规则、导入其他文件与“审查 instruction 文件”等实践；这些文件会进入模型上下文，因此它们既是“配置”，也是攻击者可觊觎的输入面（例如通过 PR 修改规则文件）。
+
+## 二、规则文件不是安全边界
+
+Claude Code 的安全文档把整体设计描述为 **permission-based architecture**：会话的权限模式决定 Claude 可以在不询问的情况下做什么（如 Auto 模式由单独的 classifier 审查动作、Manual 模式从只读权限起步，需要编辑/执行时先询问），并有 allow/deny 规则、受沙箱隔离的 Bash 工具、工作目录边界、网络命令审批与工作区信任提示。文档同时写了 **User responsibility**：用户要自己审阅建议的代码与命令，再决定是否批准。
+
+这带来几个直接结论：
+
+- **规则文件里的“禁止”只是提示，不是控制**。真正的强制点在于 deny 规则、权限模式、沙箱与审批；
+- **deny 规则按命令写法匹配**。Claude Code 文档提醒：`permissions.deny` 中的规则匹配“写出来的命令”，若要不依赖命令文本的网络限制，应使用沙箱网络隔离；
+- **工作目录边界也是权限提示**。文档说明：Manual 模式下读写工作目录之外会询问，但它是一个 permission prompt——你批准过的 Bash 命令仍可写到你账号可写的任何地方；
+- **信任提示要当真**。在未信任的目录启动会出现 workspace trust 对话框；项目 `.mcp.json` 中的 MCP 服务器有单独的审批提示；文档提醒 `-p` 会话不会出现这些提示，项目范围（Project scope）会列出跳过提示的会话。所以“信任该目录”本身就是一次授权。
+
+管理建议：把 `CLAUDE.md`/`.claude/rules/`/`AGENTS.md` 纳入代码评审（谁能改、改了什么），不要在其中写秘密或凭据，限制导入来源与额外目录，并定期审计。
+
+## 三、MCP：工具定义的信任与供应链边界
+
+MCP 官方规范的 Security Best Practices 列出的风险包括：**confused deputy**（代理服务器组合静态 client ID、动态客户端注册与 consent cookie 被利用）、**token passthrough**（把收到的令牌原样用于下游服务）、**SSRF**、**state handle hijacking**、**local MCP server compromise**、OAuth 授权 URL 校验、stdio 传输在代理场景下的安全等；并强调 OAuth 相关的校验与最小权限（scope minimization）。
+
+对于大多数开发者更相关的是 **Local Server Security** 这份文档。它指出：本地 MCP 服务器是从互联网下载并以你的用户账号子进程运行的代码，会继承环境变量，能读你账号能读的 SSH 密钥、云凭据、浏览器 profile 与主目录，并可向任意地址发起出站连接——**这些不由协议约束，而由你如何运行进程决定**。它给出的优先级建议是：删掉不用的服务器；确认每个服务器的来源并**固定版本**；把工具定义当作不可信输入（Treat Tool Definitions as Untrusted Input）；在隔离环境中运行、隔离凭据、限制文件系统访问、控制出网。
+
+落到配置上：
+
+- 建立 **MCP 服务器清单**：名称、来源、维护者、版本/提交、权限、经手人、最后一次审查日期；
+- **固定版本并主动更新**：文档建议不要把“自动更新”当作安全习惯；固定版本配合在安全公告出现时主动升级；
+- **最小权限的凭据**：给服务器单独的、作用域最小且可撤销的 token；不要用长期主账号凭据；
+- **限制网络与文件**：能读整个主目录或能出网的服务器，要说明为什么需要；
+- 对项目 `.mcp.json` 与全局配置区别对待：不要把生产环境凭据放进个人开发配置；企业可用托管的 MCP 配置统一管理。
+
+这部分与站内 [提示注入到工具滥用：Agent 与 MCP 的权限边界](https://www.souljian.cn/p/prompt-injection-tool-abuse-mcp/) 的分工是：该文讲通用的注入→工具滥用链路，本文聚焦编程工具使用方的配置与供应链审查；模型输出进入 HTML/URL/命令/SQL 等下游的风险另见 [LLM 输出当输入：XSS、SSRF 与命令注入](https://www.souljian.cn/p/llm-output-injection-xss-ssrf-command/)，模型、依赖与插件来源的供应链问题见 [模型供应链：权重投毒、近似包与加密勒索](https://www.souljian.cn/p/ai-model-supply-chain-poisoning/)。
+
+## 四、代码建议与自动执行：谁来把关
+
+GitHub 关于 Copilot 云端代理的「Risks and mitigations」文档列了六类风险：未校验的代码可能引入漏洞；代理可以推送代码变更；代理接触敏感信息；AI 提示可能被注入（例如 issue/PR 评论里的隐藏文本）；管理员可能看不到代理在做什么；自动化可以不经人触发而运行。相应的缓解措施包括：
+
+- **内置校验**：CodeQL 找代码安全问题；新引入依赖对照 GitHub Advisory Database 检查恶意公告和高危/严重漏洞；secret scanning 检测 API key、token 等；会话日志可查看代理的分析与动作；
+- **限制触发与推送**：只有对仓库有写权限的用户才能触发；代理只能推送到单一分支（通常是 copilot/ 分支或 PR 分支），不能直接执行 git push；不能把 PR 标为 ready、不能批准或合并；
+- **保留人工合并**：草稿 PR 必须由人评审合并；工作流默认在人工点“Approve and run workflows”之前不运行；发起请求的人不能批准自己引发的 PR，保证必需审批规则有效；
+- **限制网络与敏感信息**：限制代理的互联网访问；对含有敏感内容的文件使用 content exclusion，使其不被 Copilot 访问或用于建议/评审；文档同时说明 content exclusion 不是文件系统安全边界，也不能保证阻止所有形式的文件访问，第三方 MCP 服务器或客户端不保证遵守；
+- **可追溯**：代理提交署名为 Copilot 并标记发起人，签名提交显示 Verified，提交信息链接到会话日志。
+
+对 Claude Code，文档的对应点包括：受沙箱隔离的 Bash（文件系统与网络隔离）、allowlisting 常用安全命令来缓解提示疲劳、Accept Edits 模式（自动批准编辑与固定的一组文件系统 Bash 命令，其他非只读或越界命令仍会提示）、网页摘要（大多数 WebFetch 由单独模型调用读页，Claude 拿到的是该调用结果而非原始页面）、以及“无法分析的命令会询问”。这些控制点比“相信模型不会干坏事”可靠，但也依赖团队把配置写对。
+
+## 五、使用方/配置方检查清单
+
+按“规则 → MCP → 权限 → CI 与审查”四块过：
+
+1. **规则文件**：纳入版本控制与代码评审；限制谁能改；不写秘密；限制导入/额外目录；定期审计是否被注入“绕过审查”的内容。
+2. **MCP 清单**：只保留需要的服务器；固定版本并记录来源；检查工具定义与权限；单独的最小权限凭据；限制文件访问与出网。
+3. **权限与执行**：默认 Manual/审批模式而不是全自动；配置 deny 规则（如生产数据库命令、密钥读取）；开启沙箱与网络隔离；把生产凭据、生产仓库与个人账号分开；工作目录/信任提示按项目配置。
+4. **CI 与自动化**：分支保护与必需审批；代理 PR 不能自批、不能自动合并；Actions/工作流需人工批准或最小权限；提交签名与归属可查；会话日志留存与审计。
+5. **代码审查**：无论建议来自哪个模型，都走同一条审查与测试链；CI 至少包含测试、SAST、依赖与 secret 扫描；对生成的代码检查权限、输入校验与依赖来源。
+
+## 六、常见误区
+
+- **“规则里写了禁止，所以安全”**：规则是上下文，不是强制点；要靠权限、沙箱与审批。
+- **“MCP 只是个工具箱”**：本地 MCP 服务器就是有你账号权限的本地进程，来源不可信等于在本机执行不可信代码。
+- **“模型只是给建议，不会有风险”**：被注入的上下文可以左右建议与工具调用；代码建议本身也可能引入漏洞或恶意依赖。
+- **“自动全放行省时间”**：提示疲劳是真实问题，但应通过常用命令 allowlist、沙箱和受控 Auto 分类器缓解，而不是关闭审批。
+- **“这是模型供应商的问题”**：Claude Code 文档明确写了用户对建议的代码与命令的审阅责任；GitHub 的文档也把人工评审与分支保护作为缓解的一部分。
+
+## 七、小结
+
+AI 编程工具的安全边界可以记成三句话：**规则文件是上下文，权限与沙箱才是边界；MCP 服务器是本机代码，按供应链来管；代码建议与自动执行必须有人工评审与 CI 兜底**。用官方文档里已有的控制点（权限模式、deny 规则、沙箱、网络审批、MCP 审批与托管配置、代理的分支/审批限制、content exclusion、CodeQL/secret scanning）把边界做实，比写更多“请你不要做坏事”的提示有效得多。
+
+## 外部核验
+
+- MCP · Security Best Practices（confused deputy、token passthrough、SSRF、state handle hijacking、本地服务器被攻陷、OAuth 校验、scope minimization）：[raw.githubusercontent.com](https://raw.githubusercontent.com/modelcontextprotocol/modelcontextprotocol/main/docs/docs/2026-07-28/tutorials/security/security_best_practices.mdx)
+- MCP · Local Server Security（本地服务器继承环境变量与账号权限、来源与版本固定、工具定义不可信、隔离凭据/文件/网络）：[raw.githubusercontent.com](https://raw.githubusercontent.com/modelcontextprotocol/modelcontextprotocol/main/docs/docs/2026-07-28/tutorials/security/local-server-security.mdx)
+- MCP Specification · Overview（Resources、Prompts、Tools 等 Server Features）：[raw.githubusercontent.com](https://raw.githubusercontent.com/modelcontextprotocol/modelcontextprotocol/main/docs/specification/2025-06-18/basic/index.mdx)
+- Anthropic · Claude Code Security（权限模式、沙箱 Bash、工作目录边界、deny 规则、提示注入缓解、MCP 审批与信任提示）：[docs.claude.com](https://docs.claude.com/en/docs/claude-code/security)
+- Anthropic · How Claude remembers your project（CLAUDE.md、.claude/rules/、导入与审计 instruction 文件）：[docs.claude.com](https://docs.claude.com/en/docs/claude-code/memory)
+- Anthropic · Claude Code Permissions（allow/deny 规则与权限配置）：[docs.claude.com](https://docs.claude.com/en/docs/claude-code/permissions)
+- GitHub Docs · Risks and mitigations for GitHub Copilot cloud agent（校验工具、分支与审批限制、网络与提示注入缓解、可追溯性）：[docs.github.com](https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/risks-and-mitigations)
+- GitHub Docs · Content exclusion for GitHub Copilot（阻止 Copilot 访问指定文件；文档说明不是文件系统安全边界，第三方 MCP 服务器/客户端不保证遵守）：[docs.github.com](https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/content-exclusion)
+- GitHub Docs · Understanding filesystem policies for local sandboxing in Copilot CLI（本地沙箱的文件系统策略）：[docs.github.com](https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/understanding-local-sandboxing)
+
+
+## 常见问题
+### 在规则文件里写“禁止执行危险命令”就安全了吗？
+不能把它当安全边界。规则文件（如 CLAUDE.md、.claude/rules/、AGENTS.md）是提供给模型的上下文与指令，不是强制执行的权限系统。Anthropic 的 Claude Code 安全文档把权限模式、allow/deny 规则、沙箱和审批作为真正的控制点，并强调用户仍要审阅建议的代码与命令；所以“规则说禁止”要与权限配置、沙箱、网络隔离和人工审批配套。
+### MCP 服务器只是一个“工具连接”吗？
+不完全是。MCP 官方规范的安全最佳实践列出 confused deputy、token 透传、SSRF、状态句柄劫持、本地 MCP 服务器被攻陷等风险；本地服务器以你的用户账号下的子进程运行，会继承环境变量、能读你账号可读的文件（如 SSH 密钥、云凭据、浏览器 profile），也能发起对外连接，这些不由协议约束。安装 MCP 服务器前要确认来源、固定版本，并考虑隔离与最小权限。
+### AI 编程助手给的代码建议可以直接合并吗？
+不建议跳过审查。GitHub 关于 Copilot 云端代理的文档明确列出风险：未经校验的代码可能引入漏洞、代理可以推送代码变更、可能访问敏感信息、提示可能被注入等；同时给出内置校验（CodeQL、依赖公告库检查、secret scanning）和人工评审、限制分支与工作流审批等缓解措施。无论用哪家工具，合并前都应有代码审查、测试与 CI 扫描。
+### 自动执行和“全自动模式”应该怎么配？
+按 Anthropic 文档的权限模型，Claude Code 有权限模式：Manual 模式从只读开始，编辑文件、运行测试或执行命令前先询问；Auto 模式由单独的 classifier 审查动作；还有 allow/deny 规则、受沙箱隔离的 Bash 工具和网络审批。文档也提醒工作目录边界只是权限提示——你批准过的 Bash 命令仍可能写到你账号可写的任何地方，网络限制要依赖沙箱网络隔离。生产仓库、生产凭据和 CI 应单独设计审批，不要为了省事全部自动放行。
+
+----
+<!-- article: https://www.souljian.cn/p/ai-content-labeling-compliance/ -->
+# AI 生成内容标识与合规
+
+- URL: https://www.souljian.cn/p/ai-content-labeling-compliance/
+- 分类: AI 安全
+- 标签: AI安全、合规、安全建设
+- 发布: 2026-12-23 / 更新: 2026-12-23
+- 摘要: AI 生成内容标识合规：显式与隐式标识、服务提供者与传播平台义务、用户与分发平台责任，以及企业落地清单与合规边界。
+
+
+**本文是对公开法规与部门规章文本的理解和合规落地建议，不构成法律意见；具体是否适用、如何标识与留存，应以主管部门的正式要求、适用的强制性国家标准以及专业法律意见为准。作者未对任何真实业务开展合规审查或法律意见。**
+
+**一句话结论**：《人工智能生成合成内容标识办法》（2025年9月1日起施行）围绕“显式标识 + 隐式标识”建立了从服务提供者、内容传播平台、应用程序分发平台到用户的责任链；企业落地要把标识嵌入生成、展示、下载/导出、发布与传播、用户协议、日志留存和备案材料等环节，并按第十一条同步核对强制性国家标准的要求。
+
+依据《人工智能生成合成内容标识办法》（国信办通字〔2025〕2号，2025年9月1日施行）、《生成式人工智能服务管理暂行办法》与《互联网信息服务深度合成管理规定》的官方发布文本核对（2026-12-23）。
+
+## 一、规则框架与生效时间
+
+《人工智能生成合成内容标识办法》（以下简称《标识办法》）由国家互联网信息办公室、工业和信息化部、公安部、国家广播电视总局制定，第十四条明确**自2025年9月1日起施行**。第一条列出的上位依据包括《网络安全法》《互联网信息服务算法推荐管理规定》《互联网信息服务深度合成管理规定》《生成式人工智能服务管理暂行办法》等。
+
+相关规则的关系：
+
+- **《互联网信息服务深度合成管理规定》**：要求深度合成服务提供者对使用其服务生成或编辑的内容添加不影响使用的标识；对智能对话、合成人声、人脸生成、沉浸式拟真场景等生成或者显著改变内容功能的服务应显著标识；任何组织和个人不得删除、篡改、隐匿标识。
+- **《生成式人工智能服务管理暂行办法》**：第十二条要求提供者按深度合成规定对图片、视频等生成内容进行标识；第十一条要求保护使用者输入信息与使用记录（不得收集非必要个人信息、不得非法留存或向他人提供能识别身份的输入与记录）。
+- **《标识办法》**：细化显式/隐式标识、各类角色义务、日志留存、用户协议、App 分发审核与备案评估材料等要求。
+
+## 二、显式标识与隐式标识
+
+第三条定义：**人工智能生成合成内容**是文本、图片、音频、视频、虚拟场景等信息；**显式标识**在内容或交互界面中添加，以文字、声音、图形等方式呈现、用户能明显感知；**隐式标识**采取技术措施在内容文件数据中添加，不易被用户明显感知。
+
+第四条按形态规定服务提供者的显式标识（属于《深度合成规定》第十七条第一款情形的服务）：文本在起始、末尾或中间适当位置加文字或通用符号提示，或在交互界面、文字周边加显著提示；音频加语音提示或音频节奏提示；图片在适当位置加显著提示；视频在起始画面与播放周边适当位置加显著提示（可在末尾和中间加）；虚拟场景在起始画面适当位置加显著提示（可在持续服务中加）；其他场景按特点加。提供下载、复制、导出等功能时，应确保文件含满足要求的显式标识。
+
+第五条规定服务提供者按《深度合成规定》第十六条在**文件元数据**中添加隐式标识，包含生成合成内容属性信息、服务提供者名称或编码、内容编号等制作要素信息；鼓励添加数字水印等隐式标识。
+
+## 三、义务分工
+
+| 角色 | 关键义务（条款） |
+| --- | --- |
+| 服务提供者 | 第四条显式标识与下载/复制/导出带标识；第五条隐式标识；第八条在用户服务协议中说明标识方法、样式等并要求用户理解；第九条处理“用户申请无显式标识内容”并留存日志不少于六个月；第十一、十二条衔接强制性国家标准与算法备案、安全评估材料 |
+| 网络信息内容传播服务提供者 | 第六条核验文件元数据中的隐式标识并按要求加显著提示；用户声明为生成合成内容的加提示；未核验到隐式标识但检测到显式标识或其他痕迹的，识别为疑似并提示；提供必要标识功能并提醒用户声明；前几项情形下在文件元数据中添加生成合成内容属性、传播平台名称或编码、内容编号等 |
+| 应用程序分发平台 | 第七条上架或上线审核时要求服务提供者说明是否提供 AI 生成合成服务；提供的，核验标识相关材料 |
+| 用户 | 第十条用户使用网络信息内容传播服务发布生成合成内容的，应当主动声明并使用服务提供者提供的标识功能进行标识；任何组织和个人不得恶意删除、篡改、伪造、隐匿标识，不得为他人实施上述行为提供工具或服务，不得以不正当标识损害他人权益 |
+
+第十三条说明，违法的由网信、电信、公安、广播电视等主管部门依职责按相关法律、行政法规、部门规章处理；本文不对罚则种类或金额作推定。
+
+## 四、企业落地清单
+
+1. **适用性与盘点**：列出所有生成合成场景（文本、图片、音频、视频、虚拟场景），判断是否属于《算法推荐规定》《深度合成规定》《生成式AI暂行办法》规定情形的服务提供者；明确每个场景中的角色（服务提供者/传播平台/分发平台）。
+2. **显式标识**：按第四条为各形态设计位置与样式；覆盖**下载、复制、导出**，确认导出文件仍带标识。
+3. **隐式标识**：在文件元数据写入属性、服务提供者名称或编码、内容编号等；用数字水印时明确技术与检测方式；元数据不得在导出、转码中被静默丢弃。
+4. **协议与界面**：按第八条在用户服务协议说明标识方法、样式与要求；在发布/上传环节提供是否含生成合成内容的声明与标识功能（若也是传播平台，按第六条设计核验、提示与元数据传播）。
+5. **无显式标识的申请**：按第九条在协议明确用户标识义务与使用责任，依法留存提供对象信息等日志**不少于六个月**；不要做成默认选项。
+6. **日志与数据保护**：标识与申请日志按期限留存、访问受控；同时注意《生成式AI暂行办法》第十一条对输入信息与使用记录保护的要求，避免为留痕过度采集。
+7. **平台材料**：作为 App 分发平台按第七条说明与核验；作为服务提供者，在算法备案、安全评估中按第十二条提供标识材料并加强信息共享。
+8. **标准与制度跟踪**：第十一条要求同时符合相关法律、行政法规、部门规章和**强制性国家标准**，现行强制性国家标准 **GB 45438-2025《网络安全技术 人工智能生成合成内容标识方法》** 于 2025-02-28 发布、2025-09-01 实施；具体标准文本与技术细节以国家标准发布信息和主管部门要求为准；建立培训、投诉处理与定期复审机制（可配合站内个人信息合规审计、数据分类分级、风险评估方法）。
+
+站内相关：[个人信息保护合规审计：从触发情形到整改闭环](https://www.souljian.cn/p/personal-information-compliance-audit-guide/)、[数据分类分级：从法规要求到落地台账](https://www.souljian.cn/p/data-classification-grading-implementation/)、[安全风险评估：资产、威胁与风险矩阵](https://www.souljian.cn/p/security-risk-assessment-method/)。
+
+## 五、常见误区与合规边界
+
+- **“只有大模型公司需要遵守”**：义务按服务提供者、传播平台、分发平台与用户划分，应做适用性判断。
+- **“加了显式标识就完成”**：第四条（显式）与第五条（隐式）是不同要求，下载/导出带标识与元数据写入都要做。
+- **“元数据可以省”**：第五条要求在文件元数据中添加隐式标识，第六条的核验与疑似识别也围绕元数据与显式标识展开。
+- **“标识会被删，平台也没办法”**：第十条禁止恶意删除、篡改、伪造、隐匿标识以及为他人实施上述行为提供工具或服务；平台仍有第六条的核验、提示与元数据传播义务。
+- **“无显式标识的版本可以随便发”**：第九条有条件——通过用户协议明确用户义务与责任，并留存相关日志不少于六个月。
+- **“只要法务看就行”**：标识涉及生成、渲染、元数据、导出、发布核验、日志与协议的改造，需要产品、研发、法务、合规与安全共同落地。
+
+本文不构成法律意见；具体是否适用、如何满足强制性国家标准、日志留存与个人信息处理等要求，请以主管部门要求与专业法律意见为准。
+
+## 六、小结
+
+《标识办法》的要点可以记成四句话：**看角色（服务提供者/传播平台/分发平台/用户）、做两类标识（显式 + 隐式）、覆盖全链路（生成→界面→下载导出→发布传播→App 上架）、留好证据（用户协议、日志不少于 6 个月、备案与安全评估材料）**。不要把标识当成一次性“水印”，而要把它当作内容生产链路的一部分，与个人信息保护、数据分类分级和内容安全流程一起设计，并持续跟踪主管部门与国家标准发布信息。
+
+## 外部核验
+
+- 中国网信网 · 关于印发《人工智能生成合成内容标识办法》的通知（国信办通字〔2025〕2号；全文含第三至十四条，第十四条明确 2025-09-01 施行）：[cac.gov.cn](https://www.cac.gov.cn/2025-03/14/c_1743654684782215.htm)
+- 中国网信网 · 生成式人工智能服务管理暂行办法（第十一条输入与使用记录保护、第十二条标识要求、第十五条投诉举报）：[cac.gov.cn](https://www.cac.gov.cn/2023-07/13/c_1690898327029107.htm)
+- 国家标准全文公开系统 · GB 45438-2025《网络安全技术 人工智能生成合成内容标识方法》（强制性国家标准，2025-02-28 发布、2025-09-01 实施）：[openstd.samr.gov.cn](https://openstd.samr.gov.cn/bzgk/std/newGbInfo?hcno=F32EA2A561F1886CD8D606513512D547)
+- 中国网信网 · 互联网信息服务深度合成管理规定（全文；第十六、十七条标识要求，第十八条不得删除、篡改、隐匿标识）：[cac.gov.cn](https://www.cac.gov.cn/2022-12/11/c_1672221949354811.htm)
+
+
+## 常见问题
+### 显式标识和隐式标识有什么区别，能不能只做一个？
+按《标识办法》第三条，显式标识在内容或交互界面中以文字、声音、图形等方式呈现、用户能明显感知；隐式标识在内容文件数据中采取技术措施添加、不易被用户明显感知。第四、五条分别对服务提供者的显式与隐式标识提出要求，第六条对传播平台也有核验与提示要求，因此要看办法对相应角色和情形的具体规定，不能简单认为做一个就够。
+### 用户能要求提供不带显式标识的生成合成内容吗？
+《标识办法》第九条对此作了安排：用户申请的，服务提供者可以在通过用户协议明确用户的标识义务和使用责任后，提供不含显式标识的内容，并依法留存提供对象信息等相关日志不少于六个月。这不是无条件开放，协议与日志留存必须做实。
+### 传播平台需要做什么？
+第六条要求提供网络信息内容传播服务的服务提供者核验文件元数据中的隐式标识（有则加显著提示）；未核验到但用户声明为生成合成内容的也要提示；未核验到、用户未声明但检测到显式标识或其他生成合成痕迹的，识别为疑似并提示；提供必要标识功能并提醒用户主动声明。前几项情形下还应在文件元数据中添加生成合成内容属性、传播平台名称或编码、内容编号等要素信息。
+### 企业做 AI 生成内容标识，第一步应该做什么？
+先做适用性判断和盘点：哪些服务在生成文本、图片、音频、视频或虚拟场景，是否属于《算法推荐规定》《深度合成规定》《生成式人工智能服务管理暂行办法》规定情形的服务提供者；再画出生成、展示、下载导出、发布传播、App 上架的数据流，对照办法第三至七条确定显式/隐式标识、用户声明、协议说明、日志留存与备案材料等义务。
+
+----
+<!-- article: https://www.souljian.cn/p/ai-app-launch-checklist-dify-fastgpt/ -->
+# Dify、FastGPT、Open WebUI 上线检查清单
+
+- URL: https://www.souljian.cn/p/ai-app-launch-checklist-dify-fastgpt/
+- 分类: AI 安全
+- 标签: AI安全、配置安全、安全建设
+- 发布: 2026-12-23 / 更新: 2026-12-23
+- 摘要: AI 应用上线前检查清单：Dify、FastGPT、Open WebUI 的账号与角色、认证、API Key、公开访问、知识库权限、日志与备份、升级。
+
+
+**只对自有或已获授权部署的 Dify、FastGPT、Open WebUI 实例做上线前检查；不扫描、不访问他人实例，不绕过认证与授权。各产品的能力、默认值与变量名随版本变化，本文按官方文档（2026-12-23 核对）整理，实施以所用版本文档与实际配置为准；作者未部署或验证上述产品。**
+
+**一句话结论**：三款自托管 AI 应用上线前的共同检查面是：**入口与网络暴露、账号与认证、角色与最小权限、API Key 与凭据、公开/分享入口、知识库与文件权限、代码执行沙箱、日志与审计、备份与升级**；差异在各自的权限模型与默认设置，清单要按版本文档逐项核对并留下证据。
+
+依据 Dify、FastGPT、Open WebUI 官方文档的部署、权限、日志与备份升级章节核对（2026-12-23）。
+
+## 一、先定上线闸门与网络暴露
+
+上线前先确认三点：访问范围（公网/内网/仅 VPN）、入口（控制台/WebApp/API）、数据存放（数据库/向量库/对象存储）。
+
+- **Dify**：Docker Compose 文档在“Secure the Deployment”里要求：在其他人能访问部署之前配置 HTTPS，并替换随部署附带的开发凭据——数据库与 Redis 的 `DB_PASSWORD`、`REDIS_PASSWORD`；代码沙箱的 `SANDBOX_API_KEY` 与 `CODE_EXECUTION_API_KEY`（设为同一个强密钥）；Weaviate 的 `WEAVIATE_API_KEY` 并列入 `WEAVIATE_AUTHENTICATION_APIKEY_ALLOWED_KEYS`、同时把 `WEAVIATE_AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED=false`；插件守护进程的 `PLUGIN_DAEMON_KEY` 与 `PLUGIN_DIFY_INNER_API_KEY`；Agent 的 `DIFY_AGENT_API_TOKEN`、`DIFY_AGENT_SERVER_SECRET_KEY` 等。文档还说明默认编排不为数据库、Redis、沙箱与 Weaviate 发布主机端口，但仍应限制其内网访问。
+- **FastGPT**：Docker 部署文档描述其编排包括 Web 应用、插件运行时、AI Proxy、MongoDB、RustFS 对象存储、向量库等；环境变量文档把 `projects/app`、`projects/code-sandbox`、`pro/admin` 的配置分开，其中 code-sandbox 提供 `/sandbox` 端点、由 App 调用——上线前应确认沙箱服务的网络与访问控制，不要把内部服务暴露到公网。
+- **Open WebUI**：其 Enterprise Security 文档写明：作为自托管软件，部署方负责保护其环境、基础设施与配置。上线前确认反向代理与 TLS、管理界面只对必要人员开放、数据库与数据目录不直接暴露。
+
+通用动作：只开放必要端口；管理、数据库、向量库与沙箱走内网或仅本机；TLS 在受控反代终止；记录部署版本与变更。
+
+站内相关：暴露面排查见 [AI 服务暴露面：Ollama 与 Langflow](https://www.souljian.cn/p/ai-service-exposure-ollama-langflow/)，知识库/向量库的权限与投毒边界见 [RAG 投毒与向量库暴露：Milvus/Chroma/Qdrant](https://www.souljian.cn/p/rag-poisoning-vector-db-exposure/)，模型与插件依赖的供应链风险见 [模型供应链：权重投毒、近似包与加密勒索](https://www.souljian.cn/p/ai-model-supply-chain-poisoning/)。
+
+## 二、账号、认证与角色
+
+**Dify**：成员管理文档列出四个内置角色——Owner（工作区全部控制）、Admin（管理成员与模型供应商，并拥有 Editor 的全部能力）、Editor（创建、编辑、删除应用与知识库）、Normal（只能使用已发布应用）。Owner/Admin/Editor 可创建知识库；已有知识库的可见与使用由该知识库自己的设置控制。认证方面：环境变量文档说明默认是邮箱+密码登录，新账号来自工作区邀请或初始设置向导；`ENABLE_EMAIL_PASSWORD_LOGIN` 默认 true，关闭后密码表单、密码登录、重置与自助注册接口都会返回 403；要至少保留一种登录方式。首次部署可用 `INIT_PASSWORD` 作为 `/install` 页面的安全门（必须输入才能创建管理员，最长 30 字符；设置后不再生效）。
+
+**FastGPT**：文档说明默认管理员用户名是 `root`；从 v4.17.3 起引入账号激活机制与命令行重置工具，新实例默认初始密码为 `123456`，并移除了旧版用 `DEFAULT_ROOT_PSW` 每次容器重启覆盖密码的做法。团队模式文档列出单团队（默认）、多团队与成员同步（需商业版许可与外部用户系统）；团队管理有 Members、Departments、Groups、Permissions 四个标签，支持邀请链接、部门层级继承、组批量授权、转让团队所有权等。
+
+**Open WebUI**：RBAC 文档说明其权限模型是**叠加**的：角色（Admin、User、Pending）定义基线信任；权限是细粒度功能开关（如删除聊天、Web Search）；组用于组织用户、追加权限与共享资源（ACL），组可嵌套继承。用户最终拥有其角色与组权限的并集，需逐组复核。文档还提醒：RBAC 只控制用户在 Open WebUI 内能做什么；连接 OpenAI 兼容代理/供应商时，应使用仅用于推理、范围最小的凭据，避免把管理/主密钥用于普通用户流量。
+
+## 三、公开访问与分享入口
+
+- **Dify**：Web app 文档说明，Web app 用户可以打开已发布应用的链接、**匿名使用**应用而无需登录 Dify（是否连接第三方账号取决于工具节点的授权方式）；Web app 设置文档写明 Web app 默认公开、任何拿到链接的人都能打开，按用户限制访问属于 Enterprise 能力。上线前要盘点已发布的 WebApp、链接是否被公开传播，并确认公开入口与内部管理入口的边界。
+- **FastGPT**：API 入门文档说明，调用已发布应用需要配置服务地址、成员 API Key 与应用 ID；个人 API Key 在 Account → API Keys 管理（对获得 “Create API Keys” 权限的成员可见），也可以在 Studio → 目标应用 → Publish Channels → API Access 中切换 App keys（FastGPT 4.18.0+）与 Personal keys；旧版带 appId 的 key 仍是个人 key，appId 只是默认应用，请求体或 SDK 后缀可覆盖，且所属成员的权限仍然生效。上线前盘点已发布的渠道（分享链接、API、公众号等）及每个渠道的凭据。
+- **Open WebUI**：使用 SSO/RBAC 控制谁能进入；API Key 见下一节；检查临时聊天、模型可见性、共享资源与组的 ACL；对外部署遵循 Enterprise Security 的建议，把敏感用户单独部署或隔离。
+
+## 四、API Key 与凭据
+
+- **Dify**：`SECRET_KEY` 用于签发认证令牌、文件 URL、校验个人访问令牌并加密系统级 OAuth 客户端凭据；为空时会自动生成并保存（如 `docker/volumes/app/storage/.dify_secret_key`），非空时优先使用配置值。文档建议在首次启动前生成强随机值并设置，同时提醒一旦设置或更改它，旧令牌与文件链接会失效。其余密钥按第一节逐一替换为独立强值；`CONSOLE_API_URL` 与 `CONSOLE_WEB_URL` 设为 https 才能让安全 cookie 生效。应用层的 API 访问凭据按应用发放、按需轮换，并记录发放对象与权限范围。
+- **FastGPT**：按 API 入门文档盘点个人 key 与 App key，检查“Create API Keys”权限授予了哪些成员；轮换或撤销不再使用的 key；团队模式下注意多团队与资源隔离。
+- **Open WebUI**：API Key 是个人访问令牌，作用等同于创建它的用户——继承其角色与组权限并在每次请求时重新检查；每个账号只有一个 API key，新建会立即替换旧 key；管理员可以用全局 API Keys 开关一次性禁用所有人的 key，或单独禁用非管理员用户的 key。上线前清理长期不用的 key、限制能创建 key 的角色、离职时及时删除其 key。
+
+## 五、知识库、文件与代码执行
+
+- **Dify**：环境变量文档提供 `FILE_SCAN_ENABLED`（让知识库对上传文件做恶意软件扫描，Docker Compose 中设置在 `api-worker.env`）；若扫描器在私有地址，需要用 `SSRF_PROXY_ALLOW_PRIVATE_IPS` 或 `SSRF_PROXY_ALLOW_DOMAINS` 放行；配置后还要在需要的知识库中启用扫描。另检查知识库“谁能看/用”的设置、上传大小与类型限制，以及工作流中代码节点/沙箱服务的访问范围。
+- **FastGPT**：知识库的 collection 级权限是商业能力，需要同时具备知识库读权限与相应的 collection 权限；文档描述其支持独立开关、目录继承树、协作者角色与跨团队数据隔离。上线前确认哪些知识库共享给哪些团队/组，是否存在“给了知识库读权限就默认能看全部文件”的情况。
+- **Open WebUI**：聊天数据隐私文档给出多项控制：例如 `ENABLE_ADMIN_CHAT_ACCESS=false` 在界面隐藏用户聊天、`ENABLE_ADMIN_EXPORT=false` 限制管理员导出、`BYPASS_ADMIN_ACCESS_CONTROL=false` 收紧管理员访问控制；并建议生产数据库用 PostgreSQL 配合加密卷/TDE 等。若启用工具/函数/Pipelines，需评估其代码执行与出网能力（Open WebUI 安全页说明默认代码引擎在浏览器中沙箱化、服务端执行需显式开启）。
+
+## 六、日志、备份与升级
+
+- **Dify**：环境变量文档提供 `LOG_LEVEL`（默认 INFO）、`LOG_OUTPUT_FORMAT`（text/json，json 便于接入日志平台）、`LOG_FILE`（默认 `/app/logs/server.log`，启用文件日志与自动轮转）等；应用 Logs 文档说明可查看会话与运行日志（Dify Enterprise 还提供跨工作区的调用日志与审计日志）。备份与升级：Compose 文档要求升级前先备份部署；Storage & Migration 文档给出向量库与存储迁移步骤。
+- **FastGPT**：Logs 文档说明应用详情的 Logs 页可看数据面板（PRO 功能，含用户、聊天、token 消耗等）与日志详情（用户反馈、节点输入输出、运行时错误、逐节点执行轨迹）。备份迁移文档要求先盘点持久化数据（MongoDB、向量库、对象存储等）、停写期间备份、在目标环境验证恢复再切换；并提醒 `docker compose config` 输出可能包含凭据，必须妥善保管。升级文档给出稳定版/快速开发版的版本策略与升级步骤（含启动迁移与后台迁移）。
+- **Open WebUI**：Logging 文档说明后端默认把 INFO 级别日志写到 stdout、可调级别并可切换为结构化 JSON 供日志平台采集；前端生产构建会剥离部分 console 输出。Updating 文档建议共享/生产环境固定版本、升级前看 release notes 并在 staging 测试，Docker 更新时复用原数据卷（默认 SQLite 与上传文件在 `/app/backend/data`）；Database Migration 文档说明迁移在启动时自动运行，手工迁移前必须备份并验证。
+
+## 七、上线前检查清单
+
+| 检查项 | 要看什么 | 证据/记录 |
+| --- | --- | --- |
+| 网络与 TLS | 仅必要端口对外；管理/数据库/向量库/沙箱在内网；HTTPS | 端口清单、反代配置 |
+| 初始凭据 | Dify 开发凭据全部替换；FastGPT root 已激活改密；Open WebUI 管理员与默认设置 | 变更记录（不写密码） |
+| 认证与角色 | 至少一种登录方式可用；最小权限；Open WebUI 组权限并集复核 | 角色/成员导出与审批 |
+| API Key | 个人/应用 key 清单、权限范围、轮换与撤销；SECRET_KEY 规划 | key 清单（脱敏） |
+| 公开入口 | Dify WebApp 是否匿名可访问；FastGPT 发布渠道；Open WebUI 分享与模型可见性 | 发布渠道清单 |
+| 知识库/文件 | 可见范围、文件扫描、上传限制、collection 权限 | 知识库权限表 |
+| 沙箱/工具 | 代码沙箱网络与密钥；插件/Pipelines 出网与权限 | 沙箱配置与出网策略 |
+| 日志与审计 | 日志级别/格式/留存；管理员与 API 调用是否可审计 | 日志接入与留存策略 |
+| 备份与升级 | 备份可恢复验证；固定版本与升级流程；迁移前备份 | 恢复演练记录、版本清单 |
+
+
+
+## 外部核验
+
+- Dify Docs · Deploy Dify with Docker Compose（Secure the Deployment、默认端口与升级前备份）：[docs.dify.ai](https://docs.dify.ai/en/self-host/deploy/quick-start/docker-compose)
+- Dify Docs · Environment Variables（SECRET_KEY、INIT_PASSWORD、登录方式、FILE_SCAN_ENABLED、日志、令牌有效期等）：[docs.dify.ai](https://docs.dify.ai/en/self-host/deploy/configuration/environments)
+- Dify Docs · Manage Members（Owner/Admin/Editor/Normal 四种角色与知识库可见性）：[docs.dify.ai](https://docs.dify.ai/en/self-host/use-dify/workspace/team-members-management)
+- Dify Docs · Logs（会话/运行日志与保留）：[docs.dify.ai](https://docs.dify.ai/en/self-host/use-dify/monitor/logs)
+- Dify Docs · Storage & Migration（向量库与存储迁移）：[docs.dify.ai](https://docs.dify.ai/en/self-host/deploy/troubleshooting/storage-and-migration)
+- Dify Docs · Web App Third-Party Accounts（Web app 匿名使用与第三方账号连接）：[docs.dify.ai](https://docs.dify.ai/en/self-host/use-dify/publish/webapp/web-app-authorization)
+- Dify Docs · Web App Settings（Web app 默认公开，按用户限制访问为 Enterprise 能力）：[docs.dify.ai](https://docs.dify.ai/en/self-host/use-dify/publish/webapp/web-app-settings)
+- FastGPT Docs · Modify and Reset Root Password（默认 root、v4.17.3+ 初始密码 123456 与激活机制）：[doc.fastgpt.io](https://doc.fastgpt.io/self-host/config/root-password)
+- FastGPT Docs · Team Mode（单团队/多团队/成员同步）：[doc.fastgpt.io](https://doc.fastgpt.io/guide/admin/teamMode)
+- FastGPT Docs · Members, Departments, Groups, and Permissions（团队角色与权限）：[doc.fastgpt.io](https://doc.fastgpt.io/guide/workspace/team/team_roles_permissions)
+- FastGPT Docs · Collection Permission（知识库 collection 级权限为商业能力）：[doc.fastgpt.io](https://doc.fastgpt.io/guide/dataset/collection_permission)
+- FastGPT Docs · API getting started（个人 key、App key、权限与 appId 说明）：[doc.fastgpt.io](https://doc.fastgpt.io/openapi/intro)
+- FastGPT Docs · Docker data backup and migration（备份/恢复/迁移与凭据保管）：[doc.fastgpt.io](https://doc.fastgpt.io/self-host/migration/docker_db)
+- FastGPT Docs · Docker Deployment（Docker 部署、环境变量分模块与持久化数据）：[doc.fastgpt.io](https://doc.fastgpt.io/self-host/deploy/docker)
+- FastGPT Docs · Environment Variables（环境变量配置与 /sandbox 端点）：[doc.fastgpt.io](https://doc.fastgpt.io/self-host/config/env)
+- FastGPT Docs · Logs（数据面板带 PRO 徽标与日志详情）：[doc.fastgpt.io](https://doc.fastgpt.io/guide/build/logs)
+- FastGPT Docs · Upgrade（升级步骤与启动/后台迁移）：[doc.fastgpt.io](https://doc.fastgpt.io/self-host/upgrading/upgrade-instruction)
+- Open WebUI Docs · Role-Based Access Control (RBAC)（角色/权限/组与叠加模型、供应商凭据最小权限）：[docs.openwebui.com](https://docs.openwebui.com/features/authentication-access/rbac/)
+- Open WebUI Docs · API Keys（等同于用户的个人令牌、一账号一个、替换即失效、管理员全局开关）：[docs.openwebui.com](https://docs.openwebui.com/features/authentication-access/api-keys)
+- Open WebUI Docs · Chat Data Privacy & Encryption（管理员聊天访问、导出、访问控制等）：[docs.openwebui.com](https://docs.openwebui.com/security/chat-data-privacy-and-encryption)
+- Open WebUI Docs · Logging（后端日志级别与结构化输出）：[docs.openwebui.com](https://docs.openwebui.com/getting-started/advanced-topics/logging)
+- Open WebUI Docs · Environment Variable Configuration（ConfigVar 持久化优先级与重置方式）：[docs.openwebui.com](https://docs.openwebui.com/reference/env-configuration)
+- Open WebUI Docs · Updating（固定版本、复用数据卷、升级流程）：[docs.openwebui.com](https://docs.openwebui.com/getting-started/updating)
+- Open WebUI Docs · Database Migration（启动自动迁移、手工迁移前备份）：[docs.openwebui.com](https://docs.openwebui.com/getting-started/advanced-topics/database-migration)
+- Open WebUI Docs · Enterprise Security（自托管部署方安全责任）：[docs.openwebui.com](https://docs.openwebui.com/enterprise/security)
+- Open WebUI Docs · Security（默认代码引擎浏览器沙箱、服务端执行 opt-in）：[docs.openwebui.com](https://docs.openwebui.com/security/)
+
+
+## 常见问题
+### 这三款产品上线前，最容易被漏掉的检查是什么？
+按三家的文档看，最容易漏的是“发布入口的访问控制”和“默认/初始凭据”。例如 Dify 文档说明 Web app 用户可以匿名打开已发布应用链接、无需登录 Dify；Dify 的 Docker 部署页要求在对外前配置 HTTPS 并替换数据库、Redis、代码沙箱、Weaviate、插件守护进程等开发凭据；FastGPT 文档说明 v4.17.3+ 新实例的 root 初始密码是 123456 并有激活机制；Open WebUI 的 RBAC 是叠加模型，需要检查角色、组与 API Key 是否被最小权限控制。
+### Dify 的 SECRET_KEY 要不要自己设置？
+Dify 文档说明 SECRET_KEY 用于签发登录令牌、文件 URL、校验个人访问令牌并加密系统级 OAuth 客户端凭据；为空时会自动生成并保存在存储中，非空时优先使用配置值。文档建议在首次启动前生成强随机值设置，也提醒一旦设置或更改它，旧的令牌与文件链接会失效。所以应在部署前规划好（并安全保存），不要在运行中随意更换。
+### Open WebUI 改了环境变量为什么不生效？
+Open WebUI 的环境变量文档说明，部分变量是 ConfigVar：首次启动时其值会被保存进数据库，之后保存值优先；单改环境变量不再生效，要在 Settings 改，或设 ENABLE_PERSISTENT_CONFIG=False，或用 RESET_CONFIG_ON_START=True 启动一次。上线前改配置时要知道这一点，否则会以为已经改了、实际仍用旧设置。
+### 三款产品都需要检查 RBAC 吗？
+都需要，但模型不同。Dify 的成员管理有 Owner、Admin、Editor、Normal 四种内置角色；知识库谁能看、谁能用由知识库自己的设置控制。FastGPT 有团队成员、部门、组与权限，知识库的 collection 级权限是商业能力，且需要先有知识库读权限。Open WebUI 的 RBAC 是叠加模型：角色（Admin/User/Pending）、权限（功能开关）与组（共享资源/ACL）叠加，用户最终拥有其角色与组权限的并集。上线前应按最小权限核对每个角色与组。
+
+----
+<!-- article: https://www.souljian.cn/p/llm-log-audit-redteam/ -->
+# LLM 日志审计与红队评估
+
+- URL: https://www.souljian.cn/p/llm-log-audit-redteam/
+- 分类: AI 安全
+- 标签: AI安全、安全建设、安全运维
+- 发布: 2026-12-23 / 更新: 2026-12-23
+- 摘要: LLM 日志审计与红队评估：日志字段取舍与脱敏、审计与检测、授权范围与证据链，基于 OWASP、NIST AI RMF 与 MITRE ATLAS。
+
+
+**只对自有或已获书面授权的 LLM 应用、Agent、MCP 工具与数据做日志审计和红队评估；评估前确认范围、授权、隔离环境与数据使用边界。日志与提示/响应可能含个人信息或凭据，应按组织隐私与合规要求处理。本文不提供攻击提示词或越狱模板，也不对第三方服务实施攻击；未对任何真实服务执行红队或验证。**
+
+**一句话结论**：LLM 的日志审计与红队评估要一起设计：日志在“不记录敏感数据”的前提下，能回答谁在何时、对哪个模型/工具做了什么；红队以 OWASP LLM Top 10、NIST AI RMF 与 MITRE ATLAS 为框架，在授权与隔离环境中验证风险、保留证据、推动修复与复测。
+
+依据 OWASP Top 10 for LLM Applications 2025、OWASP Logging Cheat Sheet、CWE-532、NIST SP 800-92、NIST AI RMF（AI 100-1）、NIST AI 600-1（Generative AI Profile）与 MITRE ATLAS 核对（2026-12-23）。
+
+## 一、先定目标：审计要回答什么，红队要证明什么
+
+**日志审计**回答的是可观测性与问责问题：谁在什么时候、通过哪个渠道、用哪个模型/版本、调用了哪些工具、访问了哪些知识库、触发了哪些防护与告警、是否出现异常的成本或数据流。OWASP Logging Cheat Sheet 给出的通用日志要点包括：记录认证/授权失败、输入校验失败、管理员与高风险操作、数据导入导出、用户上传内容、系统启动与配置变更等，并要求日志在完整性与留存上受到保护。
+
+**红队评估**回答的是风险问题：在明确的授权范围内，按威胁模型验证风险是否成立、影响多大、现有控制是否有效。NIST AI RMF 把风险管理分为 GOVERN、MAP、MEASURE、MANAGE 四类活动；其 Generative AI Profile（NIST AI 600-1）在 GOVERN 1.5 提到对内容溯源与事件监测做定期复核，并在 MAP 5.1（动作 MP-5.1-005）中列出开展对抗性角色扮演、GAI 红队或混沌测试，以发现异常或未预期的失效模式。MITRE ATLAS 提供了对抗性 AI 的战术与技术知识库，可用于组织测试范围与威胁对照。
+
+## 二、LLM 日志该记什么、不该记什么
+
+OWASP Logging Cheat Sheet 单独列出了**不应记录的敏感数据**，包括：密码、会话标识、敏感个人信息、数据库连接串、加密密钥、银行账户/支付卡数据，以及 URL 中的用户名口令与敏感查询参数等；并要求在日志设计与实现时对这些数据做脱敏或排除。CWE-532 专门描述“敏感信息写入日志文件”。LLM 应用还要多一层：提示词与响应可能夹带用户隐私、业务机密、工具返回的文件内容或 API 密钥。
+
+建议把日志分成三类：
+
+1. **元数据日志（默认记录）**：请求 ID、时间、租户/用户 ID（或假名化标识）、应用/会话/Agent 名称与版本、模型与版本、渠道、token 数与成本、延迟、状态码、错误类别、工具/MCP 调用名与结果状态（成功/拒绝/超时）、策略命中（例如是否触发过滤、是否被权限系统拒绝）、知识库/检索文档 ID 与哈希。
+2. **受控内容日志（默认不记或脱敏）**：prompt/响应的摘要或哈希；确需内容用于排障时，按用例做脱敏或采样、限定时限与访问人，并遵循组织隐私/合规定。
+3. **审计日志（单独通道）**：账号与权限变更、API Key 创建/撤销、模型供应商与密钥配置变更、知识库权限变更、管理员导出/查看聊天等；这些是追责与审计的关键，应有更强的完整性保护与访问控制。
+
+同时要定好：日志在哪写（中心化日志平台或数据库）、谁能读、保留多久、如何防篡改与防注入（OWASP 日志指南提到 Log Injection / CWE-117）。站内 [ELK 日志平台搭建与使用](https://www.souljian.cn/p/elk-log-platform-setup/) 讲的是通用日志平台落地，本文只讲 LLM 场景的字段取舍与审计方法。
+
+## 三、审计与检测：从日志到可行动的告警
+
+- **认证与授权**：登录失败、权限拒绝、角色/权限变更、API Key 新建与撤销、模型 Key 与供应商配置变更；Open WebUI 的 API Key 文档说明 key 等同于创建者、继承其权限并在每次请求检查——这类“等同用户”的凭据尤其要记录创建、使用、替换。
+- **工具与 Agent**：MCP 工具调用被拒绝的次数、意外的工具链组合、对文件系统/网络/凭据的访问尝试、沙箱拒绝或命令无法分析时的提示；相关风险与边界见站内 [提示注入到工具滥用：Agent 与 MCP 的权限边界](https://www.souljian.cn/p/prompt-injection-tool-abuse-mcp/)。
+- **数据与成本异常**：异常高的查询量、集中探测概率/边界输入的调用、token 与费用突增、批量导出或大文件上传、跨租户/越权检索尝试。
+- **防护命中**：内容安全过滤、输入校验、权限系统拒绝、敏感数据脱敏命中；这些信号用于发现攻击尝试，也用于发现误报。
+- **完整性**：日志应防止篡改与注入，关键审计日志可同步到独立平台并设置保留策略；NIST SP 800-92 为日志管理（生成、传输、分析、留存、处置）提供指南。
+
+注意：日志只能发现“可观测到的事件”。OWASP LLM02 也提醒系统提示中的限制可能被绕过，所以告警规则应覆盖行为层（工具调用、检索、出站请求、权限），而不只是看模型回答文本。
+
+## 四、红队评估：范围、授权与证据
+
+建议把一次 LLM 红队评估做成可复用流程：
+
+1. **授权与范围**：书面授权、目标清单（模型、应用、Agent、MCP 工具、RAG/向量库）、允许的测试环境（优先预生产/隔离租户与测试数据）、禁止事项（真实用户数据外传、生产破坏、第三方系统）、应急联络与停止条件。
+2. **威胁模型与测试设计**：以 OWASP LLM Top 10 为覆盖清单（提示注入、敏感信息泄露、供应链、数据与模型投毒、不当输出处理、过度代理、系统提示泄露、向量与嵌入弱点、错误信息、无界消耗等），用 MITRE ATLAS 对照战术与技术，按风险定优先级；NIST AI RMF 的 MAP/MEASURE 帮助把风险与度量对应起来。
+3. **执行与证据**：用例编号、目标版本与配置、输入类别（不必在报告中给完整攻击串）、观察到的行为、模型/工具/检索的日志、时间戳、截图或导出；证据要能支撑“复现条件 + 影响”，同时脱敏。
+4. **分析与评分**：按影响（数据/权限/成本/可用性）与可利用条件评分；明确哪些是模型/提示层、工具/权限层、数据/检索层或部署问题。
+5. **修复与复测**：每条发现对应缓解（权限收窄、输出限制、工具审批、输入校验、日志告警、模型/供应商调整），复测并记录残余风险；与漏洞管理闭环衔接。
+6. **报告**：沿用 [红队报告怎么写：从发现到修复建议](https://www.souljian.cn/p/red-team-report-writing-finding-to-remediation/) 的结构，并补充 LLM 特有项：模型与版本、提示/工具配置、数据与工具边界、证据链与限制。
+
+关键约束：**不要为了“证明”而使用真实敏感数据，不要在第三方生产环境测试，不要把可直接复用的攻击提示词或越狱模板粘进报告。** 评估应尽量在隔离环境、测试账号和合成数据上进行；如必须接触生产数据，要有单独审批、最小取样与销毁约定。
+
+## 五、常见误区与边界
+
+- **“全量记录 prompt/响应最方便”**：会把隐私与密钥写进日志（CWE-532、OWASP 排除清单）；默认应做最小化与脱敏。
+- **“有系统提示/内容过滤就够了”**：OWASP LLM02 提醒系统提示中的限制不一定被遵守、也可能被提示注入绕过；需要审计与行为层控制。
+- **“红队就是找几个越狱提示词”**：对 LLM 应用，工具/权限、RAG、数据流、成本与供应链都是风险面；用 OWASP/ATLAS/AI RMF 组织更完整。
+- **“评估一次就完事”**：NIST AI 600-1 强调持续监测与周期复核，模型、工具、数据与配置变化后要更新评估。
+- **“日志只归运维”**：日志的字段选择涉及隐私合规、权限与法律保留，应让安全、法务、隐私与平台团队共同定规则。
+
+## 六、落地清单
+
+**日志**：字段清单（元数据/受控内容/审计）→ 脱敏与排除（密钥、口令、会话、PII）→ 统一时间与请求 ID → 独立审计通道与完整性 → 保留期限与访问控制 → 告警规则与值班响应。
+**检测**：权限拒绝、工具滥用、异常用量与成本、批量导出、跨租户检索、管理员敏感操作；定期复核误报与漏报。
+**红队**：授权书与范围 → 威胁模型/用例库（LLM Top 10 + ATLAS 对照）→ 隔离环境与合成数据 → 证据与评分 → 修复与复测 → 报告与受限附件管理 → 周期复评。
+
+## 七、小结
+
+LLM 的日志审计与红队评估是一体两面：**审计要能用最小化的字段回答“谁做了什么”，红队要在授权范围内证明“哪些风险真实存在、控制是否有效”**。前者靠字段取舍、脱敏、独立审计通道、保留与告警；后者靠 OWASP LLM Top 10、NIST AI RMF/AI 600-1 与 MITRE ATLAS 的范围与复核，以及不可省的证据与修复闭环。做到这些，日志和红队才不是“留了很多文本”和“试了几个提示词”，而是可审计、可复测的安全能力。
+
+## 外部核验
+
+- OWASP · Top 10 for LLM Applications（LLM01–LLM10 风险类别入口）：[genai.owasp.org](https://genai.owasp.org/llm-top-10/)
+- OWASP Cheat Sheet Series · Logging（应记录的事件、Data to exclude 敏感数据清单、日志保护与保留）：[cheatsheetseries.owasp.org](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
+- MITRE CWE-532 · Insertion of Sensitive Information into Log File：[cwe.mitre.org](https://cwe.mitre.org/data/definitions/532.html)
+- NIST SP 800-92 · Guide to Computer Security Log Management（日志管理）：[csrc.nist.gov](https://csrc.nist.gov/pubs/sp/800/92/final)
+- NIST AI Risk Management Framework（AI 100-1，GOVERN/MAP/MEASURE/MANAGE）：[nvlpubs.nist.gov](https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.100-1.pdf)；[nist.gov 入口](https://www.nist.gov/itl/ai-risk-management-framework)
+- NIST AI 600-1 · Generative AI Profile（持续监测与周期复核、GAI 红队/对抗性演练）：[nvlpubs.nist.gov](https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.600-1.pdf)
+- MITRE ATLAS（对抗性 AI 战术与技术知识库）：[atlas.mitre.org](https://atlas.mitre.org/)
+- Open WebUI Docs · API Keys（API key 等同于创建者、继承其权限并在每次请求检查、一账号一个、管理员可禁用）：[docs.openwebui.com](https://docs.openwebui.com/features/authentication-access/api-keys/)
+
+
+## 常见问题
+### LLM 的 prompt 和回答都不能记吗？
+不是不能记，而是不能默认全量记。OWASP Logging Cheat Sheet 明确列出不应记录的敏感数据（密码、会话标识、敏感个人信息、数据库连接串、加密密钥、支付卡数据等），CWE-532 也专门描述“把敏感信息写入日志文件”。对 LLM 应用，prompt/响应可能夹带用户隐私、密钥与工具返回的数据，应先做字段最小化与脱敏（记录 ID、长度、哈希或脱敏摘要），确有调查需要时再按授权、时限与访问控制做受控捕获。
+### 有了系统提示和内容过滤，为什么还要日志审计？
+OWASP LLM02:2025 明确提醒：在系统提示里加入限制（例如不许返回某类数据）不一定总被遵守，也可能被提示注入绕过。所以防护不能只靠提示，需要日志与监控去发现异常调用、工具调用、数据访问和权限变更；日志不是为了替代防护，而是让你能看到防护有没有生效、有没有被绕过。
+### 红队评估和普通渗透测试一样吗？
+有重叠但不完全相同。对 LLM 应用，红队既要看传统 Web/API/权限问题，也要看模型特有的风险（提示注入、敏感信息泄露、工具与 Agent 滥用、RAG/向量库、模型窃取等）。OWASP LLM Top 10 给出的是风险类别，MITRE ATLAS 提供对抗性 AI 的战术/技术知识库，NIST AI RMF 与 Generative AI Profile 强调风险管理与持续监测/红队。评估应有书面授权、范围、假设、证据与复测。
+### 红队报告里要放攻击提示词吗？
+不建议在通用报告里放可直接复用的攻击提示词或越狱模板。报告应写清风险类别、影响、前置条件、可复现的抽象步骤、所用模型/配置版本、观察到的行为与证据（日志、截图、时间戳），并把敏感细节放到受限附件或交付说明中。这样既能支持修复与复测，又避免报告本身变成攻击工具。
 
 ----
 <!-- article: https://www.souljian.cn/p/security-risk-assessment-method/ -->
