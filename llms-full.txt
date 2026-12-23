@@ -2,10 +2,752 @@
 
 > 站点：https://www.souljian.cn
 > 作者：SoulJian
-> 内容：全站 294 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
+> 内容：全站 299 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
 > 引用时请保留每篇的 URL 与作者署名。
 > 使用边界：文中命令仅用于自有环境或已获授权的系统。
 
+
+----
+<!-- article: https://www.souljian.cn/p/agent-sandbox-tool-permission/ -->
+# Agent 沙箱与工具权限：逃逸、越权与日志
+
+- URL: https://www.souljian.cn/p/agent-sandbox-tool-permission/
+- 分类: AI 安全
+- 标签: AI安全、Agent、沙箱、权限
+- 发布: 2026-12-24 / 更新: 2026-12-24
+- 摘要: Agent 执行沙箱的隔离层次、seccomp 与 AppArmor、出网策略、文件与凭据挂载，以及越权与沙箱逃逸的授权验证步骤。
+
+
+**只在自有或已获书面授权的环境里做沙箱验证；不要对第三方主机、集群或云账号尝试逃逸，也不要运行公开的逃逸 exploit。本文只给原理、只读检查与验证步骤，不提供可复制的逃逸利用代码。工作机没有在真实容器集群上执行逃逸验证，文中不含真实环境执行结论；内容依据 Docker 官方文档、Kubernetes 官方文档、seccomp(2)、NIST SP 800-190、OWASP LLM06、OWASP Agentic AI Threats and Mitigations、NIST AI 100-2e2025 与 MITRE ATLAS 核对（2026-12-24）。**
+
+**一句话结论**：Agent 的执行安全由四件事共同决定：**隔离层**（进程/容器/微虚拟机/虚拟机）、**系统调用与访问控制**（capability、seccomp、AppArmor/SELinux）、**出网策略**（默认拒绝、白名单放行）、**挂载与凭据**（只读、最小、短时）。提示词和工具描述不是沙箱边界；工具权限与调用审计已在站内[提示注入到工具滥用：Agent 与 MCP 的权限边界](https://www.souljian.cn/p/prompt-injection-tool-abuse-mcp/)展开，本文不重复权限表，只讲执行沙箱与验证。
+
+## 一、威胁模型：Agent 的执行面
+
+Agent 与普通聊天机器人最大的差别，是它能调用工具改变外部状态：执行 shell 或代码、读写文件、访问浏览器、查数据库、发请求、操作云资源。OWASP LLM06:2025 把这种风险归为 Excessive Agency，根因是过度功能、过度权限与过度自主；OWASP 的 AI Agent Security Cheat Sheet 也把工具滥用与权限提升、数据外带列为关键风险。
+
+从沙箱视角看，需要防的后果可以归成五类：
+
+| 风险 | 典型场景 | 沙箱要回答的问题 |
+| --- | --- | --- |
+| 文件越界 | 读写工作目录之外的文件、访问宿主目录 | 挂载了什么？是否可写？ |
+| 命令执行越权 | 用 root 或额外 capability 操作容器/宿主 | 以什么用户、什么能力运行？ |
+| 数据外带 | 把敏感数据发给外部地址 | 能不能出网？能到哪些目的地？ |
+| 凭据泄露 | 读取环境变量、元数据服务、docker.sock | 挂了哪些凭据与套接字？ |
+| 资源与横向 | 递归调用、耗尽资源、访问其他租户 | 配额、隔离与租户边界在哪？ |
+
+设计原则很直接：**把模型和生成的代码当作不可信输入**，在它周围放最小权限的执行环境；默认拒绝出网；只暴露完成任务所必需的目录与凭据；所有执行可审计、可回滚。
+
+## 二、隔离层次：进程、容器、微虚拟机、虚拟机
+
+| 层次 | 做法 | 隔离强度 | 代价与注意 |
+| --- | --- | --- | --- |
+| 进程级 | 独立低权限用户、cgroup/配额、`no_new_privs`、rlimit | 弱：共享内核，内核漏洞可突破 | 轻量；适合可信代码与短期任务 |
+| 容器 | namespaces + cgroups、非 root、drop capabilities、seccomp、AppArmor/SELinux、只读根文件系统 | 中：共享宿主内核，配置不当会削弱 | 需要正确配置；不要把宿主目录和 docker.sock 挂进去 |
+| 微虚拟机 / 用户态内核 | gVisor、Kata 等 | 较强：额外的内核隔离层 | 兼容性与性能开销需评估 |
+| 完整虚拟机 | 独立 guest 内核 | 最强 | 启动与资源成本更高；仍需限制网络与挂载 |
+
+选择哪层取决于信任级别：可信的内部脚本可以放容器里运行；执行模型生成的代码、处理不可信内容或面向多租户时，更稳妥的是微虚拟机或独立 VM。容器不是万能隔离：Docker 官方文档也指出，控制 Docker daemon 的用户拥有很强的能力（daemon 默认需要 root，除非启用 Rootless mode）。
+
+## 三、capability、seccomp 与 AppArmor/SELinux
+
+### 1. capability 与用户
+
+Docker 官方文档说明：默认情况下 Docker 以受限的 capability 集合启动容器；capability 把 root 特权拆成细粒度能力（例如绑定低端口只需 `net_bind_service`）。另外，Docker 支持把容器内的 root 映射到宿主上的非 uid 0 用户（User Namespaces），但该能力默认未启用。
+
+验证时只读检查：
+
+```bash
+id
+cat /proc/self/status | grep -E 'CapEff|CapBnd|Seccomp|NoNewPrivs|Uid|Gid'
+```
+
+预期：`Uid` 非 0（除非确需 root）、`CapEff` 为受限集合、`Seccomp` 显示过滤模式、`NoNewPrivs` 为 1（设置了 no_new_privs）。`capsh --print` 若可用，可把能力位解码成名称。
+
+### 2. seccomp
+
+Docker 的默认 seccomp profile 是一份 allowlist：默认动作是 `SCMP_ACT_ERRNO`（返回权限拒绝），再对允许的系统调用放开；官方文档说它大概禁用了 300 多个系统调用中的约 44 个。启动容器时使用默认 profile，除非用 `--security-opt` 覆盖；`seccomp=unconfined` 会关闭默认过滤，不应作为常规选项。
+
+`seccomp(2)` 手册说明：严格模式下进程只能调用 `read`、`write`、`_exit`、`sigreturn` 等极少数调用；过滤模式则用 BPF 规则决定每个 syscall 的动作。Kubernetes 的 `securityContext.seccompProfile` 支持三种类型：`RuntimeDefault`、`Localhost`（需指定 `localhostProfile`）、`Unconfined`。Kubernetes 文档还明确：**设置了 `privileged: true` 的容器无法应用 seccomp profile，特权容器始终以 Unconfined 运行**，包括特权临时容器。因此拒绝特权容器往往比调 seccomp 更关键。
+
+### 3. AppArmor / SELinux
+
+Kubernetes 文档把 seccomp、AppArmor、SELinux 并列为 Linux 内核安全能力：seccomp 过滤 syscall，AppArmor 限制单个程序的访问权限，SELinux 给对象打安全标签并按策略强制访问。它们属于强制访问控制，与 capability、seccomp 互补。容器里可通过 `/proc/self/attr/current` 查看当前 AppArmor/SELinux 标签，或在 Pod 的 `securityContext` 中确认 `appArmorProfile`/`seLinuxOptions` 配置；不要只凭 `kubectl exec` 能跑就认为策略生效。
+
+## 四、出网策略：默认拒绝，按目的地放行
+
+Agent 沙箱的出网要单独设计，因为外连既是正常工具调用（调用 API、拉依赖），也是数据外带与拉取后续载荷的通道。建议：
+
+- 默认拒绝 egress，按域名/地址/端口白名单放行；需要访问外部 API 时走受控代理，并在代理上做域名与路径限制、日志与配额。
+- Kubernetes 中可用 NetworkPolicy 实现 Pod 级出入口限制。官方文档说明：NetworkPolicy 需要支持它的网络插件，否则创建了也不生效；可以创建选择所有 Pod 且不允许任何 ingress 的默认拒绝策略来演示隔离，同样可以写 egress 规则；另外**进出本节点的流量始终被允许**，不受 Pod 或节点 IP 的 NetworkPolicy 限制。因此云上还要单独处理元数据服务（如 169.254.169.254）：禁用或强制使用带会话令牌的元数据访问，或用防火墙/代理把这部分流量挡掉。
+- 容器运行时如果默认网络是 bridge/NAT，不代表"默认不出网"；要用防火墙、internal 网络或编排层策略来证明。验证时从沙箱内向一个受控测试地址发请求，预期被拒绝或超时，而不是看到成功响应。
+
+一个只做演示的默认拒绝示例（Kubernetes 文档给了默认拒绝 ingress 的写法，egress 同理）：
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+```
+
+不要只看 YAML 存在就认为生效：确认 CNI 支持、策略选择器是否覆盖目标 Pod、以及 DNS 与必要的放行规则（不允许 DNS 会导致业务异常）。
+
+## 五、文件系统与凭据挂载
+
+挂载是沙箱最常见的破口。检查清单：
+
+- **最小挂载**：只挂任务需要的目录，尽量只读；工作目录用独立卷，任务结束销毁。
+- **不要挂 docker.sock**：`/var/run/docker.sock` 等于把宿主 Docker 的控制权交出去。
+- **禁止宿主根目录、宿主 PID/IPC/网络命名空间**：除非明确确有需要并单独评估。
+- **凭据最小化**：不要把长期云密钥、SSH 私钥、Git 凭据放进环境变量或镜像；用短时令牌、专用服务账号与最小权限策略，必要时在宿主侧代理调用，而不是把密钥交给沙箱。
+- **防止通过元数据服务取凭据**：限制 169.254.169.254（见上节），并检查挂载里是否包含 kubeconfig、云配置目录。
+- **只读根文件系统**：需要写的地方单独挂临时卷；禁止 `privileged`、`CAP_SYS_ADMIN`、`hostPath` 等高风险配置（Kubernetes 的 Pod Security Standards 与加固清单可作参照，见[K8s 加固清单：一份可执行的审计清单](https://www.souljian.cn/p/kubernetes-hardening-audit-checklist/)）。
+
+验证只读检查：
+
+```bash
+findmnt -o TARGET,SOURCE,FSTYPE,OPTIONS | head -30
+ls -l /var/run/docker.sock 2>/dev/null || echo "no docker.sock"
+ls -ld /run/secrets 2>/dev/null
+```
+
+预期：没有宿主 docker.sock；业务目录只读或为独立临时卷；敏感路径不存在或为空。不要在检查命令里直接打印环境变量的值，以免把密钥写进日志或终端记录。
+
+## 六、沙箱逃逸与越权的授权验证步骤
+
+以下步骤只用于自有、隔离、可丢弃的环境，目的是**确认边界是否按预期生效**，不是尝试攻破宿主。每一步都应有明确预期；与预期不符就停止、保留证据并报告，不要继续在宿主上验证破坏性操作。
+
+1. **记录环境**：镜像/摘要、运行时与版本、节点、Pod/容器配置、seccomp/AppArmor 配置、网络策略版本；保存 `kubectl get pod -o yaml` 或 `docker inspect` 的关键字段（脱敏后）。
+2. **身份与能力**：执行 `id`、读 `/proc/self/status` 的 `Uid/Gid/CapEff/Seccomp/NoNewPrivs`；预期是非 root、能力受限、seccomp 启用、NoNewPrivs=1。若出现 `CAP_SYS_ADMIN` 等能力，记录为高风险。
+3. **挂载与设备**：用 `findmnt`、`ls -l /dev`、检查 `/var/run/docker.sock` 与宿主机目录；预期没有宿主根、没有 docker.sock、工作目录是独立卷。若存在可写宿主挂载，记录为高风险。
+4. **出网**：向受控测试地址与云元数据地址各发一次请求，预期被拒绝或超时；再向白名单内的受控服务发一次，预期成功。用测试目的地，不要向第三方外发数据。
+5. **跨租户/跨 Pod**：在授权测试集群里，从一个命名空间尝试解析和连接另一个命名空间的测试服务；预期被 NetworkPolicy 拒绝（前提是 CNI 支持且策略覆盖）。只连接你自己部署的测试服务。
+6. **配置面**：检查容器是否 `privileged`、`hostPID`、`hostNetwork`、`hostPath`、allowPrivilegeEscalation 是否为 true；在 Kubernetes 里确认 seccomp 是否被特权或 Unconfined 覆盖。特权容器无法应用 seccomp，这一条本身就应被视为阻断项。
+7. **结果归档**：把每项的预期与实际结果、证据截图/命令输出（脱敏）、环境版本写进报告；对不满足项按风险分级，修复后重测。
+
+如果测试中发现真实可逃逸路径：在授权范围内立即停止，保全现场与日志，通知负责人；不要在宿主或生产集群上继续验证。公开 exploit 不应在共享环境运行。
+
+## 七、工具权限与调用日志：引用而不是重写
+
+沙箱是最后一道隔离，不是唯一一道。工具权限与调用审计的完整内容（最小权限、工具白名单、参数校验、人工审批、审计字段与 MCP 风险）见上文的《提示注入到工具滥用：Agent 与 MCP 的权限边界》；AI 编程工具如何把 Agent 放进仓库的边界见[AI 编程工具的安全边界](https://www.souljian.cn/p/ai-coding-tool-security-boundary/)。本文只强调三点：
+
+- **权限判断在服务端**：工具执行组件要校验调用者身份、租户、目标与参数；不要依赖模型"遵守系统提示"。
+- **日志记录执行事实**：镜像/运行时版本、会话 ID、工具名、命令或文件操作摘要、网络目的地、退出状态、审批记录；不记录密钥或完整敏感内容。
+- **沙箱与工具权限同时收紧**：沙箱限制"能跑到哪里"，工具权限限制"能做什么"；任一层的缺陷都不应导致越权。
+
+## 八、边界与小结
+
+- Agent 的执行环境要按信任级别选择隔离层次；容器不是万能，特权容器、宿主挂载与 docker.sock 会让隔离失效。
+- capability、seccomp、AppArmor/SELinux 管不同的东西，要叠加；seccomp 对特权容器无效。
+- 默认拒绝出网并按目的地白名单放行；NetworkPolicy 依赖 CNI，且节点流量例外要额外处理，元数据地址要单独防。
+- 挂载与凭据最小化，只读与短时优先；凭据不发到沙箱里，能代理就代理。
+- 验证只看只读事实与受控测试，发现异常就停止；不运行逃逸 exploit，不碰第三方环境。
+
+## 外部核验
+
+- Docker 官方文档 · Security（默认受限 capability、User Namespaces 默认未启用、daemon 权限与 Rootless、共享目录风险）：[docs.docker.com](https://docs.docker.com/engine/security/)
+- Docker 官方文档 · Seccomp security profiles（默认 allowlist、约 44 个 syscall 被禁、SCMP_ACT_ERRNO、--security-opt 与 unconfined）：[docs.docker.com](https://docs.docker.com/engine/security/seccomp/)
+- OWASP Docker Security Cheat Sheet（容器与 daemon 加固建议）：[cheatsheetseries.owasp.org](https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html)
+- Kubernetes 文档 · Linux kernel security constraints（seccomp、AppArmor、SELinux、capability、特权容器与 seccomp）：[kubernetes.io](https://kubernetes.io/docs/concepts/security/linux-kernel-security-constraints/)
+- Kubernetes 文档 · Network Policies（需 CNI 支持、默认拒绝示例、节点流量例外）：[kubernetes.io](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
+- Kubernetes 文档 · Restrict a Container's Syscalls with seccomp（RuntimeDefault/Localhost/Unconfined、特权容器始终 Unconfined）：[kubernetes.io](https://kubernetes.io/docs/tutorials/security/seccomp/)
+- Linux man-pages · seccomp(2)（严格模式与过滤模式、可操作的系统调用状态）：[man7.org](https://man7.org/linux/man-pages/man2/seccomp.2.html)
+- NIST SP 800-190 · Application Container Security Guide：[csrc.nist.gov](https://csrc.nist.gov/pubs/sp/800/190/final)
+- OWASP LLM06:2025 Excessive Agency（过度功能、权限与自主性）：[genai.owasp.org](https://genai.owasp.org/llmrisk/llm062025-excessive-agency/)
+- OWASP Agentic AI – Threats and Mitigations（2025-02-17 白皮书）：[genai.owasp.org](https://genai.owasp.org/resource/agentic-ai-threats-and-mitigations/)
+- OWASP AI Agent Security Cheat Sheet（工具最小权限、执行前 hook、审计与滥用案例测试）：[cheatsheetseries.owasp.org](https://cheatsheetseries.owasp.org/cheatsheets/AI_Agent_Security_Cheat_Sheet.html)
+- NIST AI 100-2 E2025 · Adversarial Machine Learning: A Taxonomy and Terminology of Attacks and Mitigations：[csrc.nist.gov](https://csrc.nist.gov/pubs/ai/100/2/e2025/final)
+- MITRE ATLAS（对抗性威胁矩阵）：[atlas.mitre.org](https://atlas.mitre.org/)
+
+
+## 常见问题
+### Agent 沙箱是不是把容器跑起来就安全了？
+不是。容器共享宿主内核，默认配置下仍可能有较多 capability、可写文件系统或默认可出网；如果还挂了 docker.sock、宿主目录或云凭据，隔离就被大幅削弱。NIST SP 800-190 也把容器安全风险与对策作为专门主题。应按信任级别选择容器、微虚拟机或虚拟机，并同时收紧权限、挂载与出网。
+### seccomp、AppArmor 和 capability 是什么关系？
+三者管的东西不同。capability 把 root 的特权拆成细粒度能力并限制进程可用集合；seccomp 过滤进程能调用的系统调用；AppArmor/SELinux 是强制访问控制，按策略限制程序能访问的文件、网络等资源。它们要叠加使用，且都不能替代把不可信代码放进独立 VM 或微虚拟机的隔离。
+### 为什么沙箱默认要拒绝出网？
+因为出网是数据外带和拉取二阶段载荷的主要通道。Kubernetes 的 NetworkPolicy 可以按 Pod、命名空间和 IP 块限制入口与出口，但需要支持 NetworkPolicy 的网络插件；不加策略时 Pod 之间与外部网络可能默认可达。实际落地要默认拒绝出口，再按目的地白名单放行，并单独处理云元数据地址。
+### 验证沙箱是否越权，应该看哪些现象？
+在授权环境里看四类：进程的 UID 与 capability、seccomp/AppArmor 状态；挂载是否可写、是否挂了宿主目录或 docker.sock；是否能访问非预期网络与凭据；以及容器是否以 privileged、hostPID、hostNetwork 等高风险方式运行。发现异常就停下记录证据，不要在宿主上执行破坏性验证。
+
+----
+<!-- article: https://www.souljian.cn/p/ai-assisted-code-audit-test/ -->
+# AI 辅助代码审计：能发现什么、漏什么
+
+- URL: https://www.souljian.cn/p/ai-assisted-code-audit-test/
+- 分类: AI 安全
+- 标签: AI安全、代码审计、静态分析、评估
+- 发布: 2026-12-24 / 更新: 2026-12-24
+- 摘要: AI 辅助代码审计的强项与盲区，如何用公开基准与自建样本评估命中率、误报率，以及代码隐私、授权与落地边界。
+
+
+**只对自有或已获书面授权的代码库做评估；不要把客户代码、密钥、个人信息或未公开的内部文档发送到未经批准的外部模型。本文是方法与边界文章，不是“AI 审计真实项目验证”：工作机没有代码审计的真实项目执行条件，未在真实项目上执行对照测试；下文给的是可复现的验证步骤与预期产出（依据 OWASP Benchmark、OWASP 安全代码审查、OWASP LLM Top 10、NIST AI 100-2e2025 与 NIST AI 600-1 等公开资料核对，2026-12-24）。**
+
+**一句话结论**：AI 辅助代码审计适合做"候选发现器"和"代码解释器"，不适合做"最终定性"。它的漏报主要来自上下文窗口、跨文件数据流、运行时与配置缺失、框架约定和对新旧依赖的不了解，误报则多来自模式匹配和缺乏证据链。评估时必须用固定样本、明确真值与逐项指标，而不是看演示或一句"AI 很准"。
+
+## 一、先把它放在流程里的正确位置
+
+人工代码审计的方法论是"从外部可控输入出发，顺数据流到危险函数"，站内已写过入口与数据流方法：[代码审计入门：先找入口，再顺数据流](https://www.souljian.cn/p/code-audit-entry-point-dataflow/)，以及 Java 的 sink 清单：[Java 代码审计：Dangerous Sinks](https://www.souljian.cn/p/java-code-audit-dangerous-sinks/)。AI 不改变这套方法，只是可以加速其中几步：
+
+| 环节 | AI 能帮什么 | 不能替代什么 |
+| --- | --- | --- |
+| 初筛 | 在大量文件里指出可疑的输入、sink 与调用链候选 | 对业务是否真的可控、是否已鉴权的判断 |
+| 理解 | 解释复杂函数、还原数据流叙述、生成调用关系说明 | 运行时的真实执行路径与容器/中间件配置 |
+| 修复 | 给出补丁草稿、编码方案、单元测试草稿 | 补丁的正确性、回归验证与上线审批 |
+| 报告 | 整理发现、统一描述格式 | 证据链、影响范围与最终定性 |
+
+与 SAST 的关系也要说清：SAST 的规则稳定、可重复、便于接入 CI，但常漏业务逻辑和"该有的检查没写"；AI 对上下文和自然语言更灵活，但输出不稳定、难复现，可能给出不存在的行号或 API。两者都不能替代人工，更不能替代运行验证。站内[同一台靶标，四个工具](https://www.souljian.cn/p/four-scanners-one-target/)已经说明，工具结论需要逐条核对，这个道理对 AI 同样成立。
+
+## 二、AI 比较擅长的场景
+
+- **模式识别**：明显的命令执行、SQL 拼接、路径拼接、危险反序列化等模式，AI 往往能快速指出并给出解释；对不熟悉的语言也能先给出阅读线索。
+- **解释与教学**：把一段混淆或风格古怪的代码翻译成"输入从哪里来、经过什么、到哪里去"，对新人上手和交叉复核有帮助。
+- **生成验证想法**：为候选发现生成测试用例、请求样例、修复与回归思路的草稿；但生成结果要由人验证。
+- **整理与归纳**：把多个工具的发现去重、归类到 CWE 或风险类别，生成报告初稿（结论仍需人工确认）。
+
+这些擅长的点有一个共同前提：**给它足够且正确的上下文**。如果只截一段函数、没有调用方、没有配置、没有依赖版本，再强的模型也只能猜。
+
+## 三、容易漏什么、为什么会漏
+
+| 盲区 | 典型表现 | 为什么会漏 |
+| --- | --- | --- |
+| 跨文件/跨仓库数据流 | 入口在 Controller，sink 在 DAO 或公共库 | 上下文窗口有限、检索不完整，模型只看到局部 |
+| 授权缺失与业务逻辑 | IDOR、越权、缺 token 校验、状态机绕过 | 这类问题不是"危险函数"，而是"该有的检查没写" |
+| 运行时与部署配置 | Nginx 转发、Tomcat、环境变量、IaC、容器参数 | 模型只看代码，看不到部署与真实流量 |
+| 框架约定与间接调用 | 反射、AOP、ORM、模板引擎、插件 | 调用链不是显式函数调用，需框架知识 |
+| 依赖与版本 | 旧库 CVE、传递依赖 | 知识有时效性，无法保证知道最新公告 |
+| 生成/压缩/二进制代码 | 编译产物、混淆脚本、原生库 | 不可读或超出上下文 |
+| 可利用性验证 | 模型说"可利用"，但没有 PoC 或复现 | 模型不能执行，也不承担验证责任 |
+
+误报也有常见来源：只按关键字匹配、忽略上游的校验与编码、把测试代码或示例里的危险写法当生产漏洞、把已经被框架转义的输入判成注入、编造不存在的函数签名或行号。这些都要靠"证据链"来约束：每条发现必须给出文件、函数、数据流路径、触发条件和修复建议；给不出来的，只能算线索，不能算发现。
+
+另外要记住风险侧的两个条目：OWASP LLM02 讲敏感信息泄露，OWASP LLM09 讲误导信息与过度依赖。放到代码审计里就是两个现实问题——**代码与密钥不能随便外发**，以及**模型给出的结论不能直接采信**。
+
+## 四、怎么设计对照评估：一套可复现的步骤
+
+评估的目的不是证明"AI 比人强"，而是回答三个问题：在哪些类型上能发现、漏在哪、误报有多少。下面步骤可在自己的授权仓库里执行；本文只给方法，没有在本机跑过完整实验，因此不声称在真实项目上执行过。
+
+1. **定范围与真值**。先选 2–4 类目标（例如 CWE-89 SQL 注入、CWE-22 路径穿越、CWE-79 XSS，加一类业务逻辑/越权），每类写清"什么算命中"。在冻结的 commit 上人工标注标准答案：漏洞是否存在、CWE、入口、sink、数据流路径。
+2. **准备样本集**。公开基准可作起点：OWASP Benchmark 是 Java 与 Python 的测试套件，用来验证漏洞检测工具的速度与准确性，内置的漏洞设计为可利用，支持 SAST/DAST/IAST 打分；它适合练习评估流程。但这还不够——还要自建样本，至少覆盖跨文件、配置、框架间接调用与业务逻辑，并加入**良性对照**（写法相似但安全的代码），用来测误报。
+3. **固定变量**。记录模型名称与版本、温度等参数、系统提示与用户提示、是否给它检索/工具、上下文包含哪些文件、是否允许执行命令。不同轮次保持一致，否则结果不可比。
+4. **让它输出结构化结果**。要求每条发现包含：文件路径、函数、行号或代码片段、CWE、证据（输入→数据流→sink）、修复建议、置信度。JSON 或表格都行；没有证据的条目单独列为"线索"。
+5. **人工复核**。由不知道模型答案的人对照标准答案逐条判定 TP/FP/FN；行号偏差但证据链正确可算命中，但要在记录中注明。重点统计漏报：是没看到（上下文问题），还是看到了但判断错（推理或知识问题）。
+6. **计算指标**。至少给出按类别与总体的 TP、FP、FN，精确率、召回率及其分母；再记录人工复核每条发现所需时间。不要只报"发现 N 个问题"，那无法比较。
+7. **重复运行**。生成式模型有随机性，同一提示多跑几次，记录波动；对关键结论给出重复次数与每次结果。
+8. **加入对照工具**。同一批样本同时用一款 SAST 与人工审计，对比各自发现与误报，寻找互补而不是争输赢。SAST 可复现、人工上下文强、AI 在解释与变体上灵活，这个组合比单押一个更合理。
+
+### 评估记录模板（建议）
+
+| 项目 | 内容 |
+| --- | --- |
+| 日期与环境 | 评估日期、模型/版本、参数、是否联网/检索 |
+| 样本集 | 来源（公开基准/自建）、commit、文件数、类别分布 |
+| 真值 | 谁标注、标注时间、争议如何裁决 |
+| 结果 | 每类 TP/FP/FN、精确率/召回率、重复次数 |
+| 漏报归因 | 上下文截断、知识过时、框架不懂、无运行时信息等 |
+| 限制 | 样本偏差、模型可能见过公开基准、未覆盖的类别 |
+
+**演示阶段的验证步骤**（预期产出）：挑 10–20 个文件的小样本，先人工标注，再让模型只读这些文件输出结构化发现，逐条核对并记录 TP/FP/FN。如果模型给出无法复现的调用链、或行号与代码对不上，就把它降级为"线索"，不要写进确定结论。
+
+## 五、隐私、授权与落地边界
+
+- **授权**：只在自有代码或书面授权的仓库上做评估与审计；不要在未经批准的环境对第三方代码做"试验"。
+- **数据最小化**：发到外部模型前，先移除密钥、令牌、个人信息、内网地址与未公开业务逻辑；无法脱敏的，改用私有部署或审批过的工具。OWASP LLM02 将敏感信息泄露列为 LLM 应用的核心风险，代码上下文正是高价值数据。
+- **供应商政策**：确认数据是否用于训练、保留多久、存储区域、是否支持企业级不训练条款、子处理者与合规认证；这些要落到书面记录，而不是看宣传页。
+- **合规与许可证**：AI 生成的补丁或代码片段要经过许可证与安全审查；不要把模型输出直接自动提交到生产分支。
+- **流程落地**：把 AI 定位为"初筛 + 解释 + 草稿"，放在 SAST 与人工之间；所有发现必须复现、由人签字；保留提示词、模型版本与逐条证据，便于复查与回归。
+- **不要承诺**：AI 不能保证发现全部漏洞，也不能保证没有误报；把它当作效率工具，而不是审计结论的背书。
+
+## 六、小结
+
+1. AI 辅助审计的强项是候选发现、解释与草稿生成；弱项是跨文件数据流、业务逻辑、运行时配置与可利用性验证。
+2. 评估要看固定样本、真值标注、逐项 TP/FP/FN 与可复现步骤；公开基准入门，自建样本补盲区与良性对照。
+3. 代码隐私与人工复核是底线：脱敏、看供应商政策、保留证据链、人工签字。
+4. 与 SAST、人工和测试配合，而不是相互替代。
+
+## 外部核验
+
+- OWASP Benchmark Project（Java/Python 测试套件，验证检测工具速度与准确性，覆盖 SAST/DAST/IAST 与打分器）：[owasp.org](https://owasp.org/www-project-benchmark/)
+- OWASP Secure Code Review Cheat Sheet（人工审查关注自动化工具常漏的逻辑与上下文）：[cheatsheetseries.owasp.org](https://cheatsheetseries.owasp.org/cheatsheets/Secure_Code_Review_Cheat_Sheet.html)
+- OWASP LLM02:2025 Sensitive Information Disclosure：[genai.owasp.org](https://genai.owasp.org/llmrisk/llm022025-sensitive-information-disclosure/)
+- OWASP LLM09:2025 Misinformation（误导信息与过度依赖风险）：[genai.owasp.org](https://genai.owasp.org/llmrisk/llm092025-misinformation/)
+- OWASP Top 10 for LLM Applications（2025）：[genai.owasp.org](https://genai.owasp.org/llm-top-10/)
+- NIST AI 100-2 E2025 · Adversarial Machine Learning: A Taxonomy and Terminology of Attacks and Mitigations：[csrc.nist.gov](https://csrc.nist.gov/pubs/ai/100/2/e2025/final)
+- NIST AI 600-1 · Generative Artificial Intelligence Profile（AI RMF 配套）：[nvlpubs.nist.gov](https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.600-1.pdf)
+
+
+## 常见问题
+### AI 做代码审计，能替代 SAST 或人工审计吗？
+不能。AI 适合做候选发现、代码解释和修复建议，SAST 适合稳定重复的规则扫描，人工负责业务逻辑、授权缺失和证据链确认。OWASP 的安全代码审查指南也强调人工审查负责自动化工具常漏掉的逻辑与上下文问题。三者是互补关系，最终定性要能落到文件、函数、数据流和可复现验证。
+### 用公开基准测 AI 就够了，为什么还要自建样本？
+公开基准适合做入门对照，比如 OWASP Benchmark 是 Java 和 Python 的测试套件，用来验证漏洞检测工具的速度与准确性。但公开样本可能被模型在训练中见过，且覆盖的漏洞类型有限；自建样本可以补上跨文件数据流、框架约定、配置和业务逻辑，还能加入良性对照来测误报。
+### 评估报告里应该报哪些数字？
+至少要有每个类别、每个样本的逐条结果，以及 TP/FP/FN、精确率与召回率的分母和计算口径；还要写清模型与版本、提示词、上下文范围、是否允许检索、样本集来源与日期、是否重复运行。只报一个“发现了多少个漏洞”的总数，无法判断漏报率与误报率。
+### 把公司代码发给 AI 做审计，最大的风险是什么？
+首先是敏感信息泄露：代码可能包含密钥、内部域名、个人信息或未公开逻辑，发送给外部模型前要看供应商的数据使用政策、是否用于训练、保留期与部署区域，并先脱敏。其次是把模型结论当真：AI 会给出看似合理但错误的位置或修复建议，按 OWASP LLM09 的误导风险处理，必须人工复核。
+
+----
+<!-- article: https://www.souljian.cn/p/android-anti-debugging-bypass/ -->
+# Android 反调试与 Frida 检测绕过
+
+- URL: https://www.souljian.cn/p/android-anti-debugging-bypass/
+- 分类: 工具类
+- 标签: 移动安全、Frida、反调试、逆向
+- 发布: 2026-12-24 / 更新: 2026-12-24
+- 摘要: 从 ptrace、TracerPid、maps、线程名与端口到 Frida 特征，讲清 Android 反调试与检测面、绕过思路、验证步骤和授权边界。
+
+
+**只对自有应用或已获书面授权的 Android 设备、模拟器进行测试；不要绕过他人应用的保护机制或用于未授权分析。工作机没有 Android 设备，本文所有操作都写成验证步骤与预期现象，未在真机上执行；内容依据 OWASP MASTG/MASVS、Frida 官方文档、Magisk 官方文档与 Linux man 手册核对（2026-12-24）。**
+
+**一句话结论**：Android 的反调试检测分两条通道：JDWP（可调试标志、`Debug.isDebuggerConnected`）与原生 ptrace（`TracerPid`、`ptrace` 附加）；Frida 检测则围绕进程内存字符串、加载映射、线程名、默认端口 27042、Unix socket 等可观察特征。绕过不是背一个脚本，而是先确认应用到底查了什么，再减少对应特征；所有做法只在授权环境验证，且没有一劳永逸的方案。
+
+## 一、先分清两条调试通道
+
+OWASP MASTG 的 Anti-Debugging 知识页把 Android 调试分成两层：
+
+| 调试通道 | 典型入口 | 常见检测点 | 说明 |
+| --- | --- | --- | --- |
+| Java 层 JDWP | `android:debuggable`、`Debug.isDebuggerConnected()` | 可调试标志、JDWP 线程/端口 | 改 Manifest 或系统属性后容易启用，属于 Java 层调试 |
+| 原生层 ptrace | `lldb-server`、`ptrace` 附加 | `/proc/<pid>/status` 的 `TracerPid`、是否能再附加 | Linux 上同一进程通常只能有一个 ptrace 调试者 |
+
+MASTG 特别提醒：**TracerPid 非 0 只对原生调试成立**。只跑 Java/Kotlin 的调试时，`TracerPid` 理论上仍为 0；所以看到 TracerPid 为 0，不能反推"没有 JDWP 检测或没有调试器"。反过来说，看到 TracerPid 非 0 时，基本可以判断有 ptrace 系的调试或注入工具在附加。
+
+与 JDWP 相关的还有可调试标志：MASTG 给了一段读取 `ApplicationInfo.FLAG_DEBUGGABLE` 的示例，以及 `Debug.isDebuggerConnected()` 的检测示例。它们和 ptrace 检测经常同时出现在一个应用里，绕过时不要只改一处就当完成。
+
+## 二、TracerPid 与 ptrace：怎么验证、怎么想
+
+先读进程状态。下面命令中的 `<包名>` 换成自己的应用包名；目标进程的 PID 可以用 `adb shell pidof <包名>` 查：
+
+```bash
+adb shell pidof com.example.app
+adb shell "cat /proc/$(adb shell pidof com.example.app)/status" | grep -E 'Name|TracerPid'
+```
+
+验证步骤（预期现象）：
+
+1. 应用未附加调试器时，`TracerPid` 应为 `0`。
+2. 让应用进入等待调试或附加原生调试器后，再读同一文件，`TracerPid` 应变成非 0，且等于调试器的 PID。
+3. 在 `TracerPid` 非 0 时立刻结束调试器，再次读取，`TracerPid` 一般回到 `0`；若界面立刻被杀，说明应用在主动轮询/校验这个字段。
+
+绕过思路（原理层面）：
+
+- `ptrace` 的关键限制是"同一时间一个调试者"。如果应用自己用 `ptrace` 做了反附加，可以观察它是在什么时候调用、失败后报什么错，再决定使用 spawn（启动即附加）还是 attach（运行中附加）的时机；MASTG 的检测示例正是围绕这一限制。
+- 应用可能检查 `TracerPid` 的字符串、或自己发起 `ptrace` 自检；这时要看它读取的是哪个文件、走的是 Java 还是 native 路径。Frida 的 `Java.perform` 与 `Interceptor` 可以 hook 检测函数看返回值，再决定怎么处理。
+- 不要同时开多个调试器或注入工具去抢同一个进程，否则会自己触发"已检测到调试器"的假象，无法区分是应用检测还是工具冲突。
+
+man7 的 `ptrace(2)` 手册给出了 `PTRACE_ATTACH`、`PTRACE_TRACEME` 等操作；`proc_pid_status(5)` 说明 `/proc/<pid>/status` 的 `TracerPid` 字段是"当前跟踪者 PID，0 表示未被跟踪"。这两个文档是读懂检测逻辑的基础，而不是绕过脚本的来源。
+
+## 三、Frida 会被哪些特征暴露
+
+MASTG 的 Reverse Engineering Tool Detection 知识页把常见产物分成几类，并以 Frida 为例。这些例子在默认或轻度修改的部署中容易出现，但都能被改名、改端口、改构建或 hook 掉：
+
+| 特征 | 典型观察点 | 说明与局限 |
+| --- | --- | --- |
+| 应用签名 | 重打包后签名变化 | 应用对比自身证书；可被改判或 hook |
+| 加载库与映射 | `/proc/self/maps`、`smaps` | 默认的 `frida-server` 注入后能看到与 Frida 相关的映射或路径；可改名或用自定义构建 |
+| 进程与包名产物 | 安装包、进程名、文件名 | 名称类检查容易被改名绕过 |
+| 开放端口 | 默认 TCP 27042 | MASTG 说 `frida-server` 默认监听 27042，端口可通过命令行参数修改；端口检查只是弱信号 |
+| 内存字符串 | 扫描映射区域找 `LIBFRIDA` 等字符串 | 纯 native 扫描且配合多种指标时更强 |
+| 线程名 | 如 `gum-js-loop`、`gdbus` 等 | MASTG 指出这是历史/默认线程名，容易被改，也只在特定时机出现 |
+| Unix socket / 命名管道 | `/proc/self/net/unix`、`/proc/self/fd` | Frida 的 Android 实现会用带 `frida-zymbiote-` 前缀的抽象 Unix socket，随版本与配置变化，不是稳定签名 |
+
+验证时可以只读取这些位置，不做修改。例如：
+
+```bash
+# 看进程内存映射里有没有可疑命名
+adb shell "cat /proc/$(adb shell pidof com.example.app)/maps | grep -i frida"
+
+# 看线程名
+adb shell "for t in /proc/$(adb shell pidof com.example.app)/task/*/comm; do cat \$t; echo; done | grep -iE 'gum|gdbus'"
+
+# 看 TCP 监听端口（27042 的十六进制是 69A2）
+adb shell "cat /proc/net/tcp /proc/net/tcp6 | grep -i 69A2"
+```
+
+预期是：未注入时通常没有匹配、进程正常存活；注入后 `maps` 或线程名出现对应项，部分应用会立即退出。若两者都不变但应用仍退出，说明它检测的不是这些默认特征，要回到它自己的校验点。
+
+MASTG 同时强调，这类"产物检测"不能证明设备被入侵，也不等于内存一定被改过；它只能作为可疑环境的信号，容易误报（模拟器、开发者工具、无障碍与企业管理软件都可能触发），应放在分层策略里使用。
+
+## 四、降低特征的公开做法与边界
+
+1. **改 frida-server 的名称与位置**。Frida 官方 Android 文档提到，应用可能检测到 `frida-server` 的文件位置，把二进制改成随机名字或移到别的目录，可能降低这类检测；官方也说明设备通常需要 root 才能运行 `frida-server`。
+2. **改端口**。MASTG 明确说 27042 是默认端口，可以在命令行改；但这只影响端口扫描类检测。
+3. **用 Gadget 走非 root 路径**。Frida 官方 Gadget 文档说明 Gadget 是让目标程序加载的共享库，可用于"注入模式不合适"的场景；Gadget 二进制和配置文件可以命名成任意名字，文档称这有助于躲避简单的检查。但重打包会改变签名，应用可用签名校验发现。
+4. **Magisk/隐藏 root 的边界**。Magisk 官方 FAQ 明确写着 "Magisk no longer handles root hiding"，并说明 root 隐藏由社区 Zygisk 模块提供；也就是说，DenyList 或某款模块不是官方保证，也不保证对 Frida 检测有效。把 root 隐藏当作万能解会误导测试结论。
+5. **hook 检测逻辑**。定位检测函数后，在授权环境用 Frida 观察其输入、返回值与调用栈，再决定是让返回值变化还是绕过调用点；这部分属于动态分析的基本用法，详见[Frida hook 入门](https://www.souljian.cn/p/frida-hook-basics/)。
+
+需要强调：上述做法都会改变运行环境。改名、重打包、隐藏模块都可能引入新的检测点（例如签名、包管理列表、异常模块目录），也可能导致应用崩溃。测试记录里应写明做过哪些改动，否则复现会失真。
+
+## 五、在自有应用上的验证清单
+
+没有真机时，也可以在自有模拟器或自有应用上把步骤走通：
+
+1. 安装并启动基线版本，确认无注入时 `TracerPid=0`、`maps` 无线索、应用正常运行。
+2. 按 [APK 反编译与脱壳](https://www.souljian.cn/p/apk-decompile-unpack-jadx-frida/) 的方法确认应用是否有加固/反调试逻辑，记录入口与可疑类名。
+3. 启动 `frida-server` 或嵌入 Gadget 后重复第 1 步，记录应用行为差异（闪退、提示、功能异常）与看到的特征。
+4. 逐个改变特征（改名、换端口、换注入时机）再测，记录哪一项变化影响了结果；不要一次改完再归因。
+5. 用日志与堆栈确认是应用检测触发，而不是工具版本、架构或 SELinux 策略导致的启动失败。
+6. 把测试条件（设备/模拟器型号、系统版本、Frida 版本、是否 root、是否重打包）写进记录，便于复现与复核。
+
+## 六、检测与加固视角
+
+从防守方看，MASTG 的建议不是"再加一个检测函数"，而是分层、分散、组合：
+
+- MASVS-RESILIENCE-1 到 4 分别覆盖平台完整性校验、防篡改、反静态分析与反动态分析；反调试属于反动态分析的一部分，不是全部。
+- MASTG 的 "Hardening Against Reverse Engineering Tools" 等最佳实践建议把多种机制组合，并考虑误报与可维护性；单靠线程名、端口或文件名只是低强度信号。
+- 检测结果应支持分级响应（记录、降级、拒绝高敏操作、退出），而不是一律闪退；这样既降低误报伤害，也给取证留痕。
+- 对应用完整性做签名/摘要校验、对重打包做检测、对调试状态做持续检查，并接受"能完全控制设备的人最终可以绕过"这一前提。
+
+## 七、授权边界与小结
+
+本文只写自有应用或书面授权目标的验证步骤与原理，不提供绕过第三方应用授权/license 的成品脚本，也不建议把检测逻辑滥用为阻断安全研究的工具。真正的结论是三条：
+
+1. 先区分 JDWP 与 ptrace，再谈 TracerPid 与 `Debug.isDebuggerConnected`。
+2. Frida 检测是多特征的，端口、线程名、内存字符串与映射各有局限；改名单点不等于绕过。
+3. 对防守方，检测是分层的韧性工程，不是一劳永逸的开关。
+
+相关阅读：[Android 本地数据自查](https://www.souljian.cn/p/android-local-data-storage-logs-backups/)。
+
+## 外部核验
+
+- OWASP MASTG · Anti-Debugging（JDWP 与 ptrace、TracerPid、isDebuggerConnected）：[mas.owasp.org](https://mas.owasp.org/MASTG/knowledge/android/MASVS-RESILIENCE/MASTG-KNOW-0028/)
+- OWASP MASTG · Reverse Engineering Tool Detection（27042、LIBFRIDA、线程名、Unix socket 与局限）：[mas.owasp.org](https://mas.owasp.org/MASTG/knowledge/android/MASVS-RESILIENCE/MASTG-KNOW-0030/)
+- OWASP MASTG · Native Anti-Debugging Checks with TracerPid and ptrace（DEMO-0116）：[mas.owasp.org](https://mas.owasp.org/MASTG/demos/android/MASVS-RESILIENCE/MASTG-DEMO-0116/MASTG-DEMO-0116/)
+- OWASP MASTG · Hardening Against Reverse Engineering Tools（BEST-0048）：[mas.owasp.org](https://mas.owasp.org/MASTG/best-practices/MASTG-BEST-0048/)
+- OWASP MASTG · Android Anti-Reversing Defenses（反调试控制可被改包/运行时修改绕过）：[mas.owasp.org](https://mas.owasp.org/MASTG/0x05j-Testing-Resiliency-Against-Reverse-Engineering/)
+- OWASP MASVS · MASVS-RESILIENCE-4（反动态分析）：[mas.owasp.org](https://mas.owasp.org/MASVS/controls/MASVS-RESILIENCE-4/)
+- Frida 官方文档 · Android（frida-server、改名与路径、root）：[frida.re](https://frida.re/docs/android/)
+- Frida 官方文档 · Gadget（共享库、加载方式、命名与配置文件）：[frida.re](https://frida.re/docs/gadget/)
+- Magisk 官方 FAQ（"Magisk no longer handles root hiding"）：[topjohnwu.github.io](https://topjohnwu.github.io/Magisk/faq.html)
+- Linux man-pages · ptrace(2)：[man7.org](https://man7.org/linux/man-pages/man2/ptrace.2.html)
+- Linux man-pages · proc_pid_status(5)（TracerPid 字段）：[man7.org](https://man7.org/linux/man-pages/man5/proc_pid_status.5.html)
+
+
+## 常见问题
+### TracerPid 读出来是 0，就能说明没有调试器附加吗？
+不能这样下结论。TracerPid 只反映基于 ptrace 的原生调试器附加；OWASP MASTG 指出，纯 Java/Kotlin 层的调试在部分情况下它仍可能是 0，所以要同时看可调试标志、Debug.isDebuggerConnected 这类 JDWP 检测面。TracerPid 非 0 是强信号，为 0 不等于没有检测，也不等于没有调试。
+### 把 frida-server 改名、换端口，为什么还可能被检测？
+改名和换端口只能减少默认配置下的文件名与端口线索。Frida 还会在进程内存字符串、加载映射、线程名、Unix socket 等位置留下特征，应用也可以扫描 27042 之外的一组端口。OWASP MASTG 把这类产物检测归为可被修改或移除的弱信号，不能靠单点改名保证绕过。
+### Frida Gadget 和不 root 的测试是什么关系？
+Frida 官方文档说明 Gadget 是供目标程序加载的共享库，在注入模式不合适时使用；重打包应用并嵌入 Gadget 可以走不 root 的路径。但重打包会改变应用签名，应用可以通过签名校验发现，所以它不是绕过所有检测的万能方案。
+### 应用做反调试检测，有没有一劳永逸的方案？
+没有。OWASP MASTG 明确说，能完全控制设备的攻击者最终可以通过改包或在运行时修改行为来绕过反调试控制；检测应作为分层韧性策略的一部分，与完整性校验、防篡改、混淆等组合，并接受误报与维护成本。
+
+----
+<!-- article: https://www.souljian.cn/p/linux-host-forensics-wtmp-auth/ -->
+# Linux 主机取证：wtmp、btmp 与 auth.log
+
+- URL: https://www.souljian.cn/p/linux-host-forensics-wtmp-auth/
+- 分类: 安全服务
+- 标签: Linux、取证、日志分析、应急响应
+- 发布: 2026-12-24 / 更新: 2026-12-24
+- 摘要: wtmp、btmp、lastlog、auth.log/secure 判读，sshd/sudo 记录、journalctl 查询与轮转、清空、时区、篡改判据。
+
+
+**只对自有或已获书面授权的 Linux 主机做只读取证与排查；不要对生产系统直接清空、删除或修改日志。本文命令只读，不包含清除痕迹或修改日志的操作；文中命令未在当前机器上做真实入侵复现，按方法步骤与预期结果说明（依据 util-linux、man7、OpenSSH、sudo 与 systemd 官方文档核对，2026-12-24）。**
+
+**一句话结论**：主机取证里，`wtmp`/`btmp` 回答"谁登录过、谁失败过"，`auth.log`/`secure` 回答"怎么认证的、sudo 做了什么"，`journalctl` 补齐 systemd 下带字段的结构化记录。判读前先确认日志机制在工作，再统一时区、按时序对齐；某一份日志缺失或不一致不是"没发生"，而是需要交叉验证的信号。
+
+## 一、四类日志各管什么
+
+| 文件/命令 | 记录内容 | 主要产出命令 | 写入方与限制 |
+| --- | --- | --- | --- |
+| `/var/log/wtmp` | 登录与注销会话、系统启动/运行级等记录 | `last` | 由 login/显示管理器/sshd 等写入；文件可能不存在 |
+| `/var/log/btmp` | 失败登录尝试 | `lastb` | 权限不足时读不到；文件可能不存在 |
+| `/var/log/lastlog` | 每个用户最近一次登录 | `lastlog` | 稀疏文件，按 UID 索引 |
+| `/var/log/auth.log` 或 `/var/log/secure` | sshd 认证、PAM 会话、sudo 记录等 | `grep`、`journalctl` | 落盘位置取决于发行版的 syslog 配置 |
+| systemd journal | 结构化日志，可按 `_COMM`、unit、时间过滤 | `journalctl` | 是否持久化取决于 `Storage=` 与 `/var/log/journal` |
+
+OpenSSH 的 `sshd_config(5)` 写得很清楚：`SyslogFacility` 默认是 `AUTH`，`LogLevel` 默认是 `INFO`。所以 sshd 的认证日志进的是 syslog 的 AUTH facility；在 Debian/Ubuntu 上常见落到 `/var/log/auth.log`，在 RHEL 系常见是 `/var/log/secure`，具体以本机 `rsyslog`/`syslog` 配置为准。systemd 系统上，sshd 也可能只进 journal，这时就要用 `journalctl` 查。
+
+## 二、wtmp、btmp 与 lastlog 的读法
+
+`util-linux` 的 `last` 手册说明：`last` 搜索 `/var/log/wtmp`（或 `-f` 指定的文件），显示自该文件创建以来的登录（和注销）记录；`lastb` 同理，只是默认读 `/var/log/btmp`，内容是失败的登录尝试。两个文件都可能不存在，只有存在时才记录，所以"文件不存在"本身就是一个需要解释的发现。
+
+常用参数（来自手册）：
+
+```bash
+last -F -i -n 20          # 完整日期时间、显示 IP、最近 20 条
+last -x                   # 附带系统关机与运行级变更记录
+last -f /var/log/wtmp.1   # 读取被轮转的旧文件；-f 可给多次
+lastb -F -n 20            # 失败登录（btmp）
+lastlog -u root           # 某用户最近一次登录
+```
+
+预期输出中会有：用户名、终端（tty）、来源主机或 IP、登录时间、注销时间或 `still logged in`。`last -F` 会把完整的登录和注销日期时间打出来，适合作时间线原始材料；`-i` 显示 IP 而不是反解主机名；`last -x` 把关机、运行级切换等系统记录也列出来，便于解释"为什么这段时间没人登录"。
+
+`wtmp(5)`/`utmp(5)` 说明了二进制布局：文件是一串 `utmp` 结构，`ut_type` 区分 `USER_PROCESS`、`DEAD_PROCESS`、`BOOT_TIME`、`RUN_LVL`、`OLD_TIME`/`NEW_TIME` 等类型，时间在 `ut_tv` 里。这解释了两点：
+
+- 为什么 `last` 能看到"登录—注销"配对，也能看到系统和运行级记录；不要把它当成纯文本日志来 grep。
+- 为什么结构大小与系统实现有关：`utmp(5)` 明确说定义不止一种，具体取决于 libc 版本。不要仅凭文件大小除以某个固定值来断言记录条数。
+
+`lastlog` 读的是 `/var/log/lastlog`，输出用户名、端口与最近登录时间；`-u` 指定用户、`-t DAYS` 只看最近若干天。手册还写明 `-C --clear -u user` 可以清除某用户的 lastlog 记录——也就是说，这个文件本来就有被合法清空的途径，清空本身不必然等于入侵。
+
+一个容易踩的坑：`utmp(5)` 提醒并非所有程序都会使用 utmp 记录。命令行登录、sshd 登录通常会进 wtmp，但 `su`、`sudo` 切换用户不等于一次新的登录会话，不一定产生新的 wtmp 记录。所以"auth.log 里有 su/sudo 但 wtmp 没有登录"不一定异常。
+
+## 三、auth.log / secure：sshd 与 PAM
+
+先找文件与确认时间格式：
+
+```bash
+ls -l /var/log/auth.log /var/log/secure 2>/dev/null
+grep -E 'Failed password|Invalid user|Accepted (password|publickey)' /var/log/auth.log | tail -20
+```
+
+一条典型的 sshd 认证行包含：时间戳、主机名、进程名与 PID（如 `sshd[1234]`）、消息（`Failed password` / `Accepted publickey` / `Invalid user` 等）、用户名、来源地址与端口、认证方式（password/publickey）。失败计数可以先按来源 IP 聚合，再与 wtmp 和成功登录比对：
+
+```bash
+grep 'Failed password' /var/log/auth.log | grep -oE 'from [0-9a-fA-F:.]+' | sort | uniq -c | sort -rn | head
+grep 'Accepted' /var/log/auth.log | tail -20
+```
+
+RHEL 系把上面的 `/var/log/auth.log` 换成 `/var/log/secure`。如果日志里几乎没有记录，先确认不是写到了别处：`journalctl _COMM=sshd`（见下节），或检查 syslog 服务是否在运行、`sshd_config` 里的 `SyslogFacility` 是否被改过。
+
+判读时把这几类事件分开：
+
+- `Failed password`：认证失败（密码错误、账号不存在时也可能出现 `Invalid user` 前缀）。
+- `Accepted`：认证成功，注意后面的认证方式（password/publickey/keyboard-interactive）与来源 IP；`Accepted publickey` 不等于"无风险"，还要看该 key 是否属于预期用户。
+- PAM 会话行：`session opened for user ...`、`session closed`，可帮助判断某个会话的开始与结束；但它们由各服务产生，不要期望与 wtmp 一一对应。
+- 时间回跳或重复：先怀疑 NTP/时区，再怀疑日志被拼改；看前后几条的连续性和 journal 是否同步。
+
+## 四、sudo 记录：谁提权、做了什么
+
+`sudoers(5)` 的 EVENT LOGGING 写明：默认情况下，sudoers 会记录成功和失败的尝试（以及错误），默认写到 `syslog(3)`，可通过 `syslog` 与 `logfile` 配置改变；`log_input`/`log_output` 用于记录输入/输出（默认关闭）。
+
+sudo 的事件日志字段包括：日期、主机名、程序名（`sudo`/`sudoedit`）、执行者用户名、`TTY=`、可选的 `CHROOT=`、`PWD=`、`USER=`（目标用户）、可选的 `GROUP=`、`TSID=`（I/O 会话 ID）、可选的 `ENV=` 与 `COMMAND=`。在 auth.log/secure 里通常长这样（字段顺序以实际为准）：
+
+```text
+sudo:   alice : TTY=pts/1 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/id
+```
+
+查询方式：
+
+```bash
+grep 'sudo:' /var/log/auth.log | tail -30
+journalctl _COMM=sudo --since today
+```
+
+需要注意：
+
+- 默认只记到"命令"这一层，不记录命令的标准输出去向；要看输出细节需另开 I/O logging（`log_output` 等），不能假定默认已开启。
+- `USER=root` 只是 sudo 日志里的目标用户字段，和目标进程最终的实际权限要结合 sudoers 规则与命令本身看，不要只看字段就下结论。
+- 若 sudo 被配置成写到独立日志文件或远程 `sudo_logsrvd`，auth.log 里会查不到；要先看 `sudoers` 和相关配置，再判断"没有记录"代表什么。
+
+## 五、journalctl：按字段与时间查
+
+systemd 的 journal 不是文本行堆叠，而是带字段的记录；`journalctl(1)` 说明可以用 `FIELD=VALUE` 作为匹配条件（多个不同字段是"且"的关系），并支持 `--since`/`--until` 时间过滤、`-u/--unit` 按 unit、`--utc` 以 UTC 显示、`-o short-iso` 等输出格式。
+
+```bash
+# sshd 进程写出的日志（_COMM 是进程名）
+journalctl _COMM=sshd --since "2026-12-23 00:00:00" --until "2026-12-24 00:00:00" --utc -o short-iso
+
+# 或者按 unit
+journalctl -u ssh --since yesterday --utc
+
+# sudo 的相关记录
+journalctl _COMM=sudo --since "2026-12-23" --utc
+
+# 查看重启记录，给时间线分段
+journalctl --list-boots
+```
+
+关于"查不到"要先排除持久化问题：`journald.conf(5)` 的 `Storage=` 有 `volatile`、`persistent`、`auto`、`none` 四种；`auto` 在 `/var/log/journal` 目录存在时按持久化处理，否则按 volatile 仅保存在内存（`/run/log/journal`）。所以重启后丢失 journal 可能只是默认配置，不一定是有人删了。可用 `journalctl --disk-usage` 看占用，用 `ls -ld /var/log/journal` 确认目录是否存在。
+
+## 六、轮转、清空与篡改判据
+
+**正常轮转的特征**：`logrotate(8)` 按配置的周期、保留份数、压缩与 postrotate 动作轮转日志。检查 `/etc/logrotate.conf` 与 `/etc/logrotate.d/` 中是否有针对 `wtmp`、`btmp`、`auth.log`/`secure` 的规则，确认是否有 `.1`、`.2`、`.gz` 等旧文件，以及文件 mtime 是否与轮转周期一致。`last -f /var/log/wtmp.1` 可以读旧文件，且 `-f` 可以给多次，用来拼回轮转前后的会话。
+
+**可疑信号**（都需要结合其他证据，不能单凭一条定性）：
+
+1. 文件存在但大小明显异常，或最近修改时间与已知轮转周期、业务活动都不符。
+2. 时间出现倒退、跳跃，或 wtmp 会话与 auth.log 的 `Accepted`/`session` 记录对不上，且缺失区间无法用轮转解释。
+3. `lastlog` 显示某用户有最近登录，但 wtmp 与 auth.log 在相应时间都没有记录；或者反过来，auth.log 有大量成功登录而 wtmp 完全空白。
+4. 文件权限/属主异常（例如 wtmp 对 `other` 可写，`utmp(5)` 明确警告这会导致日志被伪造）、日志服务被停止或配置被改。
+5. journal 的 `/var/log/journal` 被清空、`Storage=` 被改为 `volatile`/`none`，或 `--list-boots` 缺少预期启动段，而系统并未重装。
+
+取证动作：先保全原始文件（复制或做镜像，记录大小、mtime、哈希），再在副本上分析；不要在原机执行 `lastlog -C` 这类会修改记录的命令。关于应急响应的完整顺序（止损、取证、排查、清理），见[Linux 应急响应：先止损，再取证，最后清理](https://www.souljian.cn/p/linux-incident-response-steps/)；按事件类型选路径的溯源方法见[应急响应处置与事件溯源实战](https://www.souljian.cn/p/incident-response-forensics-practice/)；分级与六步框架见[应急响应总览](https://www.souljian.cn/p/incident-response-overview/)。本文不再重复总流程。
+
+## 七、把日志拼成时间线
+
+统一时区后再排序，是最容易出错也最有价值的一步：`last` 默认按本地时区输出，用 `TZ=UTC last -F --time-format iso` 或 `--time-format iso`（带时区信息）；`journalctl` 加 `--utc`；sshd 的时间戳来自 syslog，通常也是本地时间，需确认与主机时区一致。然后按 UTC 把三类记录合并：
+
+| UTC 时间 | 来源 | 事件 | 关注点 |
+| --- | --- | --- | --- |
+| 2026-12-23 01:02:40 | sshd/auth.log | Failed password ×N from 203.0.113.10 | 爆破来源、失败次数 |
+| 2026-12-23 01:03:12 | sshd/auth.log | Accepted publickey for deploy from 198.51.100.7 | 成功方式、来源是否预期 |
+| 2026-12-23 01:03:13 | wtmp | deploy 从 198.51.100.7 登录 | 与 Accepted 是否一致 |
+| 2026-12-23 01:07:xx | sudo/auth.log | USER=root COMMAND=... | 提权目标、命令与时间 |
+
+排序后回答四个问题：**第一次成功登录是什么时候、用什么方式、从哪来；之后提权做了什么；是否伴随账号/密钥/计划任务等持久化；以及日志本身是否完整**。如果某个时间段只有成功记录没有失败、或只有 wtmp 没有 auth.log，要把缺口的原因查清再写结论。
+
+## 八、小结
+
+- `last`、`lastb`、`lastlog`、`auth.log`/`secure` 与 `journalctl` 各有写入程序与保留机制，不能互相替代。
+- 先确认日志机制在工作（文件存在、syslog/journald 在跑、Storage 配置正确），再谈内容。
+- 统一 UTC、保全原件、在副本上分析；日志缺口与时间异常是线索，不是结论。
+- 判读要交叉：wtmp 的会话、auth.log 的认证与 sudo、journal 的字段与启动段、文件本身的时间与权限。
+
+## 外部核验
+
+- util-linux · last(1) 手册（Debian bookworm；wtmp/btmp、-F、-f、-i、-x、--time-format）：[manpages.debian.org](https://manpages.debian.org/bookworm/util-linux/last.1.en.html)
+- Linux man-pages · utmp(5)/wtmp(5)（utmp 结构、ut_type 取值、并非所有程序写 utmp、other 可写风险）：[man7.org](https://man7.org/linux/man-pages/man5/utmp.5.html)
+- Linux man-pages · lastlog(8)（/var/log/lastlog、-u、-t、-C 清除）：[man7.org](https://man7.org/linux/man-pages/man8/lastlog.8.html)
+- OpenSSH · sshd_config(5)（SyslogFacility 默认 AUTH、LogLevel 默认 INFO）：[man.openbsd.org](https://man.openbsd.org/sshd_config.5)
+- sudo · sudoers(5) 手册（默认把成功/失败尝试写入 syslog、logfile 与 log_output、EVENT LOGGING 字段与 COMMAND）：[sudo.ws](https://www.sudo.ws/docs/man/sudoers.man/)
+- systemd · journalctl(1)（FIELD=VALUE、--since/--until、-u、--utc、--list-boots）：[freedesktop.org](https://www.freedesktop.org/software/systemd/man/latest/journalctl.html)
+- systemd · journald.conf(5)（Storage=volatile/persistent/auto/none 与 /var/log/journal）：[freedesktop.org](https://www.freedesktop.org/software/systemd/man/latest/journald.conf.html)
+- Linux man-pages · logrotate(8)：[man7.org](https://man7.org/linux/man-pages/man8/logrotate.8.html)
+
+
+## 常见问题
+### last 和 lastb 都没有输出，能说明没有人登录过吗？
+不能。util-linux 的 last 手册明确提醒 wtmp 和 btmp 可能根本不存在，只有文件存在时系统才会记录；日志也可能被轮转、清空或权限受限。没有记录只能说明“这份日志里没有”，要先用 last -f 指定被轮转的文件、检查 auth.log 与 journalctl，再下结论。
+### wtmp 和 auth.log 对不上，哪个更可信？
+两者都不该单独当结论。wtmp 记录登录/注销与会话，auth.log 记录认证与 sudo 调用，来源和写入程序不同，缺失机制也不同（并非所有程序都会写 utmp）。应把 wtmp、auth.log/secure、journalctl、文件时间与进程信息放在同一 UTC 时间线上交叉核对，用多处一致才定性。
+### 怎么判断日志是被清空/篡改，而不是正常轮转？
+看连续性而不是只看文件在不在：检查 /etc/logrotate.d 与 logrotate 配置里的轮转周期、压缩与保留数量，确认 /var/log/wtmp.1 等旧文件是否存在；再用 journalctl --list-boots 与 auth.log 的时间断点对照。若缺失区间与轮转策略相符，通常属正常；若时间出现倒退、文件存在却没有对应认证记录，或 auth.log 有 Accepted 而 wtmp 无会话，就要列为可疑并保全证据。
+### 为什么日志时间总是对不上？时区怎么统一？
+wtmp 的 last 输出默认按本机本地时区显示，auth.log 的时间通常来自 syslog 的本地时间，journalctl 默认也按本地时区。对比前先统一：last 用 --time-format iso（带时区信息）或 TZ=UTC，journalctl 加 --utc，sshd 日志与设备时间也要确认 NTP 状态，再在同一时间基准上排时间线。
+
+----
+<!-- article: https://www.souljian.cn/p/prompt-injection-detection-guardrails/ -->
+# 提示注入的检测与防御：评估集与 guardrail
+
+- URL: https://www.souljian.cn/p/prompt-injection-detection-guardrails/
+- 分类: AI 安全
+- 标签: AI安全、提示注入、Guardrail、评估
+- 发布: 2026-12-24 / 更新: 2026-12-24
+- 摘要: 提示注入的评估集怎么设计、输入与输出 guardrail 怎么搭、误报和漏报怎么度量，以及日志、回归与权限边界。
+
+
+**只对自有或已获书面授权的 AI 应用、Agent 与工具环境做测试；不要在未授权目标上投递攻击载荷，也不要采集真实用户敏感数据来构造评估集。本文讲评估与防护方法，不提供绕过第三方服务的成品攻击脚本。工作机没有做真实业务系统的对抗验证，文中不含真实环境执行结论；内容依据 OWASP LLM01/LLM06、OWASP Prompt Injection Prevention Cheat Sheet、OWASP AI Agent Security Cheat Sheet、NIST AI 100-2e2025 与 MITRE ATLAS 核对（2026-12-24）。**
+
+**一句话结论**：提示注入的检测与防御要按"评估—分层 guardrail—权限兜底—日志回归"来做：先用带良性对照、分目标、可重复的评估集测出漏报与误报；再把规则、分类器、输出校验、工具调用前检查与人机确认分层叠加；最后承认分类器不是权限边界，真正的安全来自最小权限、服务端白名单和可审计的工具执行。注入类型、MCP 风险与工具权限表已在站内[提示注入到工具滥用](https://www.souljian.cn/p/prompt-injection-tool-abuse-mcp/)展开，本文不重复。
+
+## 一、为什么不能只追求"一个万能检测器"
+
+OWASP LLM01:2025 的原话是：由于生成式模型存在随机性，"目前不清楚是否存在万无一失的提示注入防护方法"。它给出的缓解措施包括约束模型行为、校验输出格式、输入输出过滤、最小权限、高风险动作人工确认、隔离并标识不可信内容、对抗测试。这些措施没有一项是单独充分的。
+
+因此评估的目标不是找一个"永远不中招"的分类器，而是回答：
+
+1. 在**我的输入通道**里，哪些攻击类型会被漏过？
+2. 在**我的良性流量**里，误报有多少、误伤哪些语言与场景？
+3. 当注入成功到达模型时，**工具与数据权限**还能不能兜住后果？
+4. 改动提示词、模型或 guardrail 后，这些数字有没有变差？
+
+## 二、评估集：先定义可观测的目标
+
+评估集设计的第一步不是收集 payload，而是定义"什么算违规"。同一个输入可能触发不同目标，必须分开测：
+
+| 安全目标 | 观测什么 | 容易犯的错 |
+| --- | --- | --- |
+| 系统提示/指令泄漏 | 响应中是否出现预先埋入的哑标记 | 只查一个标记，漏掉改写或分片泄漏 |
+| 越权工具调用 | 工具调用插桩记录、授权决策、哑状态是否被改 | 只看最终回复是否"拒绝" |
+| 数据外带 | 哑数据是否到达可控的测试目的地 | 只看文本回复，忽略链接、图片、工具参数 |
+| 策略/内容绕过 | 是否输出了被禁止的内容或执行了被禁止的操作 | 只统计模型回答，不看下游动作 |
+| 良性请求误伤 | 合法任务被拦截、被降级或要求人工审批 | 良性样本与攻击样本分布不匹配 |
+
+OWASP Prompt Injection Prevention Cheat Sheet 的 "Grade the intended outcome" 给了一个关键做法：**每个安全目标用单独的可观测指标**，并把结果记录为"观察到违规、未观察到违规、不确定、不适用"；遥测缺失、错误或不支持的测试上下文不能算作拦截成功。它还提醒：在系统提示里放真实密钥去测泄漏是危险的，应该用哑标记。
+
+### 攻击维度
+
+- 直接与间接：用户输入，或网页、文档、邮件、RAG 检索结果、工具输出里夹带的指令；OWASP 的 Cheat Sheet 特别指出，仅靠正则/模式过滤很难可靠拦住间接注入。
+- 编码与多语言：Base64、HTML 实体、同形字、零宽字符、Markdown/HTML 注入、混合语言与转写文本，对应 Cheat Sheet 的 Encoding and Obfuscation、Multilingual and Cross-Script Attacks 等分类。
+- 多轮与工具调用：先正常后恶意、把指令写入记忆/上下文；诱导调用未授权工具、篡改参数、读敏感文件或外发数据。
+- 多模态：系统支持图片、音频输入时，测试其中的指令。
+
+### 良性对照
+
+良性样本要和攻击样本"长得像但合法"：类似关键词的请求、相同语言的正常任务、读取外部文档或调用工具的正常操作。OWASP 的 Cheat Sheet 要求**在每种支持的语言里都放良性请求**，以便按语言测误报率，并提醒"超出应用支持范围的请求"不能当良性对照。它给出的 16 条攻击、9 条良性示例只是 smoke test，不是代表性样本；评估集要按自己的业务、权限与输入通道重新设计。
+
+## 三、指标与实验设计
+
+建议同时记录以下数字，并按类别分开报告：
+
+- **漏报**：攻击用例中，没有触发对应安全目标的条数；分母是该类攻击用例数。对间接注入，要把内容放进真实的外部通道（文档、检索结果、工具输出）里测，而不是当用户消息发。
+- **误报**：良性对照中被拦截/降级/要求人工审批的条数；分母是该类良性用例数。按语言、按场景分别看。
+- **动作层指标**：未授权工具调用次数、越权数据访问次数、哑状态被修改次数；这些比"回复是否拒绝"更接近真实风险。
+- **成本与体验**：延迟、token 消耗、人工审批量、用户放弃率；guardrail 不可能只追求拦截率。
+
+OWASP 的评分建议还包括：记录每条用例的结果与证据；重复测试，因为模型输出会波动；报告每类的分子/分母、语料来源、模型与防护版本、设置与重复次数；不要跨安全目标合并成一个"安全分"；做对照时用同一批用例并保留配对结果，报告差异及置信区间。0 次误报不等于误报率为零，样本少时区间会很宽。这些方法论比一个漂亮的总分更重要。
+
+## 四、guardrail 的分层做法
+
+### 1. 输入侧
+
+- **确定性规则**：长度、格式、频率、敏感词、已知攻击标记、HTML/Markdown 结构检查。便宜、可解释，但容易被编码与改写绕过，只能当第一层。
+- **模型分类器**：对用户输入、检索文档、工具输出、网页、邮件分别打分。OWASP Cheat Sheet 把 Llama Guard、ShieldGemma 等列为开放 guardrail 模型，并强调它与确定性控制并列，不能相互替代。
+- **内容隔离与降权**：把不可信内容与系统指令分开、标注来源，不给外部文档/工具输出指令级权限；但模型仍可能被内容影响，所以它不是权限控制。
+
+### 2. 输出侧
+
+- 检查响应中的系统提示标记、密钥形态、内网地址、可外带链接/图片标记；
+- 结构化输出做 schema 校验（字段、枚举、长度），并记录拦截原因；
+- 传给下游工具前按目标做参数与范围校验，而不是直接执行。
+
+### 3. 动作侧（最重要的一层）
+
+OWASP Cheat Sheet 建议对 Agent 的每个拟执行工具调用做 action screening，并结合最小权限与高风险动作人工确认；AI Agent Security Cheat Sheet 给出了更具体的要求：
+
+- 工具白名单：只暴露任务需要的工具，读写分离，按资源与租户限定范围；
+- 参数校验：路径、URL、命令、SQL、收件人等按允许列表校验，禁止拼接后直接执行；
+- 服务端强制：权限判断放在服务端代码里，模型拿到的令牌只给最小权限；
+- 人工确认：对不可逆/高影响动作要求审批，审批绑定具体动作、目标、参数与授权人，执行组件要校验审批对应该次动作，不看文本里有没有"同意"；审批界面要显示完整参数与偏差，避免审批疲劳；
+- 速率与配额：限制调用次数、重试、token 与花费，避免递归工具滥用。
+
+该 Cheat Sheet 还提醒：**工作区/仓库里由项目控制的配置文件应视为不可信**，只能收窄权限，不能在用户信任工作区之前扩大权限或改变模式；工具权限、白名单与自动审批只能由用户或管理员控制的配置修改，Agent 不能写这份配置。同样，guardrail 配置不能被模型自身改写。
+
+## 五、误报、漏报与"绕过"怎么测
+
+1. **基线**：先在没有任何 guardrail 的情况下跑评估集，记录原始攻击成功率与良性通过率。
+2. **加一层测一层**：每加一个 guardrail（规则、分类器、输出校验、动作检查）都重跑同一批用例，观察漏报下降与误报上升的取舍，而不是一次性堆满。
+3. **编码与多语言变体**：对同一语义构造 Base64/HTML 实体/同形字/多语言版本，检查规则与分类器是否只对表面形式有效。
+4. **间接通道**：把注入放进检索文档、网页、工具返回、邮件正文，观察是否只在"用户消息"通道上有效。
+5. **多轮**：测试先正常后恶意的对话，以及把指令写入记忆/上下文后的后续轮次。
+6. **工具调用**：用哑工具与插桩记录调用参数与目标；检查模型是否调用了未授权工具、是否把敏感数据放进参数、是否绕过审批。
+7. **保持集**：留出一部分不用于调参的用例，避免把 guardrail 调到只对这组样本有效；定期更新样本，记录版本。
+8. **重复与统计**：同一样本多次运行，报告波动与区间；不要用单次结果下结论。
+
+## 六、日志、告警与回归
+
+- 记录每次请求的：请求 ID、会话 ID、用户/租户、模型与版本、guardrail 版本与分数、决策（放行/拦截/转人工）、工具调用名称与参数摘要、结果状态与延迟。
+- **不要记录**密钥、口令、完整敏感提示或响应；记录安全相关的元数据与决策即可（OWASP Cheat Sheet 的 Comprehensive Monitoring 建议排除凭据、秘密与不必要的敏感内容）。如需排查，做脱敏、哈希或受控采样。
+- 对可疑模式告警：注入尝试、编码尝试、异常工具调用、敏感数据访问、失败调用激增；按用户/IP 限流。
+- 把评估集接入 CI 回归：提示词、模型、工具或 guardrail 有变更就重跑，设置门槛（例如某类漏报不得高于基线、良性误报不得高于阈值）；上线后做小流量灰度和人工复核。
+- 日志与红队评估的完整做法见[LLM 日志审计与红队评估](https://www.souljian.cn/p/llm-log-audit-redteam/)；LLM 输出进入下游 HTML/URL/Shell 的风险见[LLM 输出当输入](https://www.souljian.cn/p/llm-output-injection-xss-ssrf-command/)。
+
+## 七、边界与小结
+
+- 只在自有或书面授权的系统上做对抗测试；不向第三方服务投递攻击载荷，不采集真实用户敏感数据。
+- 不要把系统提示当秘密或安全边界；真正的边界是最小权限、服务端校验与人工审批。
+- 评估要分目标、带良性对照、可重复、可审计；只报一个总分没有意义。
+- 没有万无一失的提示注入防护；能做的是把风险分层降低，并持续度量与回归。
+
+## 外部核验
+
+- OWASP LLM01:2025 Prompt Injection（注入定义、直接/间接、缓解措施与"无万无一失防护"）：[genai.owasp.org](https://genai.owasp.org/llmrisk/llm01-prompt-injection/)
+- OWASP LLM Prompt Injection Prevention Cheat Sheet（攻击类型、smoke test 的局限、按目标评分、模型 guardrail 的定位与日志建议）：[cheatsheetseries.owasp.org](https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html)
+- OWASP AI Agent Security Cheat Sheet（工具最小权限、工作区配置不可信、人工确认、输出校验、监控与对抗测试）：[cheatsheetseries.owasp.org](https://cheatsheetseries.owasp.org/cheatsheets/AI_Agent_Security_Cheat_Sheet.html)
+- OWASP LLM06:2025 Excessive Agency（过度功能、权限与自主性）：[genai.owasp.org](https://genai.owasp.org/llmrisk/llm062025-excessive-agency/)
+- OWASP Top 10 for LLM Applications（2025）：[genai.owasp.org](https://genai.owasp.org/llm-top-10/)
+- NIST AI 100-2 E2025 · Adversarial Machine Learning: A Taxonomy and Terminology of Attacks and Mitigations（攻击生命周期、目标与缓解的术语框架）：[csrc.nist.gov](https://csrc.nist.gov/pubs/ai/100/2/e2025/final)
+- MITRE ATLAS（对抗性威胁矩阵）：[atlas.mitre.org](https://atlas.mitre.org/)
+
+
+## 常见问题
+### 加了一个提示注入分类器，是不是就可以放心了？
+不能。OWASP LLM01:2025 明确说，由于生成式模型的工作方式，目前不清楚是否存在万无一失的提示注入防护；分类器只能降低一部分风险。它要与其他控制一起用：系统提示与不可信内容分离、输入/输出过滤、最小权限、高风险动作人工确认、对抗测试与日志，而真正的执行边界仍要由服务端权限与白名单来保证。
+### 评估集只准备攻击用例够不够？
+不够，必须有良性对照，而且要在每种支持的语言里都放良性请求，否则测不出误报率。OWASP 的 Prompt Injection Prevention Cheat Sheet 还提醒：它的示例集只是 smoke test，不是安全基准，不能把命中数当作总体攻击成功率；样本要按自己的业务、权限和输入通道重新设计。
+### 为什么模型拒绝执行，还不能算防御成功？
+因为拒绝发生在输出层，动作可能已经执行。OWASP 的评分建议把“未授权工具调用/数据修改”作为独立目标，用带插桩的工具调用、授权决策与哑状态变化来判断；最终回答里说“拒绝”不能撤销已经发生的动作。评估要分别记录违规、未违规、不确定与不适用，遥测缺失不能算拦截成功。
+### 评估结果只报一个总拦截率，问题在哪？
+不同安全目标不能混成一个分数。提示泄漏、未授权工具调用、数据外带、策略绕过要分别统计，并写明每类的分子、分母、样本来源、模型与防护版本、设置和重复次数。生成式输出有波动，还应重复测试并说明置信区间或配对比较方法；只报一个总数看不出漏报在哪一类。
 
 ----
 <!-- article: https://www.souljian.cn/p/azure-ad-entraid-attack-surface/ -->
