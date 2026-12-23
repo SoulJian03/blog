@@ -2,10 +2,659 @@
 
 > 站点：https://www.souljian.cn
 > 作者：SoulJian
-> 内容：全站 286 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
+> 内容：全站 290 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
 > 引用时请保留每篇的 URL 与作者署名。
 > 使用边界：文中命令仅用于自有环境或已获授权的系统。
 
+
+----
+<!-- article: https://www.souljian.cn/p/c2-infrastructure-redirector-cdn-fronting/ -->
+# C2 基础设施：redirector、CDN 与域前置
+
+- URL: https://www.souljian.cn/p/c2-infrastructure-redirector-cdn-fronting/
+- 分类: 工具类
+- 标签: C2、红队、CDN、流量分析
+- 发布: 2026-12-24 / 更新: 2026-12-24
+- 摘要: C2 基础设施：redirector 架构与过滤、证书域名、CDN 与 domain fronting 的机制、厂商约束和检测判据。
+
+
+**只对自有或已获书面授权的 C2/红队基础设施、测试域名与实验环境讨论重定向器、CDN 和域前置；不指导未经授权使用第三方 CDN 或他人域名，不提供绕过 CDN 策略、伪造或滥用他人证书、规避检测的步骤。域前置受各 CDN 服务条款和技术策略约束，企业应遵守合同与法律。本文依据 RFC、MITRE ATT&CK、Microsoft Learn 与 Apache/Nginx 官方文档核对（2026-12-23），未对真实 C2 基础设施执行验证。**
+
+**一句话结论**：redirector 是自有、可控的流量分发点（按域名、路径、UA 等条件决定是否转发到后端），CDN 是带边缘 TLS 终止与多租户路由的基础设施，domain fronting 则利用 SNI 与 HTTP Host 的差异借用 CDN 的可达性——它受 CDN 策略约束（如 Azure Front Door 的 421/SSLMismatchedSNI 校验）；检测要看 SNI/Host 一致性、域名解析历史、CDN 日志和主机行为，诚实评估“加一个 CDN 不等于隐身”。
+
+C2 选型与 Beacon 部署分别见站内 [C2 选型：Cobalt Strike、Sliver、Havoc](https://www.souljian.cn/p/c2-framework-comparison-cobalt-strike-sliver-havoc/) 与 [CobaltStrike 部署与 Beacon 上线](https://www.souljian.cn/p/cobalt-strike-deployment-beacon-online/)；流量侧的心跳、协议与 TLS 指纹检测见 [C2 流量特征与检测：心跳、协议与 TLS 指纹](https://www.souljian.cn/p/c2-traffic-detection-beacon-protocol-tls-fingerprint/)。本文不重复这些内容，只讲 C2 基础设施这一层。
+
+## 一、先区分三种角色
+
+| 角色 | 谁拥有/控制 | 做什么 | 关键可见面 |
+| --- | --- | --- | --- |
+| Redirector（重定向器/代理） | 红队自己控制的服务器、域名与证书 | 接收客户端请求，按路径、Host、UA、时间等条件转发到后端 C2；不匹配则返回 404 或普通页面 | 自有服务器的访问日志、证书、DNS、防火墙；后端只接受来自 redirector 的连接 |
+| CDN | 第三方服务商 | 全球边缘接入、TLS 终止、缓存与多租户域名路由 | 边缘 IP、SNI、Host、CDN 访问/诊断日志、证书 |
+| Domain fronting（域前置） | 一种使用方式，不是独立产品 | 在 TLS 握手与 HTTP 请求中使用不同域名，借用 CDN 的可达性 | SNI 与 Host 是否一致、CDN 策略与日志、网络侧观测能力 |
+
+MITRE ATT&CK 把重定向/代理归在 **T1090 Proxy**，并把域前置列为子技术 **T1090.004 Domain Fronting**。ATT&CK 对域前置的定义是：在 TLS 头的 SNI 字段与 HTTP 头的 Host 字段使用不同域名；如果两个域名由同一个 CDN 提供服务，CDN 可能在解开 TLS 后按 HTTP Host 路由。它还提到“domainless fronting”这种 SNI 留空的变体，可能影响 CDN 的 SNI/Host 一致性校验。
+
+## 二、Redirector 架构与过滤
+
+一个标准的自有 redirector 架构是：
+
+```text
+客户端 → front.example:443（redirector，自有证书）
+          ├─ 路径/UA/时间/方法不匹配 → 404 或普通静态页
+          └─ 匹配 → 反向代理到 c2.internal.example（不直接暴露公网）
+```
+
+重定向器可以只做 **302 跳转**到后端，也可以做 **反向代理**（客户端始终只和 redirector 说话，后端地址不出现在响应里）。红队基础设施中更常见的是反向代理；后端 C2 应只允许 redirector 的出口 IP 访问，管理端口只对运维网段开放，并且 redirector 不保存业务凭据。
+
+Apache 的 `mod_rewrite` 可以用 `RewriteCond` 检查 `%{HTTP_USER_AGENT}`、`%{REQUEST_URI}`、`%{TIME_HOUR}` 等变量，再按条件代理或返回状态码。下面只是自有/授权环境的语法示意（需要 `mod_proxy`/`mod_proxy_http`；规则和参数必须按实际业务调整）：
+
+```apache
+RewriteEngine On
+RewriteCond %{HTTP_USER_AGENT} "^Mozilla/5\.0 \(Windows NT 10\.0; Win64; x64\)" [NC]
+RewriteCond %{REQUEST_URI} "^/api/v2/" [NC]
+RewriteCond %{TIME_HOUR} "^(0?[0-9]|1[0-7])$"
+RewriteRule "^/api/v2/(.*)$" "https://c2.internal.example/api/v2/$1" [P,L]
+RewriteRule "^" "-" [R=404,L]
+```
+
+Nginx 可用 `map`、`if`、`return` 与 `proxy_pass` 实现同样的“默认拒绝、仅特定路径与 UA 转发”的思路：
+
+```nginx
+map $http_user_agent $ua_ok {
+    default 0;
+    "~*^Mozilla/5\.0 \(Windows NT 10\.0; Win64; x64\)" 1;
+}
+
+server {
+    listen 443 ssl;
+    server_name front.example;
+    ssl_certificate     /etc/ssl/front/fullchain.pem;
+    ssl_certificate_key /etc/ssl/front/privkey.pem;
+
+    location = /api/v2/check {
+        if ($ua_ok = 0) { return 404; }
+        proxy_pass https://c2.internal.example;
+        proxy_set_header Host c2.internal.example;
+    }
+    location / { return 404; }
+}
+```
+
+注意：这些规则只是**过滤与默认拒绝**，不是安全边界；UA 可以伪造、路径可以被探测，所以还要配合访问日志、限流、后端 ACL 与告警。Apache/Nginx 的访问日志应记录客户端 IP、时间、Host、请求路径、状态码、字节数与 UA（按合规要求脱敏），并把 redirector 日志集中保存。`TIME_HOUR` 取服务器本地时间，部署前确认时区；规则中的范围和时区要按实际演练窗口验证。
+
+## 三、TLS、域名与证书策略
+
+**SNI 与 Host 是两层东西。** RFC 6066 的 `server_name` 扩展让客户端在 TLS 握手的 ClientHello 中指明想连接的服务器名；TLS 1.3（RFC 8446）仍把该扩展列入 ClientHello。HTTP 请求的目标主机则由 RFC 9110 的 Host 头（HTTP/2、HTTP/3 中的 `:authority`）表达，位于 TLS 加密的 HTTP 层。于是：
+
+- 网络旁观者（没有 TLS 检查）通常能看到 **SNI**、目标 IP、端口、握手与包大小/时序；
+- 终止 TLS 的服务器（redirector 或 CDN）能看到 **Host**；
+- 只有把 SNI 与 Host 放在一起比较（或在 CDN/代理日志中）才能发现二者不一致。
+
+域名与证书策略应按“自有、可审计、可撤销”设计：
+
+1. redirector 使用自己控制域名对应的受信任证书；C2 后端使用另一组内部域名/证书或受控网络，不要把后端管理面板暴露到公网。
+2. 使用 ACME 等公开 CA 签发时，证书会进入 Certificate Transparency（CT）日志（RFC 6962 定义了 CT）；这既是合规与浏览器信任的要求，也意味着防守方可以从 CT 日志发现新出现的基础设施证书。证书是公开信息，不等于域名可信。
+3. DNS 记录、证书 SAN、WHOIS/注册信息、历史解析（被动 DNS/企业 DNS 日志）会形成基础设施画像；域名注册时间、解析变化和证书签发时间应与授权文档一致。
+4. 部署前验证 TLS 版本、密码套件与证书链；不要用他人域名、他人证书或公共 CDN 的域名来做未授权的前置/跳转。
+
+## 四、CDN 与 domain fronting：原理与约束
+
+CDN 往往让大量客户域名共享同一批边缘 IP。客户端连接 CDN 时，TLS 握手里的 SNI 是 CDN 能看到的域名；TLS 在边缘终止后，HTTP 请求里的 Host 又指向另一个域名。域前置正是利用这个分层：**让 SNI 看起来是某个可访问/被允许的域名，而 Host 指向真正的目标**；ATT&CK 描述的是同 CDN 多租户路由下的这种组合。
+
+它的约束也越来越明确，不能当作稳定通道：
+
+- **CDN 会校验 SNI 与 Host 的一致性。** 以 Microsoft 的 Azure Front Door 为例，官方 FAQ 写明：2022-11-08 之后创建的 Azure Front Door（Standard/Premium/classic）或 Azure CDN Standard from Microsoft（classic）资源启用域前置阻止；如果两个域名属于同一订阅且包含在路由/路由规则中，允许不一致；阻止从 2024-01-22 开始执行。被阻止时客户端收到 **HTTP 421 Misdirected Request**，Front Door 在诊断日志的 Error Info 记录 **SSLMismatchedSNI**。
+- **domainless fronting 不是万能。** ATT&CK 提到 SNI 留空可能绕过只检查 SNI/Host 一致性的实现（如果空白 SNI 被忽略）；但实际是否接受取决于 CDN 策略、TLS 终止配置与版本，且很多服务会拒绝空白或缺失的 SNI。
+- **服务条款与合规风险。** 借用第三方 CDN 的域名/边缘来隐藏 C2 或绕过访问控制，可能违反 CDN 合同、可接受使用政策与当地法律；红队应使用自有或已获授权的域名与基础设施，并在报告中说明域前置是否属于授权范围。
+- **网络侧可见性正在变化。** TLS 1.3 的 SNI 仍由 ClientHello 扩展承载；RFC 9849 定义的 TLS Encrypted Client Hello（ECH）会把 ClientHello 加密，从而改变 SNI 的可见性，但部署取决于客户端与 CDN 支持。做检测与威胁建模时要按实际协议栈评估，不能假设“永远能看见 SNI”或“永远看不见 Host”。
+
+## 五、检测：SNI/Host、日志与被动数据
+
+域前置与 redirector 的检测要结合网络、CDN/边缘日志与主机证据：
+
+**1. SNI 与 HTTP Host 不一致**
+
+在能终止 TLS 的代理、CDN 或经过 TLS 检查的出口上，比较 ClientHello 的 SNI 与 HTTP Host/`:authority`。正常业务里两者通常一致；不一致可能是多租户路由、配置错误，也可能是域前置。以 Azure Front Door 为例，不匹配的请求会得到 421，诊断日志的 Error Info 为 `SSLMismatchedSNI`；这是厂商侧的明确信号。没有 TLS 终止/检查时，网络侧只能看到 SNI，无法单凭抓包判断 Host。
+
+**2. CDN 侧日志与厂商策略**
+
+CDN 的访问日志、诊断日志和 WAF 日志会记录 Host、SNI、状态码、客户端 IP、时间与规则命中；重点看 421、SNI 校验失败、异常 Host、与业务域名清单不匹配的请求。检测系统应与 CDN 管理方共享/采集这些日志，并保留策略变更记录。注意 CDN 日志通常只能看到“到 CDN 的请求”，看不到 C2 内层内容。
+
+**3. DNS、被动 DNS 与基础设施画像**
+
+- 把 C2/redirector 域名解析到 CDN 边缘 IP、CNAME 链与历史变化关联起来；被动 DNS 或企业 DNS 日志能提供“域名→IP/CNAME”的时间线。
+- 检查域名与证书的签发/注册时间、证书 SAN、证书透明度日志（CT）与证书是否与声称的服务匹配。
+- 相同 CDN 边缘 IP 上有很多正常客户，**IP 归属不能单独定性**；要结合域名、时间、证书、主机进程与授权资产清单。
+
+**4. 主机侧**
+
+EDR 可以记录“哪个进程连接到哪个 CDN IP、SNI/Host 是什么、连接频率与时长”；再结合进程签名、父进程、文件落地与用户行为。固定心跳、长连接、异常 UA、非业务时间连接等信号要交给站内 C2 流量检测文章里的方法综合评估；本文不重复 JA3/JA4、协议指纹等细节。
+
+**5. Redirector 侧**
+
+自有/授权 redirector 的日志应能看到大量 404、按 UA/路径的访问分布、后端 5xx 与连接错误；防守方如果获得授权，可分析访问日志中的异常模式（例如来自同一 ASN 的周期性请求、探测不同路径、Host 与 SNI 不一致），但要注意 CDN 共享 IP 与正常扫描器的误报。
+
+## 六、红队与蓝队的边界建议
+
+**红队/基础设施侧：**
+
+- 只在书面授权范围内搭建 redirector 与 C2；域名、证书、服务器、后端 IP 全部登记在案，避免与真实业务/第三方域名混用。
+- 优先使用自有域名与自有证书；不要为“隐藏”而滥用公共 CDN、他人域名或域前置；如果客户明确允许域前置，应说明其不稳定性和对 CDN 条款的风险。
+- redirector 默认拒绝、最小转发、日志留存；后端只信任 redirector 的出口，管理面走独立网络；演练结束按约定下线并保留证据。
+- 设计时假设防御方会看到 SNI、CDN 日志与证书透明度记录，不要把基础设施安全性建立在“对方看不见”上。
+
+**蓝队/防守侧：**
+
+- 建立业务域名与 CDN 域名的资产清单；监控 SNI/Host 不一致、421、`SSLMismatchedSNI` 与异常 Host。
+- 对自有 CDN 开启日志并集中分析；对未授权使用公司域名的证书/解析变更设告警；证书透明度日志可作为新基础设施的线索。
+- 结合 DNS、代理、EDR、CDN 日志做多源关联；对“CDN 边缘 IP + 未知域名 + 固定心跳”这类组合保持敏感，但不要把普通 CDN 流量一锅端。
+- 与红队演练约定域前置是否允许、日志如何共享；把 CDN 厂商的策略变更纳入检测规则的版本管理。
+
+## 七、小结
+
+redirector、CDN 和域前置是三个层次：**redirector 是自己可控的过滤与转发点，CDN 是第三方的边缘与多租户路由，域前置是借用 SNI/Host 分层的一种技巧**。redirector 的设计重点是默认拒绝、最小转发、证书与日志；CDN 与域前置的重点是理解 SNI/Host 的可见面、厂商策略与法律边界。检测没有单一魔法信号：SNI/Host 不一致、421 与 `SSLMismatchedSNI`、CDN 日志、被动 DNS、CT 日志和主机行为需要交叉验证。把“加 CDN/做域前置”当成隐身保证，既不符合协议事实，也不符合服务条款。
+
+## 外部核验
+
+- MITRE ATT&CK · T1090 Proxy（代理与 C2 流量中继）：[attack.mitre.org](https://attack.mitre.org/techniques/T1090/)
+- MITRE ATT&CK · T1090.004 Domain Fronting（SNI/Host 不同域名、CDN 路由与 domainless 变体）：[attack.mitre.org](https://attack.mitre.org/techniques/T1090/004/)
+- RFC 6066 · TLS Extensions（`server_name`/SNI 扩展）：[rfc-editor.org](https://www.rfc-editor.org/rfc/rfc6066.html)
+- RFC 8446 · TLS 1.3（ClientHello 中的 server_name 扩展）：[rfc-editor.org](https://www.rfc-editor.org/rfc/rfc8446.html)
+- RFC 9110 · HTTP Semantics（Host 与 `:authority`）：[rfc-editor.org](https://www.rfc-editor.org/rfc/rfc9110.html)
+- Microsoft Learn · Azure Front Door FAQ（域前置阻止、同订阅例外、421 与 SSLMismatchedSNI）：[learn.microsoft.com](https://learn.microsoft.com/en-us/azure/frontdoor/front-door-faq)
+- Microsoft Learn · Hosting multiple sites on Azure Application Gateway（SNI 与 Host header 在多站点/TLS 中的角色）：[learn.microsoft.com](https://learn.microsoft.com/en-us/azure/application-gateway/multiple-site-overview)
+- Apache HTTP Server · mod_rewrite（RewriteCond、`%{HTTP_USER_AGENT}`、`%{TIME_HOUR}`、RewriteRule）：[httpd.apache.org](https://httpd.apache.org/docs/2.4/mod/mod_rewrite.html)
+- Nginx · ngx_http_rewrite_module（`if`、`return`、`$http_user_agent`）：[nginx.org](https://nginx.org/en/docs/http/ngx_http_rewrite_module.html)
+- Nginx · ngx_http_proxy_module（`proxy_pass` 与后端转发）：[nginx.org](https://nginx.org/en/docs/http/ngx_http_proxy_module.html)
+- Nginx · ngx_http_log_module（access_log 与日志字段配置）：[nginx.org](https://nginx.org/en/docs/http/ngx_http_log_module.html)
+- RFC 6962 · Certificate Transparency（证书透明度日志）：[rfc-editor.org](https://www.rfc-editor.org/rfc/rfc6962.html)
+- RFC 9849 · TLS Encrypted Client Hello（ECH 加密 ClientHello，改变 SNI 可见性）：[rfc-editor.org](https://www.rfc-editor.org/rfc/rfc9849.html)
+
+
+## 常见问题
+### 重定向器（redirector）和 CDN 是一回事吗？
+不是。重定向器通常是你自己控制的服务器或反向代理，把请求按路径、Host、UA 或时间等条件转给后端 C2；CDN 是第三方的全球边缘网络，负责分发内容并终止 TLS。域前置是借用 CDN 的域名与路由策略，让 TLS 握手里的域名（SNI）与 HTTP Host 不同；它依赖 CDN 的行为和政策，不是重定向器的同义词。
+### 域前置为什么经常不好用？
+因为 TLS 握手的 SNI 与 HTTP Host 在 CDN 或边缘层都能被看到和比较。以 Azure Front Door 为例，官方 FAQ 说它会阻止 SNI 与 host 不一致的请求（同订阅且路由规则内的域名例外），并返回 HTTP 421、在诊断日志记录 SSLMismatchedSNI；厂商策略与校验会持续变化，所以域前置不是稳定、通用的 C2 通道。
+### 用 TLS 加密了，CDN 还能看到 Host 吗？
+能。RFC 6066 的 server_name 扩展在 TLS ClientHello 中发送（未使用 ECH 时网络侧可看到 SNI），而 HTTP Host 位于 TLS 加密的 HTTP 层；CDN 边缘终止 TLS 后能读到 Host 并据此路由。网络旁观者通常只能看到 SNI、IP、端口和包特征，除非做了 TLS 检查或从 CDN 侧拿日志。因此“加密”不等于 Host/SNI 对 CDN 不可见。
+### 检测域前置最可靠的信号是什么？
+没有单一可靠信号。网络侧可看 SNI 与可见 HTTP Host 不一致、CDN 边缘 IP 与域名历史、异常 421 等；CDN 侧有 SNI/Host 校验日志（如 Azure 的 SSLMismatchedSNI）；主机侧可结合进程、连接时间、DNS 与 EDR。若流量全程加密且无 CDN 日志，单靠被动抓包很难区分正常 CDN 流量与滥用，要用多源证据。
+
+----
+<!-- article: https://www.souljian.cn/p/linux-rootkit-ebpf-ld-preload/ -->
+# Linux rootkit：eBPF、LKM 与用户态预加载
+
+- URL: https://www.souljian.cn/p/linux-rootkit-ebpf-ld-preload/
+- 分类: 内网渗透
+- 标签: Linux、eBPF、应急响应、安全运维
+- 发布: 2026-12-24 / 更新: 2026-12-24
+- 摘要: Linux rootkit 检测：内核模块 taint、eBPF 隐藏与 bpftool、LD_PRELOAD 用户态劫持，以及自查与处置边界。
+
+
+**只对自有或已获书面授权的 Linux 主机、测试环境与取证副本做检查；本文只列只读观察点与公开文档机制，不提供加载 rootkit、eBPF 恶意程序、写入 `/etc/ld.so.preload` 或规避检测的代码与步骤。内核级检查应从可信介质或外部观测进行，不要在生产主机上随意卸载未知模块。本文依据 Linux 内核文档、man7、NIST SP 800-83/86、Volatility 3 与 chkrootkit 等公开资料核对（2026-12-23），未对真实受控主机执行验证。**
+
+**一句话结论**：Linux rootkit 常见三类——LKM 改内核、eBPF 挂到内核事件上过滤或改写观测、LD_PRELOAD/`/etc/ld.so.preload` 在用户态动态链接层劫持函数；内核层用 taint、模块清单、bpftool、可信日志与离线内存取证交叉看，用户态用预加载配置、进程映射与环境检查，但被控主机的用户态输出都可能被伪造，结论要写明这个边界。
+
+## 一、三类机制分清楚
+
+“rootkit”在 Linux 上常被混着用，但三类机制的权限层、影响范围和检测面完全不同：
+
+| 机制 | 所在位置与权限 | 主要影响 | 观察点 |
+| --- | --- | --- | --- |
+| 内核模块（LKM） | 内核；加载需要 `CAP_SYS_MODULE`（通常 root） | 可改内核数据结构、挂系统调用或过滤 /proc 输出，存在隐藏进程/文件/模块的公开手法 | taint、`lsmod`/`/proc/modules`、`/sys/module`、模块签名与 dmesg |
+| eBPF | 内核事件/网络路径；特权 BPF 操作需要相应能力（`CAP_BPF` 等） | 可观测、过滤系统调用或网络事件，可能影响用户态看到的观测结果 | `bpftool` 程序列表、BPF 加载器、权限与 `unprivileged_bpf_disabled` |
+| LD_PRELOAD / ld.so.preload | 用户态动态链接器；进程环境或系统级配置 | 通过函数插桩欺骗使用 libc 的动态链接程序；不等于改内核 | `/etc/ld.so.preload`、`/proc/<pid>/maps`、`LD_PRELOAD` 环境、`ldd` |
+
+“无文件”通常指恶意载荷没有以普通可执行文件形式长期留在磁盘上，但 Linux 上的持久化并不等于只存在内存：模块、BPF 对象、动态链接器配置、loader 与 systemd 单元都可能留下痕迹。反过来，只查文件是否存在也不足以证明干净。
+
+BPF 的原理、程序挂载点与 `bpftrace` 用法见站内 [eBPF 是什么：从抓包过滤到内核可编程](https://www.souljian.cn/p/ebpf-basics-packet-filter/)；LD_PRELOAD 作为持久化解法的基础介绍见 [权限维持实战：Windows与Linux后门](https://www.souljian.cn/p/persistence-windows-linux-backdoor/)；提权与内核漏洞的上下文见 [Linux 提权：SUID、内核漏洞与 Docker 逃逸](https://www.souljian.cn/p/linux-privesc-suid-kernel-docker/)。本文不重复这些基础，只从 rootkit 检测与隐藏边界继续。
+
+## 二、内核模块：taint、签名与模块清单
+
+内核模块运行在内核态，加载需要相应权限（通常 root）。一旦内核被控制，模块可以改变系统调用路径、伪造文件与进程列表，或隐藏自身；因此**在已怀疑被控制的主机上，`ps`、`ls`、`lsmod` 这些用户态命令本身就可能被篡改**，只能作为初步观察。
+
+### 1. taint 与模块签名
+
+Linux 内核文档把 taint 定义为内核被标记为“已发生不受支持或异常状态”；`/proc/sys/kernel/tainted` 是位图，常用标记包括：
+
+- **O**：加载了外部构建的 out-of-tree 模块；
+- **E**：在支持模块签名的内核上加载了未签名模块；
+- **F**：模块被强制加载；
+- **P**：专有模块。
+
+内核的模块签名文档说明：如果启用 `CONFIG_MODULE_SIG_FORCE` 或在启动参数中给出 `module.sig_enforce=1`，内核只加载有有效签名的模块；否则未签名模块仍可加载，但会让内核标记 taint，模块本身也会被标记。签名不匹配或格式不可解析的模块会被拒绝。文档也强调私钥要妥善保管，因为恶意模块也可能用泄露的私钥签名。
+
+这意味着：**有 O/E/F/P 标记不等于 rootkit**（合法闭源驱动、DKMS 模块也会触发），而**没有 taint 也不能证明内核没有 rootkit**（rootkit 可以规避签名检查或清除痕迹）。正确用法是把 taint 和模块来源、变更记录、dmesg 放在一起看。
+
+### 2. 模块加载限制的边界
+
+内核 sysctl 文档列出 `modules_disabled`：默认 0，可设为 1，之后既不能加载也不能卸载模块，且不能再设回 0；文档还列出 `kexec_load_disabled`（默认 0，设为 1 后 kexec_load/kexec_file_load 禁用且不能恢复）。这些开关会改变系统运维能力，属于需要变更评估的加固项，不是常规检测命令。
+
+另一条思路是内核模块签名强制；它能阻止未签名模块加载，但不能证明已经加载的模块可信。
+
+### 3. 只读检查
+
+```bash
+cat /proc/sys/kernel/tainted
+lsmod
+ls -1 /sys/module
+dmesg | grep -Ei 'taint|module|unsigned|out-of-tree'
+```
+
+`lsmod` 读取 `/proc/modules`，`/sys/module` 给出内核可见的模块目录；若两者在某模块上不一致，或 dmesg 出现“unsigned module”“out-of-tree module taints kernel”等提示，应结合变更记录和模块文件来源确认。内核 rootkit 若已把控 `/proc` 与日志，这些输出可能被隐藏或过滤；重要主机最好把内核日志实时送到外部收集器，并保留带外/串口控制台记录。
+
+## 三、eBPF：可编程观测与隐藏
+
+BPF 系统调用 `bpf(2)` 能加载多种程序类型：socket filter、kprobe、tracepoint、XDP、perf event、cgroup、sched 等；加载后可附着到内核事件上。它原本是可编程观测与过滤工具，但拥有特权 BPF 访问能力的人也能用它在系统调用路径上观察、过滤或影响结果。
+
+权限要看 capability 与内核开关：
+
+- `capabilities(7)` 把 **CAP_BPF**（Linux 5.8 引入）列为“执行特权 BPF 操作”的能力，并说明 CAP_SYS_ADMIN 也能执行部分同样的 BPF 操作；部分与性能监控有关的 BPF 操作还涉及 **CAP_PERFMON**。
+- `bpf(2)` 文档说明，非特权用户只能创建有限的 socket filter 程序与 map，并受 helper 限制；非特权 BPF 访问可通过 `/proc/sys/kernel/unprivileged_bpf_disabled` 禁止。
+- 容器如果挂载了 `CAP_SYS_ADMIN`/`CAP_BPF`，等于把相应能力交给容器内进程；这不仅是 rootkit 风险，也是容器逃逸和观测篡改面。
+
+检测时可以先看“有没有运行中/已加载的 BPF 程序和加载器”：
+
+```bash
+cat /proc/sys/kernel/unprivileged_bpf_disabled
+command -v bpftool && bpftool prog list
+command -v bpftool && bpftool net show
+```
+
+`bpftool` 的 prog 文档提供了查看程序、标签与挂载信息的子命令；`bpftool net show` 可列出网络相关的 BPF 程序（实际输出随内核与 bpftool 版本变化）。还应对照 BPF 加载器的来源、权限和 systemd 单元；一个以 root 运行的 loader 若指向未知程序，应与恶意 eBPF 一样按高风险处理。若内核已被控制，bpftool 与内核返回的信息也可能被篡改；比较已知基线、外部遥测和离线内存取证更有意义。
+
+## 四、LD_PRELOAD 与 ld.so.preload：用户态劫持
+
+`ld.so(8)` 说得很清楚：`LD_PRELOAD` 是一组在**所有其他共享对象之前**加载的 ELF 共享对象，可用来选择性覆盖其他共享对象中的函数。加载顺序是：`LD_PRELOAD` 环境变量、动态链接器的 `--preload` 选项、`/etc/ld.so.preload` 文件；`/etc/ld.so.preload` 有系统级影响，会让指定库在所有程序执行时预加载，通常只在紧急排障时使用。
+
+因此两类痕迹要看：
+
+- **系统级**：`/etc/ld.so.preload` 是否被写入未知路径，权限/时间戳是否异常；
+- **进程级**：进程启动时的 `LD_PRELOAD` 环境变量，以及实际加载的共享对象。
+
+但 `ld.so(8)` 也说明了 secure-execution mode：当进程以 setuid/setgid、带 capabilities 等方式进入安全执行模式时，部分环境变量（包括 `LD_PRELOAD`）会被清空/忽略；preload 路径中含斜杠的路径名会被忽略，并且只从标准目录加载、通常要求目标 shared object 带 set-user-ID 位。这只限制该机制，不代表 LD_PRELOAD 不会出现在普通服务进程中。
+
+检查时避免踩坑：
+
+- `/proc/<pid>/environ` 反映的是进程经 execve 启动时的初始环境（需权限；见 proc_pid_environ(5)），可用于查 `LD_PRELOAD=`；如果攻击者是在进程运行后修改环境，或者用其他注入方式，不能只靠它。
+- `/proc/<pid>/maps` 展示进程实际映射的共享对象，比单看环境变量更接近事实。
+- `ldd` 是脚本工具，man 页明确提醒：某些情况下它可能执行程序，**不要对不可信的可执行文件直接用 `ldd`**；对不可信文件可先用 `objdump -p` 看直接 `NEEDED`，或直接在授权主机上查 `/proc/<pid>/maps`。
+
+用户态预加载只能影响使用动态链接器的程序，无法改变内核看到的进程/文件状态；所以它更常见于让用户态工具“说谎”，而不是单独构成内核级的完全隐身。检测要把它与 LKM/eBPF 结果交叉。
+
+## 五、只读自查与离线取证
+
+在授权主机上，先做只读观察并记录采集时间、命令来源与权限：
+
+```bash
+# 内核模块与 taint
+cat /proc/sys/kernel/tainted
+lsmod
+ls -1 /sys/module | head -30
+dmesg | grep -Ei 'taint|module|unsigned|out-of-tree' | tail -50
+
+# BPF 加载状态（bpftool 需已安装且来自可信来源）
+cat /proc/sys/kernel/unprivileged_bpf_disabled
+command -v bpftool && bpftool prog list
+command -v bpftool && bpftool net show
+
+# 动态链接器预加载配置与进程映射（只读，需相应权限）
+test -f /etc/ld.so.preload && cat /etc/ld.so.preload
+grep -a -l 'LD_PRELOAD=' /proc/[0-9]*/environ 2>/dev/null
+```
+
+如果 `dmesg` 因权限看不到，不要为了凑结果去放宽策略；让管理员按授权通过受控通道读取。`/etc/ld.so.preload` 不存在是正常状态；存在也不必然是恶意，但要核对路径、所有者、csum 与来源。
+
+对内核级可疑主机，用户态扫描器只能作为一层信号：
+
+- **chkrootkit** 等工具依赖内置特征与系统命令，使用前要确认它没有被替换，最好从可信介质运行；对正常系统组件与合法管理工具也可能误报，也不能证明内核没被控制。
+- **Volatility 3** 的 Linux 插件文档列出 `check_modules`、`check_syscall`、`hidden_modules` 等模块，可在授权取得的内存镜像上做离线分析，查找模块列表异常、系统调用表改动与隐藏模块等线索。内存采集要遵循取证流程并保存校验值。
+- NIST SP 800-86 提供了把取证技术集成到事件响应中的流程思路；NIST SP 800-83 Rev.1 讨论恶意代码事件的预防与处置。内核级 rootkit 的处置不能只靠“清文件”，要保全证据并评估是否重建。
+
+## 六、发现疑似 rootkit 时的边界与处置
+
+1. **先隔离与保全**：限制主机出网/横向连接，记录时间线；按取证顺序先保存易失数据（内存、`/proc` 关键输出、网络连接、内核日志），再考虑关机或重启。
+2. **不要相信本机用户态结论**：用可信启动介质、外部日志平台、带外管理口或离线镜像交叉验证；不要在已被控制的主机上运行下载来的“查杀脚本”。
+3. **不要贸然卸载未知内核模块**：可能导致内核崩溃或破坏证据；先确认模块来源、签名、依赖与加载器。
+4. **检查持久化与权限面**：模块加载配置、`/etc/ld.so.preload`、systemd unit、cron/init 脚本、容器挂载与 capabilities、BPF loader/程序。
+5. **修复后要轮换凭据**：主机被内核级控制时，密码、SSH 密钥、云凭据与令牌都可能暴露；应从干净终端/管理机轮换，并评估是否需要重建。
+6. **把检测能力变成基线**：内核日志外送、模块签名策略、`modules_disabled`/`unprivileged_bpf_disabled` 等策略按变更管理评估；对合法闭源驱动/调试工具建白名单，减少误报。
+
+## 七、小结
+
+Linux rootkit 与“无文件”要拆成三类机制看：**LKM 在内核里、eBPF 在内核事件上、LD_PRELOAD/ld.so.preload 在用户态链接层**。前两类能影响 /proc 与内核日志，用户态命令不能单独定论；第三类主要欺骗动态链接的程序，检查 `/etc/ld.so.preload`、进程映射与环境，同时记住 secure-execution 的限制。可靠的结论来自 taint/模块/bpftool/预加载配置/日志/baseline 的交叉，加上授权范围内的离线取证与证据保全。
+
+## 外部核验
+
+- Linux Kernel Documentation · Tainted kernels（taint 位图、O/E/F/P 标记、`/proc/sys/kernel/tainted`）：[docs.kernel.org](https://docs.kernel.org/admin-guide/tainted-kernels.html)
+- Linux Kernel Documentation · Kernel module signing facility（模块签名、`CONFIG_MODULE_SIG_FORCE`、`module.sig_enforce=1`、未签名模块与 taint）：[docs.kernel.org](https://docs.kernel.org/admin-guide/module-signing.html)
+- Linux Kernel Documentation · The kernel's command-line parameters / sysctl kernel（`modules_disabled`、`kexec_load_disabled` 的语义与不可逆性）：[docs.kernel.org](https://docs.kernel.org/admin-guide/sysctl/kernel.html)
+- man7 · capabilities(7)（`CAP_BPF`、`CAP_SYS_ADMIN`、`CAP_PERFMON` 与 BPF 权限）：[man7.org](https://man7.org/linux/man-pages/man7/capabilities.7.html)
+- man7 · bpf(2)（BPF 程序类型、特权限制、`unprivileged_bpf_disabled`）：[man7.org](https://man7.org/linux/man-pages/man2/bpf.2.html)
+- man7 · ld.so(8)（`LD_PRELOAD` 顺序、`/etc/ld.so.preload`、secure-execution mode）：[man7.org](https://man7.org/linux/man-pages/man8/ld.so.8.html)
+- man7 · ldd(1)（`ldd` 可能执行不可信程序的警告）：[man7.org](https://man7.org/linux/man-pages/man1/ldd.1.html)
+- Linux kernel source · bpftool prog documentation（`bpftool prog` 子命令文档）：[github.com](https://github.com/torvalds/linux/blob/master/tools/bpf/bpftool/Documentation/bpftool-prog.rst)
+- Linux kernel source · bpftool net documentation（`bpftool net show` 与网络程序挂载点）：[github.com](https://github.com/torvalds/linux/blob/master/tools/bpf/bpftool/Documentation/bpftool-net.rst)
+- man7 · proc_pid_environ(5)（`/proc/<pid>/environ` 是 execve 时的初始环境）：[man7.org](https://man7.org/linux/man-pages/man5/proc_pid_environ.5.html)
+- Volatility 3 Documentation · Linux plugins（`check_modules`、`check_syscall`、`hidden_modules` 等）：[volatility3.readthedocs.io](https://volatility3.readthedocs.io/en/latest/volatility3.plugins.linux.html)
+- NIST SP 800-83 Rev.1 · Guide to Malware Incident Prevention and Handling for Desktops and Laptops：[csrc.nist.gov](https://csrc.nist.gov/pubs/sp/800/83/r1/final)
+- NIST SP 800-86 · Guide to Integrating Forensic Techniques into Incident Response：[csrc.nist.gov](https://csrc.nist.gov/pubs/sp/800/86/final)
+- chkrootkit（项目官网）：[chkrootkit.org](https://www.chkrootkit.org/)
+
+
+## 常见问题
+### Linux 上 rootkit 都是内核模块吗？
+不是。至少分三类：内核模块（LKM）改内核；eBPF 程序挂到内核或用户探针上，具备 BPF 加载权限的人可以影响观测与部分内核路径；LD_PRELOAD 或 /etc/ld.so.preload 在用户态动态链接层劫持库函数。前两类在更高权限层，LD_PRELOAD 只能影响动态链接的用户态进程，并受 secure-execution 等规则限制。检测要分层看。
+### 发现内核被 taint 就说明有 rootkit 吗？
+不能。taint 只是内核标记“已发生某些不受支持、未签名或外部模块等状态”，例如加载了 out-of-tree 模块（O）或未签名模块（E），也可能是 nvidia、VirtualBox 等正常闭源驱动；要结合模块清单、来源、签名、dmesg 与变更记录判断。反之，没有 taint 也不能证明没有 rootkit。
+### 跑一遍 chkrootkit 或 rkhunter 就能证明干净吗？
+不能。这类工具依赖特征与用户态检查，可能漏掉内核级隐藏，也可能对合法模块或进程误报；若内核已被控制，连检查工具与 /proc 输出都可能不可信。可疑主机应从可信介质启动、保全内存与磁盘，用外部日志或离线取证（如 Volatility）交叉验证，再考虑重建。
+### 删掉 /etc/ld.so.preload 或可疑模块就处理完了吗？
+不一定。先要确认谁加的、对应模块是否被其他机制（systemd unit、cron、启动脚本、eBPF loader）重新加载；内核级驻留可能在用户态删除后清不干净，还可能让系统不稳定。建议隔离、保全证据、评估后再清除或重建，并轮换可能暴露的凭据；不要在生产主机上贸然卸载未知内核模块。
+
+----
+<!-- article: https://www.souljian.cn/p/lolbins-signed-binary-abuse/ -->
+# LOLBins 与签名程序滥用：白名单执行与检测
+
+- URL: https://www.souljian.cn/p/lolbins-signed-binary-abuse/
+- 分类: 内网渗透
+- 标签: LOLBins、免杀、内网渗透、检测
+- 发布: 2026-12-24 / 更新: 2026-12-24
+- 摘要: LOLBins 与签名程序滥用：公开 LOLBAS 行为分类、命令行与进程链特征、ASR/AppLocker/App Control 与日志检测。
+
+
+**只对自有或已获书面授权的 Windows 主机、测试域与实验环境做 LOLBins 行为验证和检测调优；不提供新的免杀 payload、不指导绕过 EDR 或白名单；示例只引用公开记录的签名程序行为与检测字段，验证时使用无害占位参数，不下载或执行真实恶意文件，不对第三方系统运行。本文依据 LOLBAS 项目、Microsoft Learn（ASR、AppLocker、App Control for Business、Sysmon、4688/命令行审计）与 MITRE ATT&CK 核对（2026-12-23），未在真实主机上执行验证。**
+
+**一句话结论**：LOLBins/签名程序滥用的根因是应用控制信任了“谁的签名、在哪的路径”，而攻击者借用该程序合法的下载、执行、编译、持久化等能力；检测必须落到行为链——父/子进程、完整命令行、网络连接、镜像加载、文件与注册表变化——并与 ASR、AppLocker/App Control、命令行审计和集中日志一起设计，单靠白名单或杀软签名挡不住。
+
+## 一、LOLBAS 的定义与边界
+
+LOLBAS 项目（Living Off The Land Binaries and Scripts）的目标是记录可用于“离地攻击”的二进制、脚本与库。它的收录标准很具体：文件必须是 Microsoft 签名的、系统自带或从 Microsoft 下载的，并且有超出原用途的“意外”功能；可作为 APT 或红队工具使用。项目列出的功能包括执行代码、代理执行未签名程序或脚本、编译代码、文件操作、下载/上传/复制、持久化、绕过 UAC、凭据窃取、进程内存转储、监视与日志规避等。
+
+因此，LOLBin 不是“某个恶意文件”，而是**被借用的合法程序**；同一个 `certutil`、`rundll32` 在法律合规场景中也会被管理员使用。检测方案按文件名封杀会制造大量误报，必须看行为上下文。免杀的一般背景（shellcode 混淆、AMSI、进程注入等）见站内 [免杀基础：shellcode 混淆与 AMSI 绕过](https://www.souljian.cn/p/av-evasion-basics-shellcode-amsi/)；本文不重复那篇的概览，而是把 LOLBins/签名程序滥用作为独立主题展开。
+
+LOLBAS 站点把每个条目的功能、类型与 ATT&CK 技术编号列在一起，例如 `certutil.exe` 的 Download/Decode/Encode/Alternate data streams、`mshta.exe` 的 Execute（HTA/Remote/VBScript/JScript/DLL）、`rundll32.exe` 的 Execute（DLL/Remote/JScript/COM）、`regsvr32.exe` 的 Execute（SCT/Remote/DLL）等。权威分类与映射以项目当前页面为准：按功能归类比按文件名记忆更稳定。
+
+## 二、按行为看公开记录
+
+下面只取公开条目作示例，不构成针对任何系统的操作步骤；每个程序的完整功能列表、参数与 ATT&CK 映射以 LOLBAS 页面为准。
+
+| 行为 | 公开条目示例 | 常见观测点 |
+| --- | --- | --- |
+| 下载/暂存 | `certutil.exe`、`bitsadmin.exe` | 签名程序带远程 URL；下载目录/临时目录出现新文件；代理或 DNS 日志出现不常见目的域 |
+| 代理执行 | `mshta.exe`、`rundll32.exe`、`regsvr32.exe`、`installutil.exe`、`msbuild.exe`、`cmstp.exe` | Office/浏览器等文档处理进程创建这些子进程；命令行出现 URL、`.hta`、`.sct`、`.inf`、`.dll` 或编译参数 |
+| 编译/脚本宿主 | `csc.exe`、`msbuild.exe`、`wscript.exe` | 业务服务器或用户机器上出现编译行为；脚本宿主执行远程或临时目录内容 |
+| 凭据与侦察 | `cmdkey.exe`、`pktmon.exe` | 非管理员/非业务场景使用凭据或抓包工具；父进程与登录上下文异常 |
+| 持久化/隐藏数据 | `bitsadmin.exe`、`certutil.exe`、`forfiles.exe` 的公开条目 | ADS、启动项、文件落地与文件删除痕迹；相同签名程序反复出现 |
+
+注意：`certutil.exe`、`mshta.exe`、`rundll32.exe` 等也是免杀篇列举过的常见 LOLBins；这里不重复“列一串最常用程序”的写法，而是把它们放在**功能—行为—遥测**的对应关系中。真实检测要回答“哪个父进程、什么命令行、连到哪、加载了什么、落地了什么”，而不是只匹配程序名。
+
+结合 ATT&CK 来看，这类活动常落在 **T1218 System Binary Proxy Execution**（用受信任的签名二进制代理执行）与 **T1105 Ingress Tool Transfer**（引入工具/文件）；具体子技术（如 `mshta`、`regsvr32`、`rundll32`、`installutil`、`msbuild`）在 ATT&CK 与 LOLBAS 中都有对应条目。
+
+## 三、为什么白名单会放行：签名、路径与哈希
+
+应用白名单的核心是“只让被信任的程序运行”，常见规则维度有：
+
+- **发布者（publisher）**：来自数字签名的发布者、产品名、文件名与版本；签名身份在更新后通常保持稳定。
+- **路径（path）**：只允许 `Windows`、`Program Files` 等目录；系统自带工具天然在允许范围内。
+- **文件哈希（hash）**：锁定具体版本，但更新会改变哈希，维护成本高。
+
+问题在于，LOLBins 恰恰是**被信任的微软签名程序**，且位于白名单通常允许的路径里。攻击者不需要落一个未知 EXE，只需要让白名单里的程序去做它“本来会做”的下载、执行或编译，就能穿过应用控制层。AppLocker 可以按发布者、路径、哈希建规则，也支持仅审核（audit-only）模式；但 Microsoft Learn 在 AppLocker 概述中明确说：**AppLocker 是纵深防御（defense-in-depth）特性，不被视为可依赖的 Windows 安全特性；需要更强防护时应使用 App Control for Business（WDAC）。**
+
+这并不意味着白名单无用——它仍然是降低未知程序执行面的基础控制；但它不能单独回答“签名程序是否在做不该做的事”。同样，如果 App Control for Business 的策略放行了系统目录或 Microsoft 签名者，LOLBins 仍在信任范围内；需要配合行为控制、ASR、日志与 EDR。
+
+## 四、命令行与进程链的可观测特征
+
+LOLBins 的可疑使用通常会在几类遥测上留下组合特征：
+
+- **父/子进程链异常**：例如 `winword.exe`、`excel.exe`、`outlook.exe` 创建 `mshta.exe`、`rundll32.exe`、`regsvr32.exe`、`installutil.exe` 或 `msbuild.exe`；浏览器或邮件客户端启动脚本宿主。
+- **签名程序带远程或脚本内容**：命令行出现 URL、`.hta`、`.sct`、`.inf`、`.dll` 路径、编码/解码参数，或脚本宿主读取临时目录文件。不要只看单个参数（管理员也可能用这些参数），要看进程树与用户上下文。
+- **下载与落地**：`certutil`、`bitsadmin` 等程序产生对外连接，临时目录或用户目录出现新文件；Sysmon 的文件创建事件显示文件由这些进程写入。
+- **镜像加载异常**：签名程序加载了不在业务目录、或由用户可写目录提供的 DLL（DLL 侧载/劫持线索）；Sysmon 的 Image loaded 事件可看到进程与签名信息。
+- **持久化伴随**：同一时间段内出现计划任务、服务、启动项或 WMI 订阅变化，而操作者是非管理员或业务窗口之外。
+
+这些线索必须结合资产清单、用户角色与软件基线。例如构建服务器运行 `msbuild.exe`、管理员用 `certutil` 处理证书，都可能完全正常。
+
+## 五、检测：Sysmon、4688 与集中日志
+
+**Sysmon** 提供详细遥测：Event ID 1 记录进程创建（含完整命令行、父进程与哈希），Event ID 3 记录网络连接，Event ID 7 记录模块/镜像加载（默认未启用，需要用配置开启），Event ID 11 记录文件创建。它不拦截、不分析事件，价值在于把高质量字段送进 SIEM/EDR。站内 [Sysmon 部署与关键事件 ID：从安装到第一条告警](https://www.souljian.cn/p/sysmon-deploy-key-event-ids/) 有部署细节。
+
+**Windows 4688（A new process has been created）** 的 Process Command Line 字段默认是空的。Microsoft 文档说明，要看到命令行，必须：
+
+1. 启用高级审计策略中的 **Audit Process Creation**；
+2. 启用组策略 **Administrative Templates → System → Audit Process Creation → Include command line in process creation events**。
+
+没有这两步，4688 只能看到进程路径，很多 LOLBins 的关键参数会丢失；命令行进程审计文档对此有明确说明。
+
+一个方向性的检测逻辑（仅表示关联维度，不是可直接投产的完整规则）：
+
+```text
+父进程属于文档阅读/邮件客户端等高风险组合
+  AND 子进程属于 mshta/rundll32/regsvr32/installutil/msbuild 等代理执行程序
+OR 签名程序命令行含远程 URL、脚本/INF/DLL 路径或下载/解码类参数
+  AND 该程序不在本机基线使用清单内
+OR 签名程序连接到外部不常见域名
+  AND 同时出现文件落地、镜像加载或异常子进程
+```
+
+需要保留误报处置：为每个业务建立“预期父/子进程 + 参数白名单”；优先按用户组/终端类型分层；用资产与软件清单过滤构建机、运维机、管理员操作。把 LOLBins 的 ATT&CK 编号（T1218、T1105）和业务事件关联，便于和威胁情报对接。
+
+## 六、控制：ASR、AppLocker 与 App Control
+
+**ASR（攻击面减少）** 规则在 Windows 10/Server 等版本上可按规则启用审核或阻止模式（具体支持取决于版本与部署方式）。与 LOLBins 相关、且名字明确的规则包括：
+
+- Block all Office applications from creating child processes；
+- Block Win32 API calls from Office macros；
+- Block executable content from email client and webmail；
+- Block execution of potentially obfuscated scripts；
+- Block JavaScript or VBScript from launching downloaded executable content；
+- Block process creations originating from PSExec and WMI commands；
+- Block untrusted and unsigned processes that run from USB；
+- Block credential stealing from the Windows local security authority subsystem。
+
+部署时先审核再逐步收紧，并注意业务依赖（例如自动化、WMI 管理、Office 插件）可能被影响；规则支持的 Windows 版本、模式与限制以 Microsoft ASR rules reference 为准。
+
+**AppLocker** 的定位是纵深防御，适合用发布者/路径/哈希规则做应用白名单、先用 audit-only 观察再强制；不要把它当成唯一防线。**App Control for Business（WDAC）** 是更强的应用控制，可按业务需要做允许清单；但如果放行系统目录或 Microsoft 签名者，仍需依赖 ASR、命令行审计与行为检测来发现“合法程序做异常动作”。三类控制与 Sysmon/EDR 的组合比单独堆任何一项更实际。
+
+## 七、授权验证与自查清单
+
+在自有或已授权的实验环境中验证检测，而不是直接在真实业务上试可疑程序：
+
+1. 盘点业务需要的签名工具与父/子进程组合，形成基线；标记构建服务器、管理员跳板机、运维工作站等例外。
+2. 开启 Sysmon 的 Event 1、3、7、11 与 4688 的命令行字段；确认日志能到集中平台并保留足够时长。
+3. 将 ASR 相关规则先设为审核，观察误报；按业务影响分批改为阻止。
+4. 用无害占位参数和自建测试脚本触发检测逻辑（例如让测试程序以文档阅读器的子进程名义运行），确认告警包含父进程、命令行、网络与文件字段。
+5. 对 AppLocker/App Control 的策略做发布者、路径、哈希三种规则的白名单评测，检查系统自带工具是否在允许范围内。
+6. 定期复核：签名程序更新会改变哈希/版本；新 LOLBAS 条目与 ATT&CK 映射会更新；日志采集缺口和误报要写回基线。
+
+审计与处置时应说明边界：不能只凭“程序有 Microsoft 签名”或“AppLocker 生效”就断定安全；也不能只凭一个可疑命令行就定性。需要证据链与上下文。
+
+## 八、小结
+
+LOLBins 与签名程序滥用的本质是**信任错位**：应用白名单信任签名与路径，攻击者利用签名程序的合法能力做下载、代理执行、编译、持久化或凭据操作。防护要点不是背程序清单，而是把行为链与策略结合：用 AppLocker/App Control 减少未知程序执行面，用 ASR 阻断常见高危组合，用 Sysmon 与 4688 命令行审计提供父/子进程、命令行、网络、镜像与文件证据，再用基线减少误报。任何一层单独使用都不够。
+
+## 外部核验
+
+- LOLBAS Project · Living Off The Land Binaries and Scripts（项目首页、条目功能与 ATT&CK 映射）：[lolbas-project.github.io](https://lolbas-project.github.io/)
+- LOLBAS Project · GitHub README（收录标准、功能分类、Microsoft 签名要求）：[github.com](https://github.com/LOLBAS-Project/LOLBAS)
+- Microsoft Learn · Attack surface reduction rules reference（ASR 规则名称、支持的 Windows 版本、审核/阻止模式说明）：[learn.microsoft.com](https://learn.microsoft.com/en-us/defender-endpoint/attack-surface-reduction-rules-reference)
+- Microsoft Learn · AppLocker overview（发布者/路径/哈希规则、audit-only 模式、纵深防御定位）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/windows-defender-application-control/applocker/applocker-overview)
+- Microsoft Learn · App Control for Business（WDAC）overview：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/windows-defender-application-control/wdac)
+- Microsoft Learn · Sysmon（Event ID 1/3/7/11 等遥测说明）：[learn.microsoft.com](https://learn.microsoft.com/en-us/sysinternals/downloads/sysmon)
+- Microsoft Learn · 4688(S): A new process has been created（Process Command Line 字段与组策略要求）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4688)
+- Microsoft Learn · Command line process auditing（Audit Process Creation 与命令行审计的启用）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/component-updates/command-line-process-auditing)
+- MITRE ATT&CK · T1218 System Binary Proxy Execution：[attack.mitre.org](https://attack.mitre.org/techniques/T1218/)
+- MITRE ATT&CK · T1105 Ingress Tool Transfer：[attack.mitre.org](https://attack.mitre.org/techniques/T1105/)
+
+
+## 常见问题
+### LOLBin 和病毒木马有什么区别？
+LOLBin 本身是微软签名的合法程序、脚本或库，具有超出常规用途的能力；攻击者借用它执行下载、代理执行、持久化或凭据操作，所以它常能通过只按文件签名的白名单。判断是否被滥用要看父/子进程、命令行、网络连接与文件落地等行为上下文，而不是只看二进制名或签名。
+### 把 AppLocker 配成只允许 Program Files 和 Windows 目录就行了吗？
+不够。AppLocker 可按发布者、路径、文件哈希建规则，但 Microsoft 文档明确把它定位为纵深防御（defense-in-depth），不是“可依赖的 Windows 安全特性”，并建议用 App Control for Business（WDAC）获取更强的应用控制。即便只允许系统目录或 Microsoft 签名程序，系统自带的 LOLBins 仍在允许范围内，需要 ASR、命令行审计与行为检测一起用。
+### 4688 里为什么看不到命令行？
+默认情况下 4688 的 Process Command Line 字段为空。Microsoft 文档说明需要启用高级审计策略里的 Audit Process Creation，并启用组策略“Administrative Templates → System → Audit Process Creation → Include command line in process creation events”。没有命令行，4688 对 LOLBins 的判别力会大幅下降。
+### Sysmon 能替代 AppLocker 吗？
+不能。Sysmon 是遥测与日志工具，记录进程创建、网络连接、镜像加载、文件创建等事件，本身不做拦截也不分析事件；AppLocker 与 App Control for Business 负责应用控制策略，ASR 负责阻断某些行为，EDR/日志负责发现与响应。它们互补，不能互相替代。
+
+----
+<!-- article: https://www.souljian.cn/p/windows-kernel-exploit-privesc/ -->
+# Windows 内核漏洞提权：常见 CVE 与利用条件
+
+- URL: https://www.souljian.cn/p/windows-kernel-exploit-privesc/
+- 分类: 内网渗透
+- 标签: Windows提权、内核漏洞、内网渗透、漏洞应急
+- 发布: 2026-12-24 / 更新: 2026-12-24
+- 摘要: Windows 内核漏洞提权：用 MS16-032、CVE-2021-1732、CVE-2022-21882 讲版本/KB 判定、利用条件、补丁与检测。
+
+
+**只对自有或已获书面授权的 Windows 主机、靶场与实验环境做版本/补丁核对和授权提权测试；不要对无关主机使用公开 exploit，本文也不提供 exploit 代码。本文依据 Microsoft MSRC CVRF、安全公告、Microsoft Learn 与 Windows 版本/KB 信息核对（2026-12-23），未在真实主机上执行漏洞利用；CVE 信息、受影响版本与修复 KB 以 Microsoft 当前公告为准。**
+
+**一句话结论**：Windows 内核/系统组件提权要先回答三件事——系统版本与构建号是什么、对应补丁 KB 是否缺失、当前账户是否满足利用所需的权限与接口条件；MS16-032 是 Secondary Logon 服务、CVE-2021-1732 与 CVE-2022-21882 是 Win32k，各有不同的受影响版本与修复 KB，选型必须逐项对 Microsoft 公告，不能靠“同名 EXP 通用”。
+
+配置优先的完整提权路径（配置错误 → 令牌与凭据 → 最后才看内核）见站内 [Windows 提权：先查配置，再谈漏洞](https://www.souljian.cn/p/windows-privilege-escalation-misconfig/)；本文不重复那套顺序，只聚焦内核/系统组件 CVE 的版本判定、利用条件与检测。补丁与加固基础可对照 [Windows 安全基线加固：账号、远程访问与凭据](https://www.souljian.cn/p/windows-security-baseline-hardening-accounts-remote-credentials/)，日志侧见 [Windows 事件日志取证：登录、进程、服务三类关键 ID](https://www.souljian.cn/p/windows-event-log-forensics-login-process-service/)。
+
+## 一、先界定范围：不是所有本地提权都是“内核漏洞”
+
+“内核漏洞提权”常被当成所有本地提权的统称，但至少有三类不同：
+
+- **内核驱动提权**：漏洞在 `win32k.sys` 等内核驱动中，例如 CVE-2021-1732、CVE-2022-21882；攻击者需本地低权限，成功后可获得内核/系统权限。
+- **系统服务提权**：漏洞在用户态系统服务里，例如 MS16-032 的 Secondary Logon 服务；它同样能提升到管理员，但不是 Win32k 驱动。
+- **配置与令牌类提权**：服务路径、计划任务、令牌特权等，属于站内另一篇“先查配置”的内容。
+
+这个区分影响三件事：**补丁怎么查（按 CVE 的产品/KB 列表）**、**前提是否满足（服务/驱动是否在运行或可访问）**、**检测看哪里（驱动/服务/进程与日志）**。把 MS16-032 当作 Win32k 漏洞、或把 Print Spooler 的 PrintNightmare 与 Win32k 混为一谈，都会导致选错 EXP、查错 KB。
+
+## 二、先把版本、构建号与补丁读准
+
+授权主机的第一步是只读核对（PowerShell 或 CMD，取决于环境）：
+
+```powershell
+winver
+systeminfo
+Get-HotFix | Sort-Object InstalledOn -Descending | Select-Object -First 20
+Get-CimInstance Win32_QuickFixEngineering |
+  Select-Object HotFixID, Description, InstalledOn
+```
+
+`winver` 弹窗给出 Windows 版本与构建；`systeminfo` 显示系统配置、补丁与安装信息；`Get-HotFix` 查询热修复；`Get-CimInstance Win32_QuickFixEngineering` 对应 Win32 WMI 类。注意两点：
+
+- Microsoft 的 **Win32_QuickFixEngineering** 文档明确说：该类只返回由 Component Based Servicing（CBS）提供的更新，**MSI 或 Windows Update 站点提供的更新不一定会列出**。所以“`Get-HotFix` 里没看到 KB”不等于没打补丁，要结合系统的更新历史、构建号与补丁管理平台核对。
+- 同一 KB 在不同产品/版本上的适用性不同；累积更新会替代旧更新。查 CVE 时要以 Microsoft Security Update Guide / MSRC 公告里对应产品的“修复 KB”为准，而不是只看一个 KB 数字。
+
+版本与构建的对应可以对照 Microsoft 的 Windows 发行状况页（Windows 10/11 release information）；确认主版本、功能更新版本和构建号，再回到 MSRC 的 CVE 页面查受影响产品与修复 KB。新系统上 `wmic` 可能不可用，优先用 PowerShell 的 `Get-HotFix`/CIM 命令；不要依赖年份或标题判断。
+
+## 三、案例一：MS16-032（CVE-2016-0099，Secondary Logon）
+
+**MS16-032 是 Secondary Logon 服务的提权，不是 Win32k 内核驱动漏洞。** Microsoft 2016 年 3 月 8 日的安全公告 MS16-032 说明：漏洞在于 Windows Secondary Logon 服务没有正确处理内存中的请求句柄；攻击者成功利用后可以以管理员权限运行任意代码。利用前提是攻击者**先登录到系统**，再运行特制应用程序。该公告将该漏洞评为 **Important**，公告表格里的 Exploited 列为 No（以公告发布时为准），没有列 mitigating factors 或 workarounds。
+
+修复与 KB：
+
+- MS16-032 公告标题中的 KB 文章是 KB3143141（对应公告说明），各产品实际安装的更新包按受影响产品表：
+- Microsoft Learn 的受影响产品表给出的映射包括：Windows Vista/7/8.1、Server 2008/2008 R2/2012/2012 R2/RT 8.1 使用 **KB3139914**；Windows 10 RTM 使用 **KB3140745**；Windows 10 1511 使用 **KB3140768**；Server Technical Preview 4 也受影响。具体以 MS16-032 页面为准。
+
+这类“服务型”提权在选型时看的是：服务/组件是否存在于目标版本、相应 KB 是否缺失、本地登录权限是否具备。它不要求目标运行 Win32k 漏洞对应的条件，不应套用 Win32k 的版本表。
+
+## 四、案例二：CVE-2021-1732（Win32k，2021-02）
+
+MSRC 的 2021 年 2 月更新把 **CVE-2021-1732** 列为 Windows Win32k Elevation of Privilege Vulnerability：发布日 **2021-02-09**，Severity 为 Important，CVSS 3.1 基础分 7.8（向量含 `AV:L/PR:L`，即本地、低权限）；Exploited 字段为 Yes，CVRF 的 Exploit Status 写明 Exploitation Detected、Publicly Disclosed: No。
+
+MSRC 2021-Feb CVRF 的 Vendor Fix 项列出的产品与 KB 包括：
+
+| 受影响产品（CVRF 所列） | 修复 KB |
+| --- | --- |
+| Windows 10 1803（32/64/ARM64） | KB4601354 |
+| Windows 10 1809（32/64/ARM64）、Windows Server 2019 | KB4601345 |
+| Windows 10 1909（32/64/ARM64）、Windows Server 1909 | KB4601315 |
+| Windows 10 2004/20H2（32/64/ARM64）、Windows Server 2004/20H2 | KB4601319 |
+
+利用条件的关键点：本地低权限账户、缺失对应产品/版本的修复 KB、运行在所列 Windows 10 版本上；这是一枚发布时已发现实际利用的漏洞（公告当时 Publicly Disclosed 为 No，但 Exploited 为 Yes）。这不是“所有 Windows 10 通用”的 EXP：版本不在表内、或已安装对应累积更新及后续替代更新，就不应成立。
+
+## 五、案例三：CVE-2022-21882（Win32k，2022-01）
+
+MSRC 对 **CVE-2022-21882** 的标题是 Windows Win32k Elevation of Privilege Vulnerability：发布日 **2022-01-11**，Important，CVSS 3.1 基础分 7.0，Exploited 为 Yes。其 FAQ 直接说明：**本地、已认证的攻击者可以通过 `Win32k.sys` 驱动中的漏洞获得提升后的本地系统或管理员权限**。
+
+MSRC 2022-Jan CVRF 列出的 Vendor Fix 包括：
+
+| 受影响产品（CVRF 所列） | 修复 KB |
+| --- | --- |
+| Windows 10 1809、Windows Server 2019 | KB5009557 |
+| Windows 10 1909 | KB5009545 |
+| Windows 10 20H2/21H1/21H2、Windows Server 20H2 | KB5009543 |
+| Windows Server 2022 | KB5009555 |
+| Windows 11 21H2 | KB5009566 |
+
+它的条件比 MS16-032 更典型：本地已认证账户、目标为受影响版本且未安装对应修复、Win32k 驱动工作在内核中。CVSS 向量中的 `AC:H` 也提示利用复杂度不低；评估时不要只看“有公开 exploit”，还要核对实际构建、补丁与执行环境。
+
+## 六、选型与利用条件：一张核对清单
+
+在授权测试或漏洞评估中，建议按下面的顺序确认，而不是看到 CVE 编号就套工具：
+
+1. **先确定目标属于哪类**：Win32k 内核驱动（CVE-2021-1732、CVE-2022-21882）还是系统服务（MS16-032）？服务需要的组件是否在运行/可访问？
+2. **版本、构建号**：`winver`、`systeminfo` 给出主版本与构建；对照 Microsoft 的 Windows release information，确认产品名与版本在 CVE 的受影响列表内。
+3. **补丁状态**：查 `Get-HotFix`/CIM 与补丁管理记录，核对 MSRC 修复 KB；注意更新替代关系，以及 `Win32_QuickFixEngineering` 只覆盖 CBS 更新的限制。更新历史、企业补丁平台与 Microsoft 公告交叉验证。
+4. **权限前提**：CVE-2021-1732 的 CVSS 为本地低权限；CVE-2022-21882 的 FAQ 要求本地已认证；MS16-032 要求先登录。先确认当前账户、令牌、用户组成员与是否具备交互式登录。
+5. **触发接口与组件状态**：Win32k 属于桌面 Windows 的核心组件；MS16-032 需要 Secondary Logon 服务场景。不要只看“服务不存在”就断言安全或可利用，要在目标版本上核对服务/组件状态。
+6. **稳定性与授权范围**：内核 EXP 可能导致蓝屏/系统不稳定；只在有快照/可回滚的授权靶场验证，不对生产业务试，不把 exploit 上传到第三方平台。
+7. **检测与记录**：无论是否成功，记录版本、KB、账户、时间与观察到的异常（进程、服务、驱动、崩溃、特权变更），便于后续修复与复测。
+
+## 七、检测与防护：补丁基线加行为证据
+
+**补丁与配置**：
+
+- 以 MSRC Security Update Guide 的 KB/受影响产品列表为准，建立“产品版本 → 应有构建/累积更新”基线；不要只凭某个 CVE 标题或年份做判断。
+- 保留 Windows 更新历史与补丁管理平台记录；`Get-HotFix`/`Win32_QuickFixEngineering` 只作现场辅助，尤其注意 MSI/Windows Update 来源更新不一定会被该 WMI 类返回。
+- 关注替代更新（supersedence）：安装新的累积更新可能已包含较旧 CVE 的修复；同样，回滚更新/长期不更新会重新暴露。
+- 遵循 Microsoft 对各 CVE 的公告与缓解建议；本文不杜撰 MS16-032 或两个 Win32k CVE 的特定 workaround。
+
+**行为检测**（与站内日志/EDR 文章配合）：
+
+- 监控异常的本地提权链条：低权限进程启动、随后出现以 SYSTEM/管理员令牌运行的子进程，或服务/驱动状态异常变化；4624/4672 等登录与特权分配事件可作为上下文，但要结合进程树与用户基线。
+- Sysmon 的驱动加载事件（Event ID 6）与镜像加载事件（Event ID 7，默认需启用）可补充驱动/模块层面的可见性；内核利用不必然加载新驱动，因此不能只靠这一条。
+- 监控 `Win32k` 相关崩溃、蓝屏、异常内核日志、未知驱动或服务安装，以及 EDR 的漏洞利用行为告警；这些只是线索，需与补丁状态和攻击链证据结合。
+- 对可疑主机先隔离并保留内存/磁盘/日志证据；不要用可能已被替换的用户态工具下结论，必要时从可信介质或外部日志验证。
+
+**减少暴露**：
+
+- 保持 Windows 与驱动在受支持版本，及时应用累积更新；对长期离线的工控/测试机建立补丁盘点。
+- 收紧本地登录与管理员权限，减少低权限用户可触达的攻击面；对服务/驱动启用作变更管理。
+- 用 EDR/ATP 的漏洞利用防护或 ASR 规则降低已知攻击行为（具体支持与配置以 Microsoft 文档为准），但不能替代补丁。
+- 旧 CVE 与新系统：现代系统通常已修复；仍要做版本核对，避免把旧文章中的 EXP 当作通用工具。
+
+## 八、小结
+
+Windows 内核/系统组件提权的正确打开方式是“**先分清类型，再核对三件事**”：
+
+- MS16-032 是 Secondary Logon 服务，CVE-2021-1732 与 CVE-2022-21882 是 Win32k 内核驱动；
+- 版本/构建号决定是否在受影响列表，MSRC 的修复 KB 与更新替代关系决定补丁是否真实存在；
+- 权限、本地登录、服务/驱动状态与稳定性决定能否以及是否应该在授权环境验证。
+
+把 CVE 当成需要逐条对 Microsoft 公告的“版本—补丁—权限”问题，再把检测落到补丁基线、进程/驱动/服务行为与日志证据上，比收藏一串 EXP 更有用。
+
+## 外部核验
+
+- Microsoft Learn · MS16-032 Security Update for Secondary Logon to Address Elevation of Privilege（CVE-2016-0099、受影响产品与 KB 映射、利用前提）：[learn.microsoft.com](https://learn.microsoft.com/en-us/security-updates/securitybulletins/2016/ms16-032)
+- MSRC Security Update Guide · CVE-2021-1732（Win32k Elevation of Privilege，2021-02-09）：[msrc.microsoft.com](https://msrc.microsoft.com/update-guide/vulnerability/CVE-2021-1732)
+- MSRC Security Update Guide · CVE-2022-21882（Win32k Elevation of Privilege，2022-01-11；FAQ 与利用描述）：[msrc.microsoft.com](https://msrc.microsoft.com/update-guide/vulnerability/CVE-2022-21882)
+- Microsoft MSRC CVRF · 2021-Feb Security Updates（CVE-2021-1732 的受影响产品与修复 KB）：[api.msrc.microsoft.com](https://api.msrc.microsoft.com/cvrf/v3.0/cvrf/2021-Feb)
+- Microsoft MSRC CVRF · 2022-Jan Security Updates（CVE-2022-21882 的受影响产品与修复 KB）：[api.msrc.microsoft.com](https://api.msrc.microsoft.com/cvrf/v3.0/cvrf/2022-Jan)
+- Microsoft Learn · Windows 10 release information（版本与构建对应）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows/release-health/release-information)
+- Microsoft Learn · Windows 11 release information（版本与构建对应）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows/release-health/windows11-release-information)
+- Microsoft Learn · systeminfo（显示系统版本、构建与已安装更新等配置信息）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/systeminfo)
+- Microsoft Learn · Get-HotFix（查询本机或远程计算机的热修复信息）：[learn.microsoft.com](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.management/get-hotfix)
+- Microsoft Learn · Win32_QuickFixEngineering class（只返回 CBS 提供的更新；MSI/Windows Update 更新不全列出）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-quickfixengineering)
+- Microsoft Learn · Sysmon（Event ID 6 Driver loaded、Event ID 7 Image loaded 等驱动/镜像遥测）：[learn.microsoft.com](https://learn.microsoft.com/en-us/sysinternals/downloads/sysmon)
+
+
+## 常见问题
+### Windows 提权为什么先查配置、再谈内核？
+配置错误更常见、更容易验证，也不依赖精确版本与补丁；内核或系统组件 EXP 受版本、KB、权限、触发接口和稳定性影响，打错版本或不匹配可能蓝屏。站内 Windows 提权文的顺序（配置→令牌→内核）仍然适用；本文只把内核/系统组件这一层展开，不替代前面的排查。
+### winver、systeminfo、Get-HotFix 够判断有没有打补丁吗？
+它们是起点，不是结论。systeminfo 显示系统版本与已安装更新摘要，Get-HotFix 查本机热修复；还要核对 Windows 版本/构建号、补丁 KB 是否与 Microsoft 公告中对应产品一致，以及累积更新替代关系。Win32_QuickFixEngineering 文档说明它只返回 Component Based Servicing 提供的更新，不包含 MSI 或 Windows Update 站点提供的全部更新；最终以 Microsoft Security Update Guide 与系统实际构建为准。
+### CVE-2021-1732 和 CVE-2022-21882 都是 Win32k 提权，有什么区别？
+两者都是 Win32k 的本地权限提升，需要本地低权限。CVE-2021-1732 由 MSRC 在 2021-02-09 发布（Important），CVRF 标明已被利用；修复覆盖 Windows 10 1803/1809/1909/2004/20H2 等版本，对应 KB4601354/KB4601345/KB4601315/KB4601319。CVE-2022-21882 于 2022-01-11 发布（Important，Exploited: Yes），FAQ 说明本地已认证攻击者可通过 Win32k.sys 获得 SYSTEM/管理员权限；修复覆盖 Windows 10 1809、1909、20H2/21H1/21H2、Server 2019/2022、Server 20H2、Windows 11 21H2 等，具体 KB 见 MSRC。两个 CVE 的受影响产品/KB 都以 MSRC 页面为准。
+### 这些内核漏洞现在还有意义吗？
+作为案例与检测方法有意义，但现代系统通常已包含对应更新；只有在补丁缺失、长周期未更新、被回滚或版本/构建不匹配时才会有风险。判断应基于实际系统版本、构建号与已装 KB/累积更新，而不是只看年份或文章标题；如果主机已打补丁，就不应把它当成可利用路径。
 
 ----
 <!-- article: https://www.souljian.cn/p/open-redirect-oauth-chain/ -->
