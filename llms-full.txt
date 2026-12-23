@@ -6059,7 +6059,7 @@ reg query "HKLM\SYSTEM\CurrentControlSet\Services\W32Time\TimeProviders" /s
 - URL: https://www.souljian.cn/p/etcd-2379-unauthorized-secret-read/
 - 分类: 内网渗透
 - 标签: Kubernetes、云安全、未授权
-- 发布: 2026-12-17 / 更新: 2026-12-21
+- 发布: 2026-12-17 / 更新: 2026-12-23
 - 摘要: 2379 返回 JSON 不等于未授权：etcd 开了认证，/version 和 /health 照样是 200。用 /v3/kv/range 的 count 做判据，先只数 /registry 下的 key，再决定要不要读 value；附 v3.5.17 实测与修复清单。
 
 
@@ -6233,6 +6233,7 @@ ss -lntp | grep -E '2379|2380'
 还有两个常被忽略的点：
 
 - etcd 快照/备份是另一条入口（`etcdctl snapshot save` 产物）：能拿到一份快照就相当于拿到全部 Secret。开启静态加密时快照里是密文，但只有把 KMS 密钥与快照分开保管才有意义——两者放在一起，等于没加密。快照别放在共享目录、对象存储公共桶或个人网盘里。
+- Velero 做文件级备份（FSB）时，卷数据通过 Kopia 仓库写入对象存储（路径如 `bucket/kopia/<namespace>`），仓库密码来自 `velero` 命名空间的 `velero-repo-credentials` Secret（键 `repository-password`），所有备份仓库共用同一套；没自定义时用的是 Velero 源码内置的公开静态默认密码，Velero 官方文档因此提醒"能访问备份存储的人可以解密备份数据"。只有在首次备份前把该 Secret 换成自己生成的高强度密码，才需要额外守住集群里的仓库凭据；首次备份后再改，旧仓库会连不上。自查时把三处分开守：桶的读写权限、谁能读这个 Secret、对象存储服务端加密（S3 可配 SSE-KMS：`BackupStorageLocation` 的 `spec.config` 里 `serverSideEncryption` / `kmsKeyId`，指定 `kmsKeyId` 时会自动用 `aws:kms`）。这是自查自己的备份，不是去测别人的存储。
 - 托管集群（EKS、ACK、TKE 等）一般不暴露 2379，扫描不到不代表安全：集群内的 Pod 仍然可能访问到控制面网段，节点侧和网络策略都要查。
 
 改完复测一条就够：
@@ -6273,6 +6274,9 @@ curl -sS -m 5 -o /dev/null -w '%{http_code}\n' -X POST http://TARGET:2379/v3/kv/
 - etcd 安全配置（auth 与 TLS、client-cert-auth）：[etcd.io](https://etcd.io/docs/v3.5/op-guide/security/)
 - Kubernetes 静态加密 Secret（k8s:enc: 前缀的由来）：[kubernetes.io](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/)
 - Kubernetes 静态加密：重写存量 Secret 与轮换密钥：[kubernetes.io](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/#rotating-a-decryption-key)
+- Velero 文件级备份（FSB）与 Kopia 仓库密码（`velero-repo-credentials`）：[velero.io](https://velero.io/docs/main/file-system-backup/)
+- Velero 源码：仓库凭据 Secret 与所有仓库共用同一 key：[github.com](https://github.com/velero-io/velero/blob/main/pkg/repository/keys/keys.go)
+- Velero AWS 插件 BackupStorageLocation 配置（`serverSideEncryption` / `kmsKeyId`）：[github.com](https://github.com/velero-io/velero-plugin-for-aws/blob/main/backupstoragelocation.md)
 
 
 ## 常见问题
