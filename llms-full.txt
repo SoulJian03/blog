@@ -2,10 +2,587 @@
 
 > 站点：https://www.souljian.cn
 > 作者：SoulJian
-> 内容：全站 270 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
+> 内容：全站 274 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
 > 引用时请保留每篇的 URL 与作者署名。
 > 使用边界：文中命令仅用于自有环境或已获授权的系统。
 
+
+----
+<!-- article: https://www.souljian.cn/p/ios-reverse-engineering-basics/ -->
+# iOS 逆向：Mach-O、class-dump 与 LLDB
+
+- URL: https://www.souljian.cn/p/ios-reverse-engineering-basics/
+- 分类: 工具类
+- 标签: 移动安全、逆向、安全运维
+- 发布: 2026-12-23 / 更新: 2026-12-23
+- 摘要: iOS 逆向：IPA 与 Mach-O、用 rabin2/otool/nm 与 class-dump 提取类与符号，以及 LLDB 调试的授权边界与评估要点。
+
+
+**只对自有或已获书面授权的 App 与测试设备做静态分析和调试；不绕过他人 App 的签名、调试检测或加密保护，不破解第三方 App，不用于盗版或越权访问。文中命令为方法说明，未在真机或真实 App 上执行。**
+
+**一句话结论**：iOS 逆向从 IPA 与 Mach-O 开始：ObjC/Swift 的符号与运行时信息决定能看到多少；class-dump 只处理 Objective-C 段、列出的架构也老了，现代分析更多用 rabin2/nm/otool 等补足；LLDB 在 iOS 上依赖 task_for_pid 与设备授权，安全评估则落在调试符号、get-task-allow 与二进制保护等可验证的项目上。
+
+依据 OWASP MASTG 的 iOS 逆向技术页（逆向、二进制提取、库提取、调试、符号与 entitlements）、二进制保护与调试符号知识页、class-dump 的 README，以及 LLDB 官方文档核对（2026-12-23）。
+
+## 一、先拆包：IPA、.app 与 Mach-O
+
+iOS 应用以 IPA 分发。MASTG 在「Obtaining and Extracting Apps」中说明：拿到解密的二进制后，把 IPA 解包，主二进制位于主 bundle 目录里，例如 `Payload/Telegram X.app/Telegram X`；拿到加密的 App Store 二进制则属于另一套流程，本文不展开解密。
+
+解包后通常能看到：
+
+- 主可执行文件：`.app` 目录下与 App 同名的 Mach-O 可执行文件（MASTG 称 Mach-O 类型 `MH_EXECUTE`）；
+- 内嵌的框架与动态库：MASTG 的「Extracting Bundled Libraries」指出，App 打包的 framework 二进制常见位置是 `Payload/YourApp.app/Frameworks/`，对应 Mach-O 类型 `MH_DYLIB`；
+- 其它资源：Info.plist、图片、本地化文件等，不属于二进制分析重点。
+
+一个最小的定位片段（仅用于授权包）：
+
+```bash
+unzip app.ipa -d unpacked
+file "unpacked/Payload/App.app/App"
+```
+
+`file` 会给出 Mach-O 及架构信息；看到 `universal binary` 之类的结果说明它包含多个架构（fat Mach-O）。radare2 的分析输出里会以 `xtr.fatmach0` 之类的格式显示，class-dump 的 `--arch` 选项也说明它可以从 universal binary 中选择一个架构。用什么架构、能不能在目标环境运行，是后续判断符号与调用地址时要注意的前提。
+
+## 二、Mach-O 里看什么：架构、依赖、类与符号
+
+MASTG 的「Extracting Information from the Application Binary」用 radare2 给了较完整的示例。进入授权分析环境后，可只读地对二进制做这些查询：
+
+```bash
+r2 App.app/App
+[0x...]> i        # 二进制信息：架构、是否 PIC、是否 stripped、依赖等
+[0x...]> icc      # 类与方法（Objective-C）
+[0x...]> il       # 依赖的共享库
+[0x...]> izz~cstring   # 字符串（MASTG 示例中的命令，输出以版本为准）
+```
+
+在 MASTG 的示例输出里，`i` 会列出格式 `mach064`、是否 `pic`/`stripped`、类与字符串等条目；`icc` 打印出 `@interface` 形式的方法声明，`il` 列出依赖的动态库。对没有符号或经过 strip 的二进制，`icc`/符号表的结果可能很少，需要结合字符串、导入表与运行时枚举。
+
+这里有一个 ObjC 的特性值得记住（MASTG 的「Reverse Engineering iOS Apps」）：Objective-C 的对象方法通过名为 selector 的动态函数指针调用，方法名在运行时解析，因此名字必须保留在最终二进制里，反汇编相对可读；但反汇编器也拿不到方法之间的直接交叉引用，映射成控制流图会更难。Swift 与 C++ 的符号会经过 name mangling，MASTG 的「Demangling Symbols」给了用 `xcrun swift-demangle`、`c++filt` 还原可读名称的做法，例如：
+
+```bash
+xcrun swift-demangle <mangled-symbol>
+```
+
+调试符号是另一条线：MASTG 的「Debugging Information and Debug Symbols」说明编译器会为每个二进制生成类、全局变量、方法和函数名到源码行号的符号；Debug 构建默认包含它们，Release 构建按查 Debug Information Format 决定是二进制还是单独的调试信息文件。MASTG 的「Obtaining Debugging Symbols」给出了 `rabin2 -s`、`objdump --syms` 与 `nm` 的检查方法。
+
+## 三、class-dump：定位与局限
+
+class-dump 是一个老牌的 Objective-C 头文件提取工具。它的 README 写明：
+
+- 它是「a command-line utility for examining the Objective-C segment of Mach-O files」，生成类、分类和协议的声明，与 `otool -ov` 提供的信息相同，只是以普通 Objective-C 声明呈现；
+- 用法为 `class-dump [options] <mach-o-file>`，README 中的版本是 3.5（64 bit）；
+- `--arch` 选项说明可在 universal binary 中选择架构，README 列出的架构是 ppc、ppc64、i386、x86_64。
+
+这三点决定了它的适用边界：
+
+1. **只看 Objective-C 段**。它对纯 Swift 类或 Swift 符号没有承诺（README 从未提到 Swift），把 class-dump 用在以 Swift 为主的现代 App 上，很可能只拿到一部分 Objective-C 桥接层或第三方框架的类信息；
+2. **架构老旧**。README 的 `--arch` 列表没有 arm64；现代 iOS App 的二进制是 arm64（或 arm64e），是否支持取决于二进制与工具版本，使用前务必用 `class-dump --help`/实际运行确认，而不是默认它“一定能用”；
+3. **需要合法来源的二进制**。只对自己的 App 或获得书面授权的 App 使用。
+
+因此实际分析里，class-dump 更适合作为「Objective-C 类声明」的一个补充，而不是唯一工具。可以配合：
+
+- `otool -ov`：class-dump README 明确指出两者信息相同，macOS 自带；
+- radare2 的 `icc`、`rabin2 -s`、`nm`、`objdump --syms`：看类、方法、符号与导入；
+- MASTG 的「Demangling Symbols」给出的 `swift-demangle`：还原 Swift 符号；
+- MASTG 的「Getting Loaded Classes and Methods dynamically」：在授权运行时用 Frida 的 `ObjC.enumerateLoadedClasses()` 枚举已加载类（属于动态分析，不替代静态结构分析）。
+
+如果要从运行时补静态分析的盲区，站内 [Frida hook 入门](https://www.souljian.cn/p/frida-hook-basics/) 给了插桩的基本做法；Android 侧的二进制分析见 [APK 反编译与脱壳](https://www.souljian.cn/p/apk-decompile-unpack-jadx-frida/)；iOS 网络层的抓包与证书固定另见 [iOS 抓包与证书固定评估](https://www.souljian.cn/p/ios-traffic-capture-certificate-pinning-assessment/)。
+
+## 四、entitlements、调试符号与保护机制：评估落点
+
+如果目标是做安全评估，而不是单纯看代码，可以按下面这些「可验证项目」展开：
+
+| 检查项 | 怎么看 | 判断依据（MASTG） |
+| --- | --- | --- |
+| entitlements | `rabin2 -OC <binary>` 或 `ldid -e -A16777228:0 <binary>`（-A 后是 CPU type:subtype 数字对；MASTG 示例中 16777228:0 即 CPU_TYPE_ARM64:CPU_SUBTYPE_ARM64_ALL） | 「Extracting Entitlements from MachO Binaries」给出这两种提取方法，输出是 plist（含 application-identifier、get-task-allow 等） |
+| 是否可调试 | 在 entitlements 中查 `get-task-allow` | MASTG 的「Debuggable Apps」说把它设为 true 即可让 App 可调试，发布前必须关闭 |
+| 调试符号 | `rabin2 -s`、`objdump --syms`、`nm`；并检查所有二进制 | 「Debugging Information and Debug Symbols」要求检查 App 里的主程序、framework、extension 是否残留有意义的调试符号 |
+| 二进制保护 | 看 PIE、ARC、Stack Smashing Protection | 「Binary Protection Mechanisms」指出：PIE 适用于可执行文件（MH_EXECUTE），不适用于库（MH_DYLIB）；ObjC/Swift/混合二进制应有 ARC；纯 Objective-C 应启用栈保护，而纯 Swift 库的栈 canary 检测方法不一定适用 |
+
+这些项目的共同点是：都有 MASTG 的明确描述，输出也都能在静态文件里核对，适合写进评估报告；它们并不等于「一看到就能下结论的漏洞」，需要结合 App 的实际功能（是否包含敏感数据、是否有越权面）判断影响。
+
+## 五、LLDB：原理与授权范围内的用法
+
+MASTG 的「Debugging」先讲了 iOS 调试和常见 Linux 的区别：iOS 的 `ptrace` 是不完整的，LLDB 用它 attach、单步、继续，但不能用它读写内存（相关 `PT_READ_*`/`PT_WRITE_*` 请求缺失）；内存与寄存器的读写要通过 Mach task port（`task_for_pid` 拿到）和 Mach IPC，例如 `thread_get_state`/`thread_set_state` 与 `mach_vm_read`/`mach_vm_write`。Xcode 默认安装的 debugserver 不能 attach 任意进程；要为第三方应用调试，需要给它加上 `task_for_pid-allow` 等 entitlement，MASTG 给出了完整做法。
+
+所以边界很清楚：**只在自己的 App 或获书面授权的 App/测试设备上调试**。本文不复述给 debugserver 加 entitlement 的操作，也不建议对非授权的第三方 App 使用。
+
+在授权范围内，LLDB 的日常命令可以参考 LLVM 的 LLDB 教程/命令文档。下面是教程里出现过的常用形式（以你的 LLDB 版本为准）：
+
+```bash
+lldb /path/to/App.app/App
+(lldb) breakpoint set --name main
+(lldb) run
+(lldb) backtrace
+(lldb) frame variable
+(lldb) thread step-over
+```
+
+对已运行进程做附加的形式（必须在授权范围内，且设备/进程允许）：
+
+```bash
+(lldb) process attach --pid <pid>
+```
+
+真机调试通常要借助设备上的 debugserver 与端口转发（MASTG 的调试页有步骤），需要开发签名、设备信任或越狱环境中的相应调试权限；这类环境下的操作风险与授权要求都更高，评估时应在隔离的测试设备上进行，并把使用的工具、版本与步骤记入报告。
+
+## 六、分析结论怎么写进报告
+
+一份可复核的 iOS 二进制评估，建议按以下顺序记录：
+
+1. **样本信息**：App 名称、版本、IPA 的哈希、架构（arm64/arm64e/是否 fat）、二进制哈希；
+2. **结构**：主二进制与所有 framework/extension、依赖的库；
+3. **符号与可读性**：是否 stripped、调试符号残留、ObjC 类/方法可见度、Swift 符号能否 demangle；
+4. **保护与调试面**：`get-task-allow`、是否 PIE、ARC/栈保护、是否存在可附着的调试入口；
+5. **工具与局限**：用了 class-dump（版本、`--arch` 是否覆盖目标架构）、rabin2/LLDB 版本；哪些结论来自静态、哪些来自授权运行时验证；
+6. **风险与建议**：把「缺少保护」和「对业务的实际影响」分开写，避免仅凭「有类名」就判定为高危。
+
+加固侧的原则与 MASTG 的建议一致：Release 构建确认没有残留调试符号、发布配置下去掉 `get-task-allow`、保留编译器的保护特性；不要在二进制里放硬编码密钥（发现的情况要单独记录）。
+
+## 七、小结
+
+iOS 逆向的核心对象是 Mach-O，而不是某个工具的按钮：**IPA 解包 → 定位主二进制与内嵌库 → 看架构、依赖、符号与类 → 需要时再用 LLDB 在授权设备上验证**。class-dump 在 Objective-C 时代非常好用，但 README 已经显示它只面向 Objective-C 的 Mach-O 段、列出的架构也不含 arm64，把它当唯一工具会低估分析面和误判结论；现代分析用 radare2、nm、objdump、swift-demangle 与授权范围内的 Frida/LLDB 互补。对评估来说，`get-task-allow`、调试符号、PIE/ARC/栈保护这些可验证项比「看起来像不像加固」更值得写进报告。
+
+## 外部核验
+
+- OWASP MASTG · Obtaining and Extracting Apps（IPA 解包与主二进制位置）：[mas.owasp.org](https://mas.owasp.org/MASTG/techniques/ios/MASTG-TECH-0054/)
+- OWASP MASTG · Extracting Information from the Application Binary（radare2 的 i、icc、il、字符串等）：[mas.owasp.org](https://mas.owasp.org/MASTG/techniques/ios/MASTG-TECH-0070/)
+- OWASP MASTG · Extracting Bundled Libraries（Frameworks 目录与静态分析范围）：[mas.owasp.org](https://mas.owasp.org/MASTG/techniques/ios/MASTG-TECH-0082/)
+- OWASP MASTG · Debugging（ptrace 限制、task_for_pid、debugserver 的 entitlement）：[mas.owasp.org](https://mas.owasp.org/MASTG/techniques/ios/MASTG-TECH-0084/)
+- OWASP MASTG · Reverse Engineering iOS Apps（Objective-C selector 名称保留、无直接交叉引用）：[mas.owasp.org](https://mas.owasp.org/MASTG/techniques/ios/MASTG-TECH-0065/)
+- OWASP MASTG · Getting Loaded Classes and Methods dynamically（Frida ObjC.enumerateLoadedClasses）：[mas.owasp.org](https://mas.owasp.org/MASTG/techniques/ios/MASTG-TECH-0094/)
+- OWASP MASTG · Extracting Entitlements from MachO Binaries（rabin2 -OC、ldid -e）：[mas.owasp.org](https://mas.owasp.org/MASTG/techniques/ios/MASTG-TECH-0111/)
+- OWASP MASTG · Obtaining Debugging Symbols（rabin2 -s、objdump --syms、nm）：[mas.owasp.org](https://mas.owasp.org/MASTG/techniques/ios/MASTG-TECH-0113/)
+- OWASP MASTG · Demangling Symbols（swift-demangle、c++filt）：[mas.owasp.org](https://mas.owasp.org/MASTG/techniques/ios/MASTG-TECH-0114/)
+- OWASP MASTG · Binary Protection Mechanisms（MH_EXECUTE/MH_DYLIB、PIE、ARC、栈保护）：[mas.owasp.org](https://mas.owasp.org/MASTG/knowledge/ios/MASVS-CODE/MASTG-KNOW-0061/)
+- OWASP MASTG · Debuggable Apps（get-task-allow）：[mas.owasp.org](https://mas.owasp.org/MASTG/knowledge/ios/MASVS-CODE/MASTG-KNOW-0062/)
+- OWASP MASTG · Debugging Information and Debug Symbols（调试符号与 Release 构建）：[mas.owasp.org](https://mas.owasp.org/MASTG/knowledge/ios/MASVS-CODE/MASTG-KNOW-0063/)
+- class-dump · nygard/class-dump README（用途、OTool 对照、--arch 列表、3.5）：[github.com](https://github.com/nygard/class-dump)
+- LLDB 官方文档 · LLDB Tutorial（breakpoint set、backtrace、process attach 等命令）：[lldb.llvm.org](https://lldb.llvm.org/use/tutorial.html)
+
+
+## 常见问题
+### class-dump 还能用于现代的 iOS App 吗？
+class-dump 的 README 说明它只处理 Mach-O 里的 Objective-C 段，生成类、分类与协议的声明；用法里列出的 --arch 架构是 ppc、ppc64、i386、x86_64，没有 arm64。对现代 arm64、大量使用 Swift 的 App，它很可能给不出完整结果，应先用 rabin2、nm、objdump、otool 或 Frida 的运行时枚举补充；使用前请以手上版本的帮助输出与目标架构核对。
+### Mach-O 和 IPA 是什么关系？
+IPA 解包后是 .app 目录，主二进制位于 Payload/App.app 下的同名可执行文件（MASTG 的解包示例），内嵌 frameworks 与扩展同样是 Mach-O 格式；MASTG 用 MH_EXECUTE 与 MH_DYLIB 区分可执行文件与动态库。分析时先从 IPA 取出 app bundle，再定位主二进制与内嵌库，逐个看架构、符号和依赖。
+### LLDB 在 iOS 上为什么不能像桌面一样随便 attach？
+MASTG 的调试页指出，iOS 的 ptrace 不完整：LLDB 能用它 attach、单步、继续，但读写内存要通过 Mach task port（task_for_pid）与 Mach IPC；Xcode 默认的 debugserver 不能 attach 任意进程，需要 task_for_pid-allow 之类的 entitlement。这些操作只应对自有或已获授权的 App 与测试设备进行，本文不给对第三方 App 加调试权限的步骤。
+### 拿到一个二进制，先看什么能最快判断分析价值？
+先用 radare2 或 rabin2 看架构、是否 PIE、是否 stripped、有没有符号；看依赖库；再看类与方法（icc）或 nm/objdump 的符号，以及字符串。MASTG 的二进制提取页给出了 radare2 的 i、icc、il 等输出示例；如果要评估保护强度，再检查 get-task-allow、调试符号与编译器保护特性。
+
+----
+<!-- article: https://www.souljian.cn/p/usb-device-forensics/ -->
+# USB 设备与外设取证：连接痕迹与序列号
+
+- URL: https://www.souljian.cn/p/usb-device-forensics/
+- 分类: 安全服务
+- 标签: 取证、应急响应、Windows、安全运维
+- 发布: 2026-12-23 / 更新: 2026-12-23
+- 摘要: USB 设备与外设取证：Windows 设备实例 ID、setupapi 日志，Linux 的 lsusb/dmesg/usbmon，以及序列号与时间局限。
+
+
+**只对自有或已获书面授权的终端、磁盘镜像与日志做只读提取；不要插入未获授权的设备，不要清除或篡改系统日志与注册表，不绕过终端管理或设备控制策略。文中命令为方法说明，未在真机上执行。**
+
+**一句话结论**：USB 与外设取证靠多源交叉：设备的 VID/PID、序列号与描述符提供“是什么设备”，Windows 的设备实例 ID、SetupAPI 安装日志与 USB 事件跟踪、Linux 的 lsusb/dmesg/journal/usbmon 提供“什么时候出现过”，但它们通常只能证明设备被识别/安装，不能直接证明文件被复制；序列号可能缺失或被伪造，时间也受日志覆盖范围与系统时钟影响。
+
+依据 Microsoft 的 USB 设备描述符、标准 USB 标识符、设备实例 ID、SetupAPI 文本日志与 USB 事件跟踪文档，Get-PnpDevice/pnputil 文档，以及 Linux 的 lsusb、dmesg、journalctl man 页与内核 usbmon 文档核对（2026-12-23）。
+
+## 一、USB 设备会留下哪些标识
+
+USB 设备连上主机时，主机先读设备描述符。微软的「USB device descriptors」说明：设备描述符包含整个设备的信息，`idVendor` 与 `idProduct` 分别标识厂商与产品，Windows 用它们构造硬件 ID；`bcdDevice` 表示设备定义的修订号，驱动栈会结合 `idVendor`、`idProduct`、`bcdDevice` 生成硬件与兼容 ID；描述符里还有类、子类、协议等字段。
+
+Windows 会为设备生成一组标识（「Standard USB Identifiers」）：
+
+- 单接口设备：`USB\VID_v(4)&PID_d(4)&REV_r(4)`，其中 v 是 USB 委员会分配给厂商的厂商代码，d 是厂商为设备分配的产品代码，r 是修订号；
+- 复合设备（多接口）：每个接口有自己的设备 ID，形如 `USB\VID_v(4)&PID_d(4)&MI_z(2)`，z 是接口号。
+
+这些 ID 说明的是**设备类型/型号**，不是某一台设备。要区分“同一台设备”，还要看序列号与设备实例 ID。
+
+- **序列号**：设备描述符中的 `iSerialNumber` 是字符串描述符的索引；微软文档的示例设备描述符里 `iSerialNumber: 0x00`（没有序列号字符串）。所以不要假设每台 USB 设备都有唯一序列号；
+- **设备实例 ID**：微软的「Device Instance ID」文档说明，PnP 管理器为设备树中的每个设备节点分配一个系统提供的设备实例 ID，它在系统内唯一标识设备，并**跨系统重启保持不变**。
+
+后者很重要：设备实例 ID 可以把“设备描述符里的标识”“安装日志”“系统里的设备项”关联起来，但它本身不记录“插拔了多少次”。
+
+## 二、Windows：设备实例、安装日志与事件跟踪
+
+### 1. 只读枚举当前/已知设备
+
+PowerShell 的 `Get-PnpDevice` 可以只读列出 PnP 设备；按实例 ID 的 USB 前缀筛选即可看到 USB 设备（字段与可用参数以本机帮助为准）：
+
+```powershell
+Get-PnpDevice | Where-Object { $_.InstanceId -like 'USB\*' } |
+  Select-Object Status, Class, FriendlyName, InstanceId | Format-Table -AutoSize
+```
+
+也可以用 `pnputil /enum-devices` 只读枚举设备（微软的 pnputil 命令语法文档说明该工具需以管理员身份打开命令提示符运行）。枚举结果只代表“当前系统里存在的设备节点”，历史设备是否还能列出取决于系统保留情况，不能当成完整历史。
+
+### 2. SetupAPI 设备安装文本日志
+
+微软的「SetupAPI Text Logs」说明：Windows Vista 及以后，SetupAPI 支持设备安装文本日志 `SetupAPI.dev.log` 和应用安装文本日志 `SetupAPI.app.log`；PnP 管理器与 SetupAPI 会把安装设备与驱动的操作写入设备安装日志；这些日志默认位于 `%SystemRoot%\inf`，是 ANSI 纯文本，文档还描述了日志条目的内部格式。
+
+检查时可直接在日志里找 USB 标识：
+
+```powershell
+Select-String -Path "$env:SystemRoot\inf\setupapi.dev.log" -SimpleMatch 'USB\VID_' |
+  Select-Object -First 20
+```
+
+注意这是“安装/驱动配置”日志：它反映设备安装、重新安装、驱动匹配等操作，不记录每一次插拔，也不记录用户是否读写过文件。日志是追加写入的，覆盖的历史范围取决于系统，不要把“没搜到”直接当成“从未发生”。
+
+### 3. USB 事件跟踪（ETW）
+
+微软的「Overview of USB event tracing for Windows」说明：该主题面向客户端驱动开发者，介绍 USB 的跟踪与日志功能、如何安装工具、创建跟踪文件并分析事件，用于开发与调试 USB 设备。ETW（Event Tracing for Windows）是系统提供的通用高速跟踪设施，能动态开启/关闭日志。
+
+因此它适合在授权排障或事件复现时抓取“当时发生了什么”，但**不是默认开启、长期留存的取证日志**；采集前要确认策略与授权，采集后要把跟踪文件与工具版本一并保全。
+
+## 三、Linux：lsusb、内核日志、journal 与 usbmon
+
+Linux 侧的线索分散在内核与用户态工具中：
+
+```bash
+# 列出当前系统中的 USB 总线与设备
+lsusb
+
+# 查看内核环形缓冲区里与 USB 相关的消息（注意时间格式按工具版本）
+dmesg --time-format iso | grep -i usb
+
+# 查询 systemd journal 的内核消息
+journalctl -k --since "2026-12-01" | grep -i usb
+```
+
+- `lsusb` 的 man 页说明它用于显示系统中 USB 总线及连接设备的信息；
+- `dmesg` 的 man 页说明它用于打印或控制内核环形缓冲区（kernel ring buffer），所以能反映设备枚举时的内核消息；
+- `journalctl` 用于查询 systemd journal，`-k` 只看内核消息；
+- usbmon（内核文档 `Documentation/usb/usbmon.rst`）是 USB 流量监控框架，用于在采集时抓取 USB 事务。
+
+限制同样要写清楚：内核环形缓冲区会被后续消息覆盖，重启后是否保留取决于系统配置；journal 是否持久化取决于 journald 配置；usbmon 只能在开启后抓取“当时”的流量，不能回溯。以上都只做读取/采集，不修改目标系统。
+
+## 四、序列号与时间的判读边界
+
+1. **VID/PID 不等于单台设备**。标准标识符文档把 VID 说明为委员会分配给厂商的代码、PID 是厂商分配给设备的代码；它们标识型号/产品，不区分同一型号的两支 U 盘。
+2. **序列号可能缺失或不可信**。序列号字符串由设备描述符给出，微软示例里就有 `iSerialNumber: 0x00` 的设备；即使有序列号，也可能重复或由厂商自定义。把“序列号相同”当作“同一支设备”，或把“序列号不同”当作“不同设备”，都需要谨慎，并与其他字段交叉。
+3. **设备实例 ID 是身份，不是事件计数**。它跨重启保持，同一设备重复插入通常还是同一个实例 ID；用实例 ID 关联日志可以，用它数“插了几次”不行。
+4. **时间来自不同来源**。日志/事件中记录的时间来自系统时钟；内核日志/journal 有自己的时间戳与覆盖范围；镜像或不同主机的时钟偏差、时区都可能让时间对不上。跨主机比对前统一时区与时间格式，并记录偏差。
+5. **复合设备与集线器**。复合设备会为每个接口生成单独的设备节点（文档中的 `MI_z`）；一个物理设备在系统里可能出现多条设备/接口记录，统计时先按物理设备聚合，再判断“多出的一台”是否只是接口或集线器。
+6. **枚举 ≠ 数据传输**。设备被识别、驱动被安装，只能说明它接上过主机。要证明文件被复制，需要文件系统与执行痕迹（例如 [Windows 执行痕迹：Prefetch、Amcache 取证](https://www.souljian.cn/p/windows-execution-artifacts-prefetch-amcache/) 中的 USN、LNK、Prefetch 等）以及用户行为与时间线证据。
+
+## 五、检查与报告步骤
+
+在授权范围内，建议按以下顺序做：
+
+1. **保全**：对目标机做镜像或只读快照；至少复制 `%SystemRoot%\inf\setupapi.dev.log`、相关事件/跟踪文件与设备清单，记录哈希与采集时间。磁盘镜像与时间线方法可参考站内 [磁盘镜像与文件恢复](https://www.souljian.cn/p/disk-imaging-file-recovery/) 与 [时间线分析](https://www.souljian.cn/p/forensic-timeline-analysis/)。
+2. **枚举设备**：用 `Get-PnpDevice` 或 `pnputil /enum-devices` 只读列出 USB 设备与实例 ID，记录当前状态（Present/Unknown）。
+3. **查安装日志**：在 `setupapi.dev.log` 里检索 `USB\VID_`、序列号片段或实例 ID，记录命中行的时间与上下文。
+4. **查系统/内核日志**：Windows 侧在已采集的事件日志中查设备相关记录；Linux 侧导出 `dmesg`、`journalctl -k` 的相关片段（注明导出时间与工具版本）。
+5. **若曾开启 USB 事件跟踪**：把跟踪文件一并分析，说明它只覆盖采集时段。
+6. **关联与限制**：把设备标识、时间、用户与文件活动放到同一条时间线上；在报告里明确哪些结论是“设备出现过/安装过”，哪些需要文件系统等证据才能成立。
+
+报告字段建议：设备标识（VID/PID/修订、序列号、实例 ID）、来源（哪份日志/哪个文件）、时间（时区与时间来源）、采集方式与哈希、以及不确定项。
+
+## 六、常见误判
+
+- **把“识别到 U 盘”写成“拷贝了数据”**：中间还差文件系统、用户操作与时间线证据；
+- **只凭 VID/PID 认定同一设备**：同型号设备共享 VID/PID；
+- **把序列号当唯一可信 ID**：可能缺失、重复或由厂商自定义；
+- **用设备实例 ID 统计插入次数**：它是持久身份，不是事件计数；
+- **把日志当全量历史**：SetupAPI 日志、内核环形缓冲区、journal 的覆盖范围都有限，重启/轮转/清理都会让旧记录消失；
+- **只看盘符**：同一设备在不同时间可能挂到不同盘符或挂载点，盘符不是设备身份。
+
+## 七、小结
+
+USB 与外设取证要回答两个不同的问题：**“这是什么设备”**（描述符、VID/PID、序列号、设备实例 ID）和 **“它何时、以什么方式出现过”**（SetupAPI 安装日志、事件跟踪、内核日志、journal、usbmon）。前者能给出设备身份线索，但序列号可能缺失；后者能给出时间线索，但受日志覆盖范围与系统时钟限制。两者都要用，且都不能单独证明“文件被复制”——那需要文件系统、执行痕迹与时间线来共同支撑。把“证据能说明到哪一步”写清楚，才是合格的取证结论。
+
+## 外部核验
+
+- Microsoft Learn · USB device descriptors（idVendor/idProduct、bcdDevice、硬件 ID、iSerialNumber 示例）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/usb-device-descriptors)
+- Microsoft Learn · Standard USB Identifiers（USB\VID&PID&REV 与复合设备 MI_z）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/standard-usb-identifiers)
+- Microsoft Learn · Device Instance ID（PnP 分配、系统内唯一、跨重启保持）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/device-instance-ids)
+- Microsoft Learn · SetupAPI Text Logs（SetupAPI.dev.log 的位置、内容与内部格式）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/setupapi-text-logs)
+- Microsoft Learn · Overview of USB event tracing for Windows（面向驱动开发者的 USB ETW 跟踪）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/usb-event-tracing-for-windows)
+- Microsoft Learn · Get-PnpDevice（只读列出 PnP 设备）：[learn.microsoft.com](https://learn.microsoft.com/en-us/powershell/module/pnpdevice/get-pnpdevice)
+- Microsoft Learn · pnputil command syntax（/enum-devices 等只读枚举）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows-hardware/drivers/devtest/pnputil-command-syntax)
+- Linux man-pages · lsusb(8)（列出 USB 总线与设备）：[man7.org](https://man7.org/linux/man-pages/man8/lsusb.8.html)
+- Linux man-pages · dmesg(1)（内核环形缓冲区）：[man7.org](https://man7.org/linux/man-pages/man1/dmesg.1.html)
+- Linux man-pages · journalctl(1)（systemd journal 查询）：[man7.org](https://man7.org/linux/man-pages/man1/journalctl.1.html)
+- Linux Kernel Docs · usbmon（USB 流量监控）：[docs.kernel.org](https://docs.kernel.org/usb/usbmon.html)
+
+
+## 常见问题
+### USB 设备的序列号能当作唯一身份吗？
+不能默认。序列号来自设备描述符的字符串描述符（iSerialNumber 字段），由厂商写入；微软的 USB 描述符示例里也能看到 iSerialNumber 为 0x00 的设备，说明并非每台设备都提供序列号。VID/PID 标识的是厂商与产品，不区分同一型号的单台设备；因此序列号可能缺失、重复或被伪造，应结合设备实例 ID、描述符与多源日志判断。
+### 设备实例 ID 出现了，就说明设备插过几次吗？
+不能这样算。微软文档说明设备实例 ID 是 PnP 管理器给每个设备节点分配的系统级标识，跨系统重启保持不变。同一台设备在同一系统上反复插入通常对应同一个实例 ID，它更适合用来关联设备、日志与安装记录，而不是统计插入次数；插入时间要看日志/事件的时间字段并注意时钟与覆盖范围。
+### Windows 上查 USB 连接痕迹看哪里？
+可交叉看三类来源：一是设备与设备实例（例如用 Get-PnpDevice 只读列出，再按 USB 实例前缀筛选）；二是 SetupAPI 的设备安装文本日志（默认在 %SystemRoot%\inf，记录安装设备与驱动的操作）；三是 USB 事件跟踪（ETW，需要专门开启并采集，常用于驱动开发与排障，不是系统默认长期留存的日志）。日志覆盖范围与时间戳都要注明。
+### 查到 U 盘连接过，就能证明文件是它拷走的吗？
+不能。设备被枚举、驱动被安装，只说明系统识别过该设备，不证明有人用它复制了数据。要证明文件传输，还需要文件系统层面的痕迹（如 USN 变更日志、文件时间）、可执行痕迹、用户操作与日志时间线等证据互相印证；单独一条 USB 记录只能作为线索，不能当结论。
+
+----
+<!-- article: https://www.souljian.cn/p/browser-forensics-history-cache-login/ -->
+# 浏览器取证：历史、下载、缓存与登录数据
+
+- URL: https://www.souljian.cn/p/browser-forensics-history-cache-login/
+- 分类: 安全服务
+- 标签: 取证、应急响应、Windows、数据安全
+- 发布: 2026-12-23 / 更新: 2026-12-23
+- 摘要: 浏览器取证：Chrome/Edge/Firefox 的历史、下载、Cookie、缓存与登录数据位置，保全、SQLite 解析与 DPAPI 加密边界。
+
+
+**只对自有或已获书面授权的终端、磁盘镜像与用户 profile 做提取和分析。浏览器数据包含个人隐私、登录凭据与访问历史，应按组织隐私政策、授权范围与证据链要求处理；不要访问他人账号的浏览器数据，不要绕过系统或浏览器的加密、登录保护。文中路径与命令为方法说明，未在真实设备上执行。**
+
+**一句话结论**：浏览器取证的核心不是“找一个文件”，而是找对 profile、整目录保全（含 SQLite 的 WAL/SHM）、按数据库 schema 与字段语义解析，并搞清楚加密边界——Windows 上登录类数据常受 DPAPI 与操作系统用户上下文保护，没有对应用户环境通常无法解密，也不能强行绕过。
+
+依据 Chromium 的 User Data Directory 文档与 OS Crypt 说明、Microsoft Edge 的浏览数据说明、Microsoft DPAPI 文档、SQLite WAL 文档、Microsoft VSS 文档与 Mozilla Firefox 的 Profiles 文档核对（2026-12-23）。
+
+## 一、先明确要取哪些数据
+
+不同浏览器使用的词差不多，但证据价值不同。以 Microsoft Edge 的支持页为例，它在“可以清除的浏览数据”里列出：
+
+- **浏览历史**：每条访问的时间与日期；
+- **下载历史**：曾下载文件的列表（文档提醒：清除列表并不删除已下载的文件）；
+- **Cookie 与站点数据**：网站保存的信息，例如登录状态、偏好等；
+- **缓存的图片和文件**：浏览器保存的页面、图片等副本，用来加速再次访问；
+- **密码**与**表单填充数据**等。
+
+Chromium 的 User Data Directory 文档则说明：user data 目录存放 profile 数据，例如历史、书签、Cookie，以及其它每套安装本地的状态；每个 profile 是 user data 目录下的一个子目录（通常是 `Default`）。
+
+写取证报告时要把这些类别分开：访问历史是“用户在何时访问了何地”的主要来源，下载列表是“下载过什么”的线索，缓存是页面/媒体副本（不等同于用户主动访问），而登录与 Cookie 往往和“是否已登录、会话是否仍有效”的判断有关。不要把缓存的存在直接当作访问证明，也不要把 Cookie 当作密码。
+
+## 二、文件在哪：Chromium 系与 Firefox
+
+### 1. Chromium（Chrome / Chromium）
+
+按 Chromium 的 `user_data_dir` 文档，默认位置随操作系统和发行渠道（Stable/Beta/Dev/Canary/Chromium）不同：
+
+- Windows：`%LOCALAPPDATA%\Google\Chrome\User Data`（分支与版本有不同后缀）；
+- macOS：`~/Library/Application Support/Google/Chrome`；
+- Linux：`~/.config/google-chrome`（其它渠道对应不同目录）。
+
+profile 目录通常是 user data 目录下的 `Default`；运行中的 Chrome 可在 `chrome://version` 的 **Profile Path** 字段看到 profile 的真实路径（user data 目录是它的上一级）。缓存目录在 Windows 与 ChromeOS 上就是 profile 目录；在 macOS、Linux 上可能位于系统缓存目录下的对应路径（文档给出了推导方式与示例）。
+
+从这些事实出发，取证时要先确认三件事：① 目标用户实际使用的浏览器与渠道；② 用的是哪个 profile（可能同时有多个 profile）；③ 缓存目录是否与 profile 分离。不要只查 `Default` 就结束。
+
+### 2. Edge
+
+Microsoft Edge 与 Chromium 同源，同样把浏览数据分成本地、同步设备与云端（其支持页明确说“可查看并清除单台设备、所有已同步设备以及云端的浏览历史”）。但本地 profile 的具体路径与版本、安装渠道有关，务必在授权主机上以实际目录核实，而不是直接套用 Chrome 的路径。
+
+### 3. Firefox
+
+Mozilla 的 Firefox Source Docs「Profiles Service」说明：profile 目录的选择发生在启动时，取决于环境变量、命令行参数与 `profiles.ini` 中的默认值；页面也给出了 Firefox 在 Windows、Linux、macOS 上默认的 profile 与缓存目录位置。取证时先找到目标 profile，再按实际文件进行分析；不同版本的内部文件名可能变化，分析前记录版本并核对实际 profile 目录。
+
+## 三、保全：先复制，再解析
+
+在线的浏览器会锁住或不断写入数据库，直接对原文件查询不仅可能读不全，还会改动证据。建议：
+
+1. **确定范围**：哪个用户、哪个浏览器、哪个 profile、哪个时间范围；
+2. **获取一致副本**：在 Windows 上可以用 VSS 卷影副本获取正在运行系统的快照——微软文档说明 VSS 用于协调备份组件与应用程序，使文件在被占用或不一致时也能形成可用于备份的一致副本；有条件的也可以对磁盘做取证镜像。Linux 上同样优先用只读快照或镜像；
+3. **复制整个 profile 目录**，包括与数据库同名的 `-wal`、`-shm` 文件（如果存在）。SQLite 的 WAL 文档说明：WAL 模式下，提交先追加到单独的 WAL 文件，原始数据库文件可能尚未写入这些更改；读取 WAL 模式数据库还涉及 `-shm`（wal-index 共享内存）文件。少带这两个文件，可能丢失最近的事务；
+4. **校验与记录**：计算关键文件的哈希（如 `sha256sum` 或 `shasum -a 256`），记录采集时间、来源路径、工具版本；
+5. **只对副本操作**：解析、导出都基于副本，原件保持只读；如果必须在授权主机上查看，也优先复制到证物盘再读。
+
+## 四、解析：SQLite 与时间字段
+
+在 Chromium 与 Firefox 的 profile 里，历史、Cookie 等通常由 SQLite 数据库保存；不同版本的库名、表与列会随版本变化，所以最稳妥的方式不是背表名，而是对副本看 schema：
+
+```bash
+# 在副本上操作，不碰原件
+sqlite3 History ".tables"
+sqlite3 History ".schema"
+sqlite3 History "SELECT * FROM <相关表> LIMIT 5;"
+```
+
+多数图形化取证工具能直接解析这些库，但人工核对时仍要看原始 schema：不同浏览器、不同版本的表名与列名会变化；字段里可能包含时间、URL、标题以及引用其它表的 ID 等。对时间字段要特别留意：
+
+- 不同库/版本的时间存储格式可能不同（整数纪元、字符串等）；不能假设都是 Unix 1970 秒；
+- 先确认所用版本或工具的字段说明，再用“同一事件的多源时间”交叉验证；
+- 时区、主机时钟偏差、夏令时都要记录并在报告中说明。
+
+SQLite 的读取还有一个细节：WAL 模式的数据库如果以“只读文件”方式在没有 `-shm` 的目录中打开，可能需要目录或 `-shm` 的可写权限（SQLite 文档对只读 WAL 数据库有说明）。在取证副本上操作时，建议整个目录一起复制，并知道所用解析工具对只读模式的支持情况。
+
+## 五、加密、隐私与权限边界
+
+浏览器并不是把一切都以明文保存的。Chromium 的 OS Crypt 文档说明，这一组件提供把数据绑定到操作系统用户的加密原语（OSCrypt implementations that support cryptographic primitives that allow binding data to the OS user）。以 Windows 为例，微软的 DPAPI 就是提供这类用户绑定保护的接口：其 `CryptProtectData` 文档写明，通常只有与加密时相同登录凭据的用户才能解密，而且加密与解密通常要在同一台电脑上进行（具体例外见文档）。
+
+这意味着：
+
+- **镜像上的用户文件可能无法脱离用户上下文解密**。没有该用户的可登录环境、原机器或相应的恢复材料，很可能只能确认“有加密的登录/凭据数据”，不能读出内容；
+- **不同平台机制不同**。macOS、Linux 上的保护依赖各自系统的密钥环与权限模型，不能把 Windows 的规则套过去；Firefox、Chrome 也各有实现与版本差异；
+- **授权与合规优先**。只有授权范围内的数据才可提取；解密操作应遵循组织流程（例如由用户本人或管理员在合规条件下协助），不要尝试绕过系统加密或使用他人凭据；
+- **报告要脱敏**。不在报告中直接贴出密码、Cookie 值或完整历史；只写必要字段（如数量、时间范围、是否加密、证据位置），其余放受限附件。
+
+## 六、常见误判与报告要点
+
+- **清除 ≠ 没发生**：Microsoft Edge 支持页本身就说明用户可清除浏览数据；没查到历史可能是被清过、在别的浏览器/profile、或开启了同步而本地只有一部分。
+- **本地 ≠ 全部**：Edge 文档提到历史可能存在于设备、已同步设备和云端；本机之外的数据不在同一授权范围内，不能擅自获取。
+- **下载列表 ≠ 文件还在**：如前面所说，清除下载历史不删文件；反过来，有列表但文件可能已被移动、删除或改名。
+- **缓存 ≠ 访问**：缓存是页面/媒体副本，与“用户主动访问”的证据价值不同，报告里要分别写。
+- **profile 可能不止一个**：Chromium 文档说每个 profile 是 user data 目录下的子目录，常见的是 `Default`，但不能假设只有它。
+
+报告建议固定写清：取的哪台设备、哪个用户、哪个浏览器与 profile、数据来源路径、采集方式（VSS/镜像/复制）、工具与版本、时间范围、哪些数据加密/未能读取、以及结论的置信度。
+
+浏览器数据很少单独成为完整证据：把它与 [Windows 执行痕迹：Prefetch、Amcache 取证](https://www.souljian.cn/p/windows-execution-artifacts-prefetch-amcache/)、[Windows 事件日志取证](https://www.souljian.cn/p/windows-event-log-forensics-login-process-service/) 放在同一条时间线上（方法见 [时间线分析](https://www.souljian.cn/p/forensic-timeline-analysis/)），才能解释“谁在什么时候做了什么”。
+
+## 七、小结
+
+浏览器取证可以概括为四步：**找对位置（user data → profile → 数据库/缓存）→ 整目录保全（含 WAL/SHM，优先快照/镜像）→ 按 schema 解析并与其它证据交叉 → 把加密与未读取的部分如实写进限制**。历史与下载列表回答“访问/下载过什么”，Cookie 与登录数据回答“会话/凭据状态”，但 Windows 上的 DPAPI 与 OS Crypt 会把敏感数据绑定到操作系统用户，脱离用户上下文往往无法解密。把这些边界写清楚，比“把库打开看到几条记录”更重要。
+
+## 外部核验
+
+- Chromium · User Data Directory（profile 数据类别、各平台默认位置、chrome://version、缓存目录）：[github.com](https://github.com/chromium/chromium/blob/main/docs/user_data_dir.md)
+- Chromium · OS Crypt README（把数据绑定到 OS 用户的加密原语）：[github.com](https://github.com/chromium/chromium/blob/main/components/os_crypt/README.md)
+- Microsoft Support · View and delete browser history in Microsoft Edge（浏览数据类别、下载历史与文件、同步与云端）：[support.microsoft.com](https://support.microsoft.com/en-us/microsoft-edge/view-and-delete-browser-history-in-microsoft-edge-00cf7943-a9e1-975a-a33d-ac10ce454ca4)
+- Microsoft Learn · CryptProtectData function（DPAPI：同一登录凭据与通常同一台电脑才能解密）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)
+- SQLite · Write-Ahead Logging（WAL 文件、共享内存索引、提交与读取）：[sqlite.org](https://www.sqlite.org/wal.html)
+- Microsoft Learn · Volume Shadow Copy Service (VSS)（正在运行系统上的备份与一致快照）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows-server/storage/file-server/volume-shadow-copy-service)
+- Firefox Source Docs · Profiles Service（profile 目录选择、profiles.ini 与默认目录）：[firefox-source-docs.mozilla.org](https://firefox-source-docs.mozilla.org/toolkit/profile/index.html)
+
+
+## 常见问题
+### 为什么复制了浏览器的 History 文件，解析出来却不完整？
+常见原因是只复制了主数据库，没有把同目录的附属文件一起带走。Chromium 的 profile 与 SQLite 数据库在 WAL 模式下运行时，已提交的更改可能还在单独的 WAL 文件里，SQLite 文档也说明共享内存索引文件（-shm）与 WAL 的配合。保全时应复制整个 profile 目录（含与数据库同名的 -wal、-shm 文件），在副本上解析，而不是只拷一个 .db。
+### 为什么拿到镜像后还是解不开登录数据？
+Windows 的 DPAPI（CryptProtectData）文档写明：通常只有与加密时相同登录凭据的用户才能解密，而且加密和解密通常要在同一台电脑上进行；Chromium 的 OSCrypt 也明确说是把数据绑定到操作系统用户。只拿到磁盘镜像、没有对应用户的登录上下文，很可能解不开。遇到这种情况应记录为受限项，必要时在授权与合规前提下由用户或管理员配合，不要尝试绕过系统保护。
+### 浏览器里没有访问记录，能不能说明用户没访问过？
+不能。历史记录可以被人为清除，同一台电脑可能有多个浏览器、多个 profile，Edge 文档也说明浏览历史可能同时存在设备、已同步设备与云端；只查一个本地文件就下结论，容易把“没查到”说成“没发生”。应说明检查了哪些浏览器、哪些 profile、时间范围与同步状态，并与其他证据交叉。
+### 下载记录里的文件都还能找到吗？
+不一定。Microsoft Edge 的说明指出，清除下载历史只会删除那份下载列表，并不会删除已下载的文件——反过来说，列表在也不代表文件还在原处。取证时要把下载记录与文件系统、USN/文件时间等结合起来，分别说明“曾经下载过什么”和“文件目前是否还在、在哪里”。
+
+----
+<!-- article: https://www.souljian.cn/p/threat-modeling-stride-sdl/ -->
+# 威胁建模：STRIDE 与 SDL 落地
+
+- URL: https://www.souljian.cn/p/threat-modeling-stride-sdl/
+- 分类: 安全服务
+- 标签: 安全建设、渗透测试、合规
+- 发布: 2026-12-23 / 更新: 2026-12-23
+- 摘要: 威胁建模落地：STRIDE 六类、数据流图、威胁清单与缓解验证，以及如何接进 SDL 与现有安全评估流程。
+
+
+**仅用于自有或已获书面授权的系统与项目。威胁模型会包含架构、内部资产与薄弱点信息，应按组织敏感信息管理，不在未授权场合披露；本文给方法与模板，不含真实客户架构或未公开漏洞。**
+
+**一句话结论**：威胁建模不是一次性问卷：用数据流图标出外部实体、进程、数据存储、数据流与信任边界，按 STRIDE 六类逐项找威胁并排序，为每条威胁给出“缓解/消除/转移/接受”的响应和验证方式，再按 SDL 的做法画设计→找威胁→计划缓解→验证，接进需求与设计评审并持续更新。
+
+依据 Microsoft 的 STRIDE 威胁分类与威胁建模工具文档（含 SDL 四步）、OWASP 的 Threat Modeling Cheat Sheet（四步流程、DFD 要素、响应与验证）、Threat Modeling Manifesto 的四个问题核对（2026-12-23）。
+
+## 一、威胁建模的产出是什么
+
+Threat Modeling Manifesto 对威胁建模的定义是：分析系统表示以突出安全与隐私关切；并把它概括成四个问题：
+
+1. **What are we working on?** 我们在做什么；
+2. **What can go wrong?** 可能出什么问题；
+3. **What are we going to do about it?** 打算怎么应对；
+4. **Did we do a good enough job?** 做得够不够好。
+
+OWASP 的 Threat Modeling Cheat Sheet 进一步把过程拆成四步：系统建模（System Modeling）、威胁识别与排序、缓解（响应）、评审与验证；并强调它应尽早做（设计阶段）、随系统持续维护，而不是一次性活动。Microsoft 的威胁建模工具文档则把 SDL（Security Development Lifecycle）里的做法概括为四步：**画设计、找威胁、计划缓解、验证缓解**。
+
+所以威胁建模的产出不只是“一张图”，而是一份可跟踪的安全设计记录，至少包含：
+
+- 数据流图或等价模型（含信任边界、数据流、数据存储、进程、外部实体）；
+- 威胁清单（哪一类威胁、影响哪个组件/数据流/边界、可能性和影响的评估）；
+- 每条威胁的响应（缓解、消除、转移或接受）与对应安全要求；
+- 验证方式（怎么测、谁负责、截止时间）以及残余风险记录。
+
+## 二、画数据流图：先回答“我们在做什么”
+
+OWASP 的指南认为，数据流图（DFD）可以说是最常见的系统建模方法：它把系统、数据流以及与外部实体的交互画出来，并强调图里要清楚呈现**信任边界、数据流、数据存储、进程、外部实体**——这些往往就是潜在攻击点。复杂系统用一张高层总览加若干组件细化图，并把图保存在团队能更新的地方。
+
+落地时可以按这个顺序：
+
+1. **列出外部实体**：用户/浏览器、第三方服务、合作方系统、运维人员；
+2. **列出进程与数据存储**：Web/API 服务、队列、数据库、对象存储、缓存、日志系统；
+3. **画数据流与标注**：谁向谁发数据、用什么协议、是否认证、是否加密；
+4. **标信任边界**：互联网到边缘、边缘到内网、应用区到数据区、组织到第三方的跨界处；
+5. **检查覆盖**：是否漏了运维/后台入口、定时任务、外部依赖与云上托管服务。
+
+一个最小示例（比“画得漂亮”更重要的是“画得对”）：
+
+- 外部实体：用户浏览器
+- 进程：Web/API 服务（登录、文件上传）
+- 数据存储：用户数据库、对象存储
+- 数据源/外部实体：身份存储与外部 IdP（OIDC/SSO）
+- 信任边界：互联网 ↔ 应用区；应用区 ↔ 数据区；组织 ↔ 外部身份提供方；应用区 ↔ 第三方/第三方云服务
+- 数据流：浏览器→应用（HTTPS，携带登录与会话令牌）、应用→数据库（查询）、应用→对象存储（文件上传）、应用→外部 IdP（联合登录）
+
+如果系统是云原生或混合架构，OWASP 提醒要额外考虑责任共担模型、托管服务/API、多租户与身份联邦、动态基础设施（IaC、serverless、容器）等；DFD 里应标出 IAM 角色、托管服务与存储桶等云组件。
+
+## 三、用 STRIDE 逐类找威胁
+
+STRIDE 是 Microsoft 归纳的六类威胁助记词。Microsoft 的 Threat Modeling Tool 文档给出定义，OWASP 的表把它与“被违反的安全属性”对应起来：
+
+| 类别 | Microsoft/OWASP 的定义（摘要） | 违反的属性 | DFD 上重点关注的提问（经验） |
+| --- | --- | --- | --- |
+| Spoofing（伪造） | 非法获取并使用他人的认证信息，如用户名/密码或令牌 | 身份认证 | 这条数据流两端如何认证？有没有可伪造的令牌/签名？ |
+| Tampering（篡改） | 恶意修改数据，包括持久数据与传输中的数据 | 完整性 | 传输有没有完整性保护？输入会不会改变数据库/配置？ |
+| Repudiation（抵赖） | 用户否认执行过某操作，而系统无法证明；反抵赖就是能证明 | 问责/审计 | 关键操作有没有不可抵赖的日志？日志谁能改？ |
+| Information Disclosure（信息泄露） | 未授权读取数据（文件中或传输中的数据） | 保密性 | 数据是否加密、最小化？错误信息/接口会不会泄露？ |
+| Denial of Service（拒绝服务） | 让合法用户无法使用服务 | 可用性 | 有没有资源耗尽、限流、队列堆积的风险？ |
+| Elevation of Privilege（权限提升） | 无权限用户获得权限，足以破坏系统 | 授权 | 普通用户能否改角色/令牌？跨信任边界时授权在哪检查？ |
+
+用法是把它当“提示词”而不是结论：对 DFD 的每个组件、数据流和信任边界逐项过六类问题，记录“威胁描述 + 影响的元素 + 可能的后果”，再和团队一起头脑风暴补充。OWASP 也提到，同一张模型可以针对业务逻辑、隐私等再用其它方法补充（如攻击树、LINDDUN 等）。笔者的建议是：不要把多种方法都堆上去显得完整——要说明为什么用它以及它不覆盖什么。
+
+以一个登录接口为例，六类提问大致会得到：凭据填充/令牌盗用（Spoofing）、篡改角色参数（Tampering）、缺少登录审计（Repudiation）、用户枚举或错误信息泄露（Information Disclosure）、被大量失败登录拖垮（DoS）、篡改 JWT 里的角色（EoP）。这时再把它们对应到具体的组件/数据流，才能决定缓解措施。
+
+## 四、排序与响应：从威胁清单到安全要求
+
+OWASP 指出，威胁排序理论上应基于**可能性 × 影响**；但这两者往往难以精确估算，而且排序经常忽略修复成本，有人主张把它也纳入优先级。实操建议：
+
+- 先按可能性和影响各分高/中/低，把“高可能 × 高影响”的排在最前；
+- 同时标注修复成本、负责人和截止时间，避免只堆高分项却落不了地；
+- 对每条威胁选定响应类型（OWASP 引用 Adam Shostack 的分类）：
+  - **Mitigate（缓解）**：采取措施降低威胁发生的可能性或影响；
+  - **Eliminate（消除）**：直接移除导致威胁的功能或组件；
+  - **Transfer（转移）**：把责任转移给其它方（注意转移不会自动降低风险，要记录剩余风险由谁承担）；
+  - **Accept（接受）**：都不做，基于业务约束接受，并写明理由与批准人；
+- 把达成一致的缓解转成**可执行的安全要求**，记录如何实现、为什么接受剩余风险；OWASP 还提到 NIST SP 800-218 的 PW.1.2 也要求保持这些决策与系统变化同步。
+
+## 五、接到 SDL 与现有安全评估流程
+
+Microsoft 的威胁建模工具页面说明：威胁建模帮助团队理解系统如何工作、识别可能出什么问题、在修复成本变高之前处理风险；SDL 的做法是画设计、识别威胁、计划并验证缓解。页面还介绍了两种 Microsoft 工具：SecureDesignStudio（浏览器端的开源工作台，结合数据流图、场景与安全/隐私评审）与 Threat Modeling Tool（Windows 桌面应用，基于 STRIDE 的威胁模板）。
+
+把它接进流程的办法：
+
+1. **需求/设计评审入口**：在 RFC、设计文档或 PRD 里要求附 DFD 与威胁表（哪怕只有一页）；没有它不进入开发排期；
+2. **架构或边界变化就复评**：新增外部依赖、改变信任边界、换数据存储、上云/换托管服务时更新模型；
+3. **测试用威胁模型选点**：渗透测试/红队按威胁模型里的高风险项设计用例与验证顺序；测试结果回填威胁表，形成闭环（相关流程见站内 [一次完整授权渗透测试流程](https://www.souljian.cn/p/authorized-pentest-workflow/)）；
+4. **和漏洞管理/报告打通**：威胁模型中的缓解项可转成扫描/配置检查与漏洞管理条目（见 [漏洞管理闭环](https://www.souljian.cn/p/vulnerability-management-loop-scan-to-sla-retest/)），测试结论进报告（见 [红队报告怎么写](https://www.souljian.cn/p/red-team-report-writing-finding-to-remediation/)）；
+5. **角色与节奏**：由一位主持人（架构师/安全工程师）组织开发、运维、产品一起过；评审后留下带版本的图和威胁表，指定负责人。
+
+## 六、评审与验证：做得够不够好
+
+OWASP 对“评审与验证”列出要检查的问题，很值得当作开会的议程：
+
+- DFD（或等价模型）是否准确反映了系统？
+- 所有威胁是否都被识别？
+- 每条威胁是否都有约定的响应策略？
+- 对需要缓解的威胁，缓解策略是否能把风险降到可接受水平？
+- 威胁模型是否正式记录？文档是否只给到需要知道的人？
+- 约定的缓解是否可以测试？成功或失败是否可以度量？
+
+落地时让每条缓解都带“验证方法”（例如单元测试、集成测试、配置检查、扫描规则、渗透用例）、负责人与到期日；评审结论写“已处理/已接受/需跟进”，并记录残余风险。最后，威胁模型要像代码一样有版本、有更新记录。
+
+## 七、小结
+
+威胁建模可以用一句话记住：**画清系统、用 STRIDE 找威胁、给每条威胁定响应并验证、把模型放进 SDL 与评估流程持续更新**。图不要求漂亮，但必须准确标出外部实体、进程、数据存储、数据流与信任边界；威胁清单不要求很长，但每条都要能对应到具体元素、具体响应与可执行的验证方式。做到了这三件事，威胁建模才会从“交差文档”变成能指导测试和修复的工程实践。
+
+## 外部核验
+
+- Microsoft Learn · Microsoft Threat Modeling Tool threats（STRIDE 六类定义与提问方式）：[learn.microsoft.com](https://learn.microsoft.com/en-us/azure/security/develop/threat-modeling-tool-threats)
+- Microsoft Learn · Microsoft threat modeling tools（SDL 的四步做法与 SecureDesignStudio/Threat Modeling Tool）：[learn.microsoft.com](https://learn.microsoft.com/en-us/azure/security/develop/threat-modeling-tool)
+- OWASP Cheat Sheet Series · Threat Modeling（四步流程、DFD 要素、STRIDE 与响应类型、评审问题）：[cheatsheetseries.owasp.org](https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html)
+- Threat Modeling Manifesto（四个核心问题与价值观）：[threatmodelingmanifesto.org](https://www.threatmodelingmanifesto.org/)
+- OWASP Foundation · OWASP Threat Modeling Project（方法与实践资料入口）：[owasp.org](https://owasp.org/www-project-threat-modeling/)
+
+
+## 常见问题
+### 威胁建模一定要用 STRIDE 吗？
+不一定。OWASP 的威胁建模指南以 STRIDE 为例，但也说明可以用其它方法或组合使用；Threat Modeling Manifesto 更强调方法无关的四个问题：正在做什么、可能出什么问题、打算怎么应对、做得够不够好。STRIDE 的价值是给团队一套共同语言和检查清单，适合用在技术设计评审里；具体选什么方法，看团队熟悉度与系统类型。
+### 画完数据流图还要做什么？
+数据流图只是第一步。OWASP 把威胁建模分为四步：应用分解、威胁识别与排序、响应/缓解、评审与验证。Microsoft 对 SDL 的做法也概括为画设计、找威胁、计划缓解、验证四步。画完图要逐元素过威胁、为每条威胁定响应并转成可测试的安全要求，最后请相关方评审并留下记录，否则图就只是一张图。
+### 威胁清单里的风险怎么排序？
+OWASP 指出排序理论上应基于威胁的可能性与影响，但也提醒这两者都不好估算，而且排序常常忽略修复成本。务实做法是先把高可能、高影响的威胁排前面，同时标注修复成本、负责人和截止时间；接受风险的决定要写明理由与批准人，并像其它缓解一样定期复看。
+### 威胁建模如何和渗透测试或现有安全评估接起来？
+把威胁模型里的每一条威胁变成可验证的测试用例与缓解检查项，渗透测试/红队按威胁模型确定范围与优先级，测试结果再回填威胁表；SDL 侧则在需求和设计评审时就要求提交数据流图与威胁表，架构或信任边界变化时重新评审。这样威胁建模不是一次性的文档，而是安全评估的输入与回归依据。
 
 ----
 <!-- article: https://www.souljian.cn/p/ad-trust-forest-cross-domain/ -->
