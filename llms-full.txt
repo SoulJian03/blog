@@ -2,10 +2,626 @@
 
 > 站点：https://www.souljian.cn
 > 作者：SoulJian
-> 内容：全站 290 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
+> 内容：全站 294 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
 > 引用时请保留每篇的 URL 与作者署名。
 > 使用边界：文中命令仅用于自有环境或已获授权的系统。
 
+
+----
+<!-- article: https://www.souljian.cn/p/azure-ad-entraid-attack-surface/ -->
+# Entra ID 攻击面：租户、应用与条件访问
+
+- URL: https://www.souljian.cn/p/azure-ad-entraid-attack-surface/
+- 分类: 安全服务
+- 标签: 云安全、账号安全、安全运维、安全建设
+- 发布: 2026-12-24 / 更新: 2026-12-24
+- 摘要: Azure AD / Entra ID 攻击面评估：租户与用户枚举、应用与权限同意、条件访问、PIM、混合身份和检测清单。
+
+
+**只对自有或已获书面授权的 Entra ID 租户、应用与相关环境做只读评估；不要对第三方租户、账号或应用做未授权枚举、密码猜解或凭据获取。本文中的命令与检查项只用于授权审计，不提供窃取令牌、绕过条件访问或修改他人配置的步骤。本文依据 Microsoft Learn 与 MITRE ATT&CK 等公开资料核对（2026-12-23），未在真实租户上执行验证。**
+
+**一句话结论**：Entra ID 的攻击面不在“一个入口”，而在四条信任链的叠加——租户与用户发现、应用注册/服务主体与权限同意、条件访问与 PIM 的角色控制、以及 Entra Connect/AD FS 的混合身份；评估要围绕“谁能拿到什么令牌、哪些授权超出业务需要、哪些控制对谁不生效”，并以登录/审计日志、应用清单和角色分配作为证据。
+
+## 一、租户与身份边界
+
+Microsoft Entra ID 的 **tenant** 是组织身份边界：对象（用户、组、应用、服务主体、角色分配）都在租户内，跨租户访问由 B2B 协作、多租户应用和应用权限决定。要区分三种常见对象：
+
+- **application object（应用注册）**：应用的全局定义，包含重定向 URI、凭据、权限请求、所有者等；同一种应用的标识可以出现在多个租户；
+- **service principal（服务主体）**：应用在某租户中的“本地实例”，承载该租户内的权限授予、角色分配和登录记录；应用被同意后会创建或关联服务主体；
+- **workload identity / 服务主体**：无交互用户的自动化身份，如应用凭据、托管标识和服务主体登录；它们的访问往往被条件访问的“用户”策略漏掉。
+
+Microsoft 文档说明，用户同意或管理员同意会把应用和所需权限授予租户，服务主体是租户内的本地表示。评估时不要只数“Applications”，还要把服务主体、角色分配、所有者、凭据和 OAuth 同意一起看。
+
+## 二、租户与用户枚举：哪些是公开面，哪些要权限
+
+登录发现/OIDC 元数据会暴露租户端点、签发者等公开信息，可用于授权范围内的资产测绘；这不是漏洞，但不能借此批量探测他人租户。读取用户、组、应用等目录对象需要 Microsoft Graph 权限（如 `User.Read.All`、`Application.Read.All`），许多租户范围需要管理员同意，不是匿名可读。登录日志（sign-in logs）包含交互式、非交互式、服务主体和托管标识登录，可用来观察异常登录与枚举尝试；对密码重置/登录错误差异做账号枚举验证，应只在自有测试租户进行。
+
+## 三、应用注册与服务主体：高价值资产
+
+应用是企业身份里最容易被忽视的部分，因为它可以**不用用户登录**就访问数据。只读盘点至少覆盖：
+
+| 检查点 | 为什么重要 | 只读方式（示例） |
+| --- | --- | --- |
+| 应用所有者与管理员 | 应用所有者可以改重定向 URI、凭据和权限请求 | 门户 Applications 页；`Get-MgApplication -All -ExpandProperty Owners` 看 Owners |
+| 重定向 URI 与平台 | 过宽/通配/HTTP 回调可能导致令牌或授权码被截获 | 查 RedirectUris；对照 Microsoft 安全最佳实践 |
+| 凭据（secret/证书） | 客户端凭据可用于应用身份访问；泄露等价于服务主体权限 | 看密码/证书的到期时间、创建者与最近使用；微软建议优先托管标识 |
+| 应用权限与同意 | 高权限 delegated/application permission 可读租户数据 | 查权限授予、管理员同意与用户同意策略 |
+| 服务主体角色 | 服务主体可能被加到特权目录角色 | 查 role assignments 与 PIM 状态 |
+| 多租户与 B2B | 多租户应用可能接受外部租户用户或数据 | 查 SignInAudience、redirect URI、租户限制 |
+| 所有者与权限分离 | 同一批人既能改应用又能同意权限，会削弱审批 | 对照管理员角色与业务所有者 |
+
+示例命令（用有相应只读权限的账号，在授权租户执行）：
+
+```powershell
+Connect-MgGraph -Scopes "Application.Read.All","Policy.Read.All","AuditLog.Read.All"
+Get-MgApplication -All | Select-Object DisplayName, AppId, SignInAudience, CreatedDateTime
+Get-MgServicePrincipal -All | Select-Object DisplayName, AppId, ServicePrincipalType, AccountEnabled
+Get-MgIdentityConditionalAccessPolicy | Select-Object DisplayName, State
+```
+
+Microsoft 的应用注册安全最佳实践建议：优先使用托管标识；处理好证书/密钥生命周期（不要把长期 secret 随意发给开发者）；重定向 URI 保持最少、使用 HTTPS、不要通配符或 HTTP；考虑多租户应用的可信范围；明确应用所有权与变更流程。具体参数、权限与租户限制以文档为准。
+
+## 四、权限与同意：OAuth 权限提升在哪里
+
+OAuth 风险的核心是“谁同意了什么权限”。两种权限：
+
+- **delegated permission**：应用代表已登录用户访问，用户本身也要有相应权限；客户端同时需要用户授权与自身的委托权限。
+- **application permission**：应用以自身身份访问，不需要用户登录；通常需要管理员或被调用 API 服务主体的所有者同意。高权限应用权限可以访问整个租户的数据。
+
+因此评估应关注：
+
+1. **用户同意设置**：是否允许用户同意第三方应用？哪些权限可由用户同意、哪些必须管理员同意？低风险用户的同意是否会把应用权限扩大到隐藏的租户范围？
+2. **管理同意与审批**：谁可以授予管理员同意？是否有应用治理/审批流程？新应用、权限请求和所有者变更是否有人复核？
+3. **权限范围与用途**：是否存在未使用的高危 delegated/application permission？API 权限是否与业务最小化一致？权限请求是否随应用升级而变化？
+4. **重定向 URI 与凭据**：重定向 URI 的错误配置和泄露的 secret/证书能把授权码或令牌送到不该去的地方；结合应用最佳实践检查。
+5. **同意后的留痕**：谁在何时同意了什么权限，服务主体何时创建、谁改了权限或凭据，都应能在审计日志和登录日志中回查。
+
+第三方 OAuth 应用同意治理的完整方法见站内 [第三方 OAuth 应用授权治理：盘点、收紧与撤销](https://www.souljian.cn/p/third-party-oauth-app-consent-governance/)；本文只把同意作为 Entra 身份攻击面的一层，不重复治理全文。
+
+## 五、条件访问与 PIM：控制面是否真的生效
+
+**条件访问（Conditional Access）** 由信号（用户/组、应用、位置、设备、客户端、风险）、决策与授予控制组成。评估看：策略是否覆盖全部用户/应用/外部与管理员；排除项是否过宽；MFA、认证强度、合规设备等控制是否足够；策略是 On、Off 还是 report-only（只记录不执行）；许可证是否覆盖（风险策略通常需 P2）。变更前可用 What If 预估，变更后用登录日志验证，别把“策略存在”当成“策略生效”。
+
+**PIM** 把管理员权限变成 eligible/active 分配，常结合审批、MFA、理由与时间窗。评估看长期 active 的全局管理员、eligible 分配的审批/MFA、服务主体与组/应用角色（PIM for groups 与 app roles，其中 app roles 为 preview）是否纳入、离职与外部用户是否清理。PIM 降低长期持有权限的风险，但不替代最小权限与日志。
+
+## 六、混合身份：Entra Connect、AD FS 与本地信任
+
+如果组织使用 Microsoft Entra Connect（或 Entra Cloud Sync）同步本地 AD，混合身份会带来额外的信任链：
+
+- **同步服务器**：Entra Connect 是本地运行的高价值服务器；其同步服务账号、数据库、配置与管理员权限应重点保护。评估时记录同步服务器、版本、同步范围（OU/域/属性）、是否启用密码哈希同步、传递身份验证（PTA）或联合身份。
+- **AD FS**：联合身份依赖 AD FS 服务与令牌签名证书；令牌签名密钥、证书、联合服务配置与相关服务器是高价值目标。检查证书轮换/备份、服务器补丁与管理员权限。
+- **本地特权关联**：能控制本地目录或同步服务器的人可能修改云对象与同步规则；云管理员角色与本地管理员角色之间是否存在不合理的映射，应单独审视。
+- **日志联动**：Entra Connect 同步变更、AD FS 登录与 Entra 登录日志要一起看；同步错误、可疑的属性/对象变更、异常令牌签发都应对应到变更单。
+
+
+
+本地 AD 信任与跨域关系可对照站内 [AD 信任与跨域：域信任、林信任与外键](https://www.souljian.cn/p/ad-trust-forest-cross-domain/)；重点不是记术语，而是确认同步/联合组件与本地特权是否受控。
+
+## 七、日志与检测：从事件到证据
+
+只读评估和日常检测至少使用三类日志：
+
+- **Sign-in logs**：交互式/非交互式用户、服务主体、托管标识登录；看谁（who）、用什么客户端（how）、访问哪个资源（what），结合 IP、位置、MFA、失败原因与风险检测。
+- **Audit logs**：用户、组、应用、服务主体、角色与策略的变更；例如新增应用凭据/重定向 URI、服务主体创建、权限授予、角色分配变化、管理员同意。
+- **诊断与导出**：把 Entra 登录/审计日志通过诊断设置送到 Azure Monitor Log Analytics、事件中心或存储，以便超过门户保留期限后查询与关联；Activity Log 对 Azure 管理面操作也有单独的 90 天保留和导出方式。
+
+检测线索（按授权范围查询，别用单条信号定性）：
+
+1. 非管理员账号同意高权限应用，或新应用在短时间内请求多个租户级权限；
+2. 为已有应用新增 secret/证书、修改重定向 URI、添加所有者或提高权限；
+3. 服务主体登录来自新位置/新 IP、非典型客户端或与业务时间不符；
+4. 管理员角色突然 active、PIM 激活频繁或没有审批记录；
+5. 条件访问策略被删除/禁用、排除项被扩大，或 report-only 长期未转正；
+6. 同步服务器、AD FS 或 Entra Connect 配置/证书/连接器变更。
+
+## 八、授权评估清单
+
+1. **资产与权限**：租户域名/ID、管理员角色、应用与服务主体、所有者、重定向 URI、凭据与同意记录；优先看高权限与长期未轮换凭据。
+2. **策略与混合**：条件访问覆盖/排除/状态、PIM 激活规则、用户同意设置；Entra Connect/Cloud Sync、AD FS、同步范围、证书与本地管理员到云角色的路径。
+3. **日志与证据**：登录、审计与诊断设置是否开启及导出去向；保存只读查询范围、时间、账号与结果；不导出不必要的个人数据，不用第三方租户做测试。
+
+## 九、小结
+
+Entra ID 攻击面可归纳为“租户发现 + 应用权限 + 策略缺口 + 混合信任”：查清公开面与 Graph 权限边界；看应用所有者、凭据、重定向与权限同意；验证条件访问/PIM 的覆盖与生效状态；保护 Entra Connect/AD FS 与本地特权。用登录、审计日志与诊断导出把行为串成证据，比记某个“攻击工具”更能发现真实风险。
+
+## 外部核验
+
+- Microsoft Learn · Apps & service principals in Microsoft Entra ID（application object 与 service principal 的关系）：[learn.microsoft.com](https://learn.microsoft.com/en-us/entra/identity-platform/app-objects-and-service-principals)
+- Microsoft Learn · Permissions and consent overview（delegated/application permission、用户同意与管理员同意）：[learn.microsoft.com](https://learn.microsoft.com/en-us/entra/identity-platform/permissions-consent-overview)
+- Microsoft Learn · Security best practices for app registration（托管标识、凭据、重定向 URI、所有权等）：[learn.microsoft.com](https://learn.microsoft.com/en-us/entra/identity-platform/security-best-practices-for-app-registration)
+- Microsoft Learn · Microsoft Entra Conditional Access overview（信号、授予控制、报告与许可证）：[learn.microsoft.com](https://learn.microsoft.com/en-us/entra/identity/conditional-access/overview)
+- Microsoft Learn · Conditional Access report-only mode：[learn.microsoft.com](https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-conditional-access-report-only)
+- Microsoft Learn · What is Conditional Access What If tool：[learn.microsoft.com](https://learn.microsoft.com/en-us/entra/identity/conditional-access/what-if-tool)
+- Microsoft Learn · What is Privileged Identity Management（eligible/active 与管理流程）：[learn.microsoft.com](https://learn.microsoft.com/en-us/entra/id-governance/privileged-identity-management/pim-configure)
+- Microsoft Learn · What is Microsoft Entra Connect（混合身份与同步）：[learn.microsoft.com](https://learn.microsoft.com/en-us/entra/identity/hybrid/connect/whatis-azure-ad-connect)
+- Microsoft Learn · Microsoft Entra sign-in logs（交互式/非交互式/服务主体/托管标识登录）：[learn.microsoft.com](https://learn.microsoft.com/en-us/entra/identity/monitoring-health/concept-sign-ins)
+- Microsoft Learn · Microsoft Entra audit logs（应用、角色与目录对象变更）：[learn.microsoft.com](https://learn.microsoft.com/en-us/entra/identity/monitoring-health/concept-audit-logs)
+- Microsoft Learn · Microsoft Graph permissions reference（读取目录对象所需权限）：[learn.microsoft.com](https://learn.microsoft.com/en-us/graph/permissions-reference)
+- Microsoft Learn · Microsoft identity platform and OpenID Connect（OIDC discovery 与公开元数据）：[learn.microsoft.com](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc)
+- Microsoft Learn · Get-MgApplication（Graph PowerShell 只读清单示例）：[learn.microsoft.com](https://learn.microsoft.com/en-us/powershell/module/microsoft.graph.applications/get-mgapplication)
+- Microsoft Learn · Get-MgServicePrincipal（Graph PowerShell 服务主体清单）：[learn.microsoft.com](https://learn.microsoft.com/en-us/powershell/module/microsoft.graph.applications/get-mgserviceprincipal)
+- Microsoft Learn · Get-MgIdentityConditionalAccessPolicy（Graph PowerShell 条件访问策略）：[learn.microsoft.com](https://learn.microsoft.com/en-us/powershell/module/microsoft.graph.identity.signins/get-mgidentityconditionalaccesspolicy)
+- MITRE ATT&CK · T1528 Steal Application Access Token（M1021 限制 web 内容/用户同意等）：[attack.mitre.org](https://attack.mitre.org/techniques/T1528/)
+
+
+## 常见问题
+### 租户、应用注册和服务主体是什么关系？
+Microsoft Entra ID 的租户是组织身份边界；应用注册（application object）是应用的全局身份定义，服务主体（service principal）是该应用在具体租户内的本实例。应用把权限授予其他 API 时，租户里会出现对应的服务主体和权限授予记录；因此评估不能只看“应用列表”，还要看服务主体、角色分配、所有者、凭据与同意记录。
+### 为什么 application permission 通常比 delegated 风险更高？
+delegated permission 是在已登录用户授权下、按用户身份访问资源；application permission 是应用以自身身份访问，不需要用户登录。Microsoft 文档说明，application permission 一般需要管理员或 API 服务主体的所有者同意；像高权限的 Files.Read.All 这类应用权限一旦授予，可能影响整个租户的数据。应优先用最小权限、委托权限和托管标识。
+### 条件访问开了 MFA 就够了吗？
+不够。条件访问由用户/组、目标应用、设备、位置、风险等信号与授予控制组合；要检查策略是否覆盖全部用户和应用、排除项是否过宽、是否仍停留在 report-only，以及管理员、工作负载身份、旧式认证等是否被漏掉。策略变更前可用 What If 评估，但最终要用登录日志验证实际生效。
+### 混合身份环境最需要看哪里？
+重点看本地同步与联合身份组件：Microsoft Entra Connect（或 Cloud Sync）服务器、同步服务账号、AD FS 联合服务与令牌签名证书、同步范围/OU 过滤和密码哈希同步/传递身份验证选项。若本地目录或同步服务器被控制，攻击者可能影响云身份；要限制特权、保护服务器与备份、监控同步与联合配置变更。
+
+----
+<!-- article: https://www.souljian.cn/p/k8s-admission-runtime-security/ -->
+# K8s 准入与运行时安全：Gatekeeper/seccomp
+
+- URL: https://www.souljian.cn/p/k8s-admission-runtime-security/
+- 分类: 云与容器
+- 标签: Kubernetes、云安全、系统加固、安全建设
+- 发布: 2026-12-24 / 更新: 2026-12-24
+- 摘要: K8s 准入与运行时安全：ValidatingAdmissionPolicy、Gatekeeper、seccomp 与 AppArmor。
+
+
+**只对自有或已获书面授权的 Kubernetes 集群做只读检查与策略评估；不要在生产集群直接套用未经验证的策略，也不要尝试逃逸容器或访问未授权节点。本文不提供容器逃逸步骤，策略变更需走变更管理。内容依据 Kubernetes、Gatekeeper、NIST SP 800-190 与 CIS Kubernetes Benchmark 等公开资料核对（2026-12-23），未在真实集群上执行验证。**
+
+**一句话结论**：K8s 的准入与运行时安全要分层做：**ValidatingAdmissionPolicy/CEL 或 Gatekeeper** 在 API Server 入口阻止不符合策略的 Pod/资源；**securityContext + seccomp/AppArmor/SELinux** 在容器运行时限制 syscall 与强制访问控制；**RuntimeClass** 选择运行时；**审计日志与运行时检测**提供事后证据。PSA 只是其中一层，不能替代业务策略与运行时约束。
+
+## 一、先画清控制层
+
+| 层 | 作用时点 | 典型工具/字段 | 能解决什么 |
+| --- | --- | --- | --- |
+| 准入控制 | 对象创建/更新 | Pod Security Admission、ValidatingAdmissionPolicy（CEL）、Gatekeeper/OPA | 拒绝危险 Pod、资源或配置 |
+| 容器安全上下文 | Pod/容器启动前 | `securityContext`、`seccompProfile`、`appArmorProfile`、`seLinuxOptions`、capabilities | 收窄 syscall、权限与 MAC |
+| 运行时选择 | Pod 调度/启动 | `runtimeClass`/RuntimeClass | 选择节点上的容器运行时处理器 |
+| 可观测与检测 | 运行中/事后 | API Server 审计日志、事件、运行时监控 | 发现异常行为与策略绕过 |
+
+Pod Security Admission（PSA）提供 Pod Security Standards 的基线/受限等级；它的加固与危险字段扫描见站内 [K8s 加固 checklist：一份可执行的审计清单](https://www.souljian.cn/p/kubernetes-hardening-audit-checklist/)。容器逃逸的入口与判定见 [容器逃逸五条路：从特权容器到 docker.sock](https://www.souljian.cn/p/container-escape-five-paths/)；本文只讲 PSA 之上的准入、运行时 profile 与审计，不重复基础。
+
+## 二、ValidatingAdmissionPolicy：内置 CEL 策略
+
+Kubernetes 文档说明，**ValidatingAdmissionPolicy**（VAP）是 API Server 进程内的声明式准入校验，使用 Common Expression Language（CEL）；自 v1.30 起 Stable。与 validating admission webhook 相比，它不依赖额外 webhook 服务，但只做校验，不做 mutation（变更）。
+
+一个策略通常由三部分构成：
+
+- **ValidatingAdmissionPolicy**：策略本身，含 `matchConstraints`（资源/API 组/操作）、`validations`（CEL 表达式）、`failurePolicy`（失败时 Fail/Ignore）、可选 `paramKind` 参数资源；
+- **参数资源**：`paramKind` 指定的自定义资源，用来让策略可配置；
+- **ValidatingAdmissionPolicyBinding**：把策略绑定到资源/命名空间/范围，并设置 `validationActions`。
+
+`validationActions` 支持 **Deny、Warn、Audit**；文档说明 Deny 会拒绝请求，Warn 向客户端告警，Audit 把校验失败写入该 API 请求的审计事件；Deny 与 Warn 不能同时使用。以下是需要 seccomp、且禁止 Unconfined 的 Pod 策略示意（仅示例，先在自己的测试集群验证）：
+
+```yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: require-seccomp-profile
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: ["v1"]
+      operations: ["CREATE", "UPDATE"]
+      resources: ["pods"]
+  validations:
+  - expression: >-
+      object.spec.containers.all(c,
+        has(c.securityContext) &&
+        has(c.securityContext.seccompProfile) &&
+        c.securityContext.seccompProfile.type == 'RuntimeDefault')
+    message: "containers must set seccompProfile.type=RuntimeDefault"
+```
+
+还需要创建 `ValidatingAdmissionPolicyBinding` 指向该策略并设置 `validationActions: [Deny]`；先用 `[Audit]` 或 `[Warn, Audit]` 观察现有工作负载是否会被误伤，再逐步改为 Deny。注意：
+
+- 先看 `matchConstraints` 是否覆盖 initContainers、ephemeral 容器、不同 API 版本；示例只写了 containers，生产策略要补齐。
+- `failurePolicy` 决定 CEL 求值失败时是放行还是拒绝；安全策略通常希望 Fail，但要先测试阻塞影响。
+- 用 `matchConditions`、命名空间选择器或参数资源处理豁免；豁免名单必须可审计、定期复核。
+- 对已有资源做“库存扫描”不能只靠 VAP（它只在创建/更新时生效）；需结合审计日志或 Gatekeeper 的 audit 功能。
+
+## 三、Gatekeeper：ConstraintTemplate 与 Constraint
+
+Gatekeeper 是基于 OPA（Rego）的 Kubernetes 准入控制器与策略框架。其文档说明，验证类策略使用 **ConstraintTemplate** 与 **Constraint** 资源：ConstraintTemplate 定义策略逻辑与参数模式，Constraint 实例化具体要求；验证可拒绝、告警、dry-run、审计/报告，而不修改资源；变更（mutation）则使用独立的 mutator 资源。Gatekeeper 还提供审计能力，可检查集群里已存在的资源。
+
+用 Gatekeeper 做准入时的要点：
+
+- 与 VAP 对比：Gatekeeper 需要部署 webhook/控制器并维护其可用性；VAP 是集群内建、无外部依赖。若集群已有 Gatekeeper 与 Rego 策略库，可以继续使用并逐步评估 VAP；不要在同一集群里对同一规则维护两套互相矛盾的策略。
+- 策略测试：先在非生产集群提交违反策略与合规的 Pod，确认 deny/warn/audit 的预期结果；检查审计模式报告的违规。
+- 豁免治理：Gatekeeper 的命名空间豁免（`Config` 资源的 `spec.match[].excludedNamespaces`，该资源当前为 alpha；或在 Constraint 的 `match.excludedNamespaces` 中设置）要最小化并留痕，避免“生产命名空间全部豁免”。
+- 版本与 CRD：Gatekeeper 的 CRD、webhook 证书与策略库版本要纳入升级与备份；webhook 不可用时的行为要提前评估。
+
+## 四、securityContext、seccomp、AppArmor 与 SELinux
+
+Kubernetes 的安全上下文把容器运行时的安全属性暴露为声明式字段。常用且有明确文档约束的包括：
+
+- **seccompProfile**：`type` 可为 `RuntimeDefault`、`Unconfined` 或 `Localhost`；`Localhost` 时必须设置 `localhostProfile`，路径相对 kubelet 配置的 seccomp profile 根目录；`RuntimeDefault` 使用运行时默认 profile。seccomp 过滤进程的系统调用。
+- **appArmorProfile**：Kubernetes 文档说明 `securityContext.appArmorProfile` 的 `type` 可为 `RuntimeDefault`（默认）、`Unconfined`、`Localhost`；`localhostProfile` 仅在 Localhost 时设置。AppArmor 是程序级的强制访问控制（节点需启用 AppArmor）。
+- **seLinuxOptions**：给容器设置 SELinux 标签（user/role/type/level）；SELinux 同样依赖节点与容器运行时支持，不是每个发行版都启用。
+- **allowPrivilegeEscalation**：控制是否允许进程通过 setuid 等获得更多权限；文档说明它直接控制 `no_new_privs` 标志（值相反：true 表示不设置 no_new_privs）。
+- **capabilities、privileged、runAsNonRoot、readOnlyRootFilesystem** 等字段用于进一步收窄。
+
+Pod 级与容器级的最小示例：
+
+```yaml
+spec:
+  securityContext:
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+  - name: app
+    image: registry.example.com/app:1.0
+    securityContext:
+      allowPrivilegeEscalation: false
+      runAsNonRoot: true
+      capabilities:
+        drop: ["ALL"]
+      seccompProfile:
+        type: RuntimeDefault
+```
+
+注意 seccomp 文档明确：**特权容器（privileged: true）总是以 Unconfined 运行**，所以“拒绝 privileged”与“要求 seccomp”要一起做。AppArmor/SELinux profile 是否可用取决于节点操作系统与运行时；先在节点上验证 profile 存在，再通过准入策略要求 workload 使用。`Localhost` profile 需要节点预置与版本管理，不要在未确认节点支持时直接推广。
+
+## 五、RuntimeClass：选择运行时，不是策略
+
+RuntimeClass 是 Kubernetes 的资源，用于指定容器运行时处理器（handler），让 Pod 使用特定的运行时配置；节点需要支持相应 handler，Pod 通过 `runtimeClassName` 选择。它可以用来把不可信或高风险工作负载调度到隔离型运行时（如 gVisor/Kata 等，取决于集群安装与支持），但**RuntimeClass 本身不是安全策略**：
+
+- 它不替你把 seccomp/AppArmor/SELinux 配好；
+- 它不保证 scheduler 之外放置的 Pod 受约束；
+- 使用自定义运行时需确认其兼容性、性能开销、日志与监控覆盖。
+
+典型的 RuntimeClass 定义（handler 名称按集群实际安装填写）：
+
+```yaml
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: untrusted
+handler: runsc
+```
+
+策略上可以用 VAP/Gatekeeper 要求特定命名空间必须 `runtimeClassName: untrusted`，并在节点侧确保 handler 存在；同时用 seccomp/AppArmor 作为运行时的第二层限制。RuntimeClass 的调度与控制面细节见官方 RuntimeClass 文档。
+
+## 六、审计日志与运行时检测
+
+Kubernetes 审计日志是 API Server 记录的安全相关、按时间排序的事件流。审计策略的核心概念：
+
+- **审计级别**：`None`（不记录）、`Metadata`（记录用户、时间、资源、动词，不含请求/响应体）、`Request`（含请求体，不含响应体）、`RequestResponse`（含请求和响应体）；规则按顺序匹配，第一条匹配的规则决定级别；策略需通过 `--audit-policy-file` 传给 kube-apiserver，不配置则不记录。
+- **敏感内容**：`RequestResponse` 可能把机密/配置内容写进审计日志，应谨慎限定资源与操作，避免把 Secret 的值扩散到日志平台。
+- **关键事件**：`pods/exec`、`pods/attach`、`pods/portforward`、创建/修改 Pod、ServiceAccount/角色绑定变化、准入策略的 Deny/Warn 结果（VAP 的 Audit 动作会在审计事件中体现）。
+
+审计日志要回答“谁对什么资源做了什么”，并和运行时告警对照：例如一个 Deployment 突然带有 `hostPath`、`privileged`、`hostNetwork` 或 `hostPID`，或一个普通 ServiceAccount 尝试 exec 到其他 Pod。Kubernetes 的节点运行时日志、容器运行时安全传感器和 EDR 可提供 syscall/异常行为层的证据；但在授权范围内收集这些日志，并注意它们可能包含敏感数据。
+
+运行时检测清单：
+
+- 检查新创建/更新的 Pod 是否违反基线（privileged、hostPath、hostNetwork、hostPID、capabilities 新增、seccomp=Unconfined）；
+- 审计 exec/attach/portforward 事件，确认操作者、目标 Pod、命令与业务审批；
+- 观察 RuntimeClass 变更、节点运行时异常、seccomp/AppArmor 相关拒绝与容器崩溃；
+- 检查 Gatekeeper/VAP 的 Deny 数量、Audit 违规和 webhook 失败；策略形同虚设或频繁失败本身也是信号。
+
+## 七、落地顺序与清单
+
+1. **清点集群与版本**：确认 Kubernetes 版本是否支持 VAP stable（1.30+）、节点是否支持 seccomp/AppArmor/SELinux 与目标 RuntimeClass。
+2. **先看已有工作负载**：用只读方式列出现有 Pod 的 securityContext、hostPath、特权字段与镜像来源，形成整改基线。
+3. **选择准入层**：已有 Gatekeeper 就评估/沉淀为 ConstraintTemplate + Constraint；新建且只需 CEL 校验时可优先 VAP，配合审计。
+4. **先用 Audit/Warn 模式**：统计会命中策略的工作负载，建立豁免与迁移计划，再切 Deny。
+5. **设置运行时 profile**：默认 RuntimeDefault；需要自定义时用 Localhost 并做好节点 profile 分发与升级；拒绝 Unconfined 与 privileged（按业务白名单）。
+6. **打开审计日志**：选择 Metadata 加必要的 Request/RequestResponse 范围；把日志送到受控的集中平台并设保留；开发查询与告警。
+7. **演练与复核**：在测试集群验证“违规 Pod 被拒绝”“合规 Pod 能运行”“告警能关联到操作者”；策略/运行时/版本变化后复测。
+
+## 八、小结
+
+K8s 的准入与运行时安全是“**入口校验 + 运行时约束 + 事后证据**”三层：
+
+- **准入**：VAP（CEL，内置）或 Gatekeeper（OPA/Rego，ConstraintTemplate/Constraint + audit）；策略先 Audit/Warn 再 Deny，豁免最小化。
+- **运行时**：securityContext 里的 seccomp、AppArmor、SELinux、allowPrivilegeEscalation/capabilities 与 RuntimeClass；拒绝 privileged 和 Unconfined，节点 profile 与运行时能力要先验证。
+- **检测**：API Server 审计日志的策略级别、敏感内容控制与关键事件；把准入拒绝、运行时异常与操作者关联起来。
+
+PSA 是 Pod Security Standards 的一层控制，不是全部；把它与自定义准入、运行时 profile、审计组合，才能覆盖“配置错误”和“运行时被绕过”两类风险。
+
+## 外部核验
+
+- Kubernetes Documentation · Validating Admission Policy（CEL、ValidatingAdmissionPolicy/Binding、validationActions Deny/Warn/Audit、failurePolicy、matchConstraints）：[kubernetes.io](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/)
+- Kubernetes Documentation · Pod Security Admission（Pod Security Standards 与分级）：[kubernetes.io](https://kubernetes.io/docs/concepts/security/pod-security-admission/)
+- Kubernetes Documentation · Configure a Security Context for a Pod or Container（securityContext、seccompProfile、appArmorProfile、SELinux、allowPrivilegeEscalation）：[kubernetes.io](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/)
+- Kubernetes Documentation · Restrict a Container's Syscalls with seccomp（RuntimeDefault/Unconfined/Localhost、特权容器始终以 Unconfined 运行）：[kubernetes.io](https://kubernetes.io/docs/tutorials/security/seccomp/)
+- Kubernetes Documentation · Linux kernel security constraints for Pods and containers（seccomp、AppArmor/SELinux、特权容器）：[kubernetes.io](https://kubernetes.io/docs/concepts/security/linux-kernel-security-constraints/)
+- Kubernetes Documentation · RuntimeClass（handler 与运行时选择）：[kubernetes.io](https://kubernetes.io/docs/concepts/containers/runtime-class/)
+- Kubernetes Documentation · Auditing（审计级别 None/Metadata/Request/RequestResponse、规则顺序、--audit-policy-file）：[kubernetes.io](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/)
+- Gatekeeper Documentation · Introduction（ConstraintTemplate/Constraint、validation 的 deny/warn/dry-run/audit、mutation 资源）：[open-policy-agent.github.io](https://open-policy-agent.github.io/gatekeeper/website/docs/)
+- NIST SP 800-190 · Application Container Security Guide：[csrc.nist.gov](https://csrc.nist.gov/pubs/sp/800/190/final)
+- CIS Kubernetes Benchmarks（版本化基准）：[cisecurity.org](https://www.cisecurity.org/benchmark/kubernetes)
+
+
+## 常见问题
+### ValidatingAdmissionPolicy 和 Gatekeeper 怎么选？
+ValidatingAdmissionPolicy 是 Kubernetes 内置的、在 API Server 进程内执行的 CEL 策略，自 1.30 稳定，不需要外部 webhook；Gatekeeper 基于 OPA/Rego，用 ConstraintTemplate 定义策略、Constraint 应用策略，并支持审计、告警等能力。选型看集群版本、是否已有 Gatekeeper、团队对 CEL/Rego 的维护能力；两者都要做策略测试与豁免管理，不能只装不管。
+### Pod Security Admission 配成 restricted 就够了吗？
+不够。Pod Security Admission 提供的是 Pod Security Standards 的分级控制；它不能覆盖业务特有的镜像来源、标签、服务账户或主机路径规则。具体 PSA 与加固项见站内 K8s 加固清单；本文聚焦 PSA 之上的准入策略和运行时 profile，二者互补。
+### seccomp 的 RuntimeDefault、Localhost、Unconfined 怎么选？
+RuntimeDefault 使用容器运行时默认 profile，适合大多数工作负载；Localhost 指向节点上预先放置的 profile 路径，适合需要定制 syscall 白名单的场景；Unconfined 关闭过滤，风险更高，不应作为默认。特权容器会以 Unconfined 运行，seccomp 无法生效；应尽量避免 privileged，并用准入策略拒绝 Unconfined 或不安全的 securityContext。
+### 准入策略和运行时检测是什么关系？
+准入控制尽量在对象创建/更新时拦住坏配置，Gatekeeper 的 audit 和 ValidatingAdmissionPolicy 的校验都发生在 API Server 路径上；运行时检测关注已经跑起来的容器和节点上的行为（如异常 syscall、exec、网络连接、权限变更）。前者减少暴露面，后者发现绕过与已有风险；审计日志是把两者串起来的关键证据。
+
+----
+<!-- article: https://www.souljian.cn/p/data-cross-border-compliance/ -->
+# 数据出境与跨境合规
+
+- URL: https://www.souljian.cn/p/data-cross-border-compliance/
+- 分类: 安全服务
+- 标签: 数据安全、合规、合规审计、安全建设
+- 发布: 2026-12-24 / 更新: 2026-12-24
+- 摘要: 数据出境合规：安全评估、标准合同、个人信息保护认证与豁免情形，按现行规定梳理门槛、流程、材料、合同和落地边界。
+
+
+**本文是对公开法规文本的理解与合规落地建议，不构成法律意见；具体是否适用、走哪条路径、如何申报或备案，应以现行有效规定、主管部门要求与专业法律意见为准。本文依据《个人信息保护法》《数据出境安全评估办法》《个人信息出境标准合同办法》《促进和规范数据跨境流动规定》等官方文本核对（2026-12-23），未对任何真实业务开展合规审查。**
+
+**一句话结论**：数据出境先按“主体（CIIO/非 CIIO）× 数据类型（重要数据/敏感个人信息/一般个人信息）× 数量（自当年 1 月 1 日累计）”选路径，再看第三条至第六条的豁免与自贸区负面清单；安全评估先做风险自评估并按期申报、关注 3 年有效期与变更重报，标准合同/认证路径要做个人信息保护影响评估并履行合同、备案义务，同时遵守《个人信息保护法》的告知、单独同意与境内存储要求。
+
+数据分类分级是识别重要数据与敏感个人信息的输入，见站内 [数据分类分级：从法规要求到落地台账](https://www.souljian.cn/p/data-classification-grading-implementation/)；个人信息保护审计见 [个人信息保护合规审计：从触发情形到整改闭环](https://www.souljian.cn/p/personal-information-compliance-audit-guide/)。本文只讲跨境路径，不重复分类分级与审计全文。
+
+## 一、先判断：数据、主体与数量
+
+《数据出境安全评估办法》针对向境外提供境内运营中收集、产生的重要数据和个人信息；PIPL 第三十八条列出个人信息出境的三类路径：安全评估、专业机构认证、按标准合同订立合同，以及其他法定条件。
+
+先回答：**主体**（是否 CIIO？是否在自贸区？）、**数据类型**（重要数据/敏感个人信息/一般个人信息）、**数量**（自当年 1 月 1 日累计向境外提供的人数；一般与敏感分开统计）。《促进和规范数据跨境流动规定》第二条规定，未被相关部门、地区告知或者公开发布为重要数据的，数据处理者不需要作为重要数据申报安全评估；这不免除其他数据安全与个人信息保护义务。敏感个人信息按 PIPL 第二十八条判断，包括生物识别、宗教信仰、特定身份、医疗健康、金融账户、行踪轨迹等，以及不满十四周岁未成年人的个人信息。
+
+## 二、现行门槛与豁免（以 2024 规定为准）
+
+《促进和规范数据跨境流动规定》（2024-03-22 公布施行）第十三条明确：2022 年《数据出境安全评估办法》、2023 年《个人信息出境标准合同办法》与本规定不一致的，适用本规定。数量门槛与评估结果有效期不要沿用旧门槛：
+
+| 路径 | 现行适用情形 | 依据 |
+| --- | --- | --- |
+| 安全评估 | CIIO 向境外提供个人信息或重要数据；非 CIIO 提供重要数据，或自当年 1 月 1 日起累计向境外提供 100 万人以上个人信息（不含敏感）或 1 万人以上敏感个人信息 | 促进规定第七条 |
+| 标准合同/认证 | 非 CIIO 自当年 1 月 1 日起累计向境外提供 10 万人以上、不满 100 万人个人信息（不含敏感），或不满 1 万人敏感个人信息 | 促进规定第八条 |
+| 豁免 | 第三条至第五条：不含个人信息/重要数据的国际贸易等活动；境外收集、入境处理后未引入境内个人信息/重要数据再出口；合同履行、跨境人力资源管理、紧急情况等；非 CIIO 累计不满 10 万人个人信息（不含敏感） | 促进规定第三至五条 |
+| 自贸区负面清单 | 自贸区在国家数据分类分级保护制度框架下自行制定负面清单，经省级网安委批准、报国家网信部门与国家数据管理部门备案；区内提供清单外数据可免予评估/合同/认证 | 促进规定第六条 |
+
+注意：第五条豁免明确“向境外提供的个人信息，不包括重要数据”；涉及重要数据不能套用该条。第五条第（四）项只适用于非 CIIO 且不含敏感个人信息；敏感个人信息仍按第七、八条或看其余豁免。安全评估结果有效期为 **3 年**，可按规定申请延长（第九条）。
+
+## 三、安全评估：自评估、申报与变更
+
+走安全评估前先做**数据出境风险自评估**（2022 办法第五条）：出境目的、范围、方式的合法正当必要；数据规模、范围、种类、敏感程度与风险；境外接收方承诺、保护能力；泄露/篡改/再转移风险与救济；法律文件约定等。申报材料包括申报书、自评估报告、与境外接收方的法律文件和其他材料（第六条）。
+
+流程：通过所在地省级网信部门申报；省级部门 5 个工作日内完成完备性查验，国家网信部门收到后 7 个工作日内决定是否受理（第七条）；国家网信部门自发出受理通知起 **45 个工作日**内完成评估，复杂或需补充材料可延长并告知（第十二条）。2024 规定调整有效期为 **3 年**；有效期届满前 60 个工作日可申请延长，经批准可再延长 3 年（第九条）。
+
+法律文件至少要约定（2022 办法第九条）：数据出境目的/方式/范围与境外用途；境内外保存地点、期限与期满处理；再转移约束；境外接收方控制权或法规变化时的安全措施；违约责任与争议解决；安全事件应急处置与个人维权渠道。目的、范围、种类、方式、保存期限、接收方或法规环境等重大变化，应重新申报或按要求处理。
+
+## 四、标准合同与个人信息保护认证
+
+**标准合同**适用于未达安全评估门槛且不符合豁免的非 CIIO 个人信息出境。按《个人信息出境标准合同办法》：
+
+- 出境前做**个人信息保护影响评估**（PIPIA），覆盖目的/方式、数据种类与风险、境外接收方保护能力、境外法规影响、个人维权渠道等（第五条）；
+- 标准合同应严格按官方附件订立，可约定其他条款但不得冲突；**标准合同生效后**方可开展出境（第六条）；
+- 自生效之日起 **10 个工作日**内向所在地省级网信部门备案，提交标准合同与 PIPIA 报告（第七条）；
+- 出境目的/范围/种类/敏感程度/方式/保存地点或接收方用途变化等，需重新评估、补充或重新订立合同并备案（第八条）；
+- 不得用数量拆分等手段，把应申报安全评估的数据改为走标准合同。
+
+**个人信息保护认证**：PIPL 第三十八条第二项与 2024 规定第八条把认证与标准合同并列为特定情形下的路径，由专业机构按国家网信部门规定实施；具体规则、机构与材料以主管部门现行要求为准。
+
+## 五、PIPL 的告知、单独同意与境内存储
+
+即使走合同或认证，也须履行：
+
+- **告知并取得单独同意**（第三十九条）：告知境外接收方名称/联系方式、处理目的、方式、个人信息种类及向境外接收方行使权利的方式和程序，并取得单独同意；
+- **敏感个人信息**：按第二十九条取得单独同意（法律、行政法规要求书面同意的从其规定），并按第二十八条判断与统计；
+- **境内存储与安全评估**（第四十条）：CIIO 与处理个人信息达到国家网信部门规定数量的处理者，应将境内收集产生的个人信息存储在境内；确需出境应通过安全评估（法定可不评估的除外）；
+- **其他义务**：2024 规定第十条要求告知、单独同意、PIPIA；第十一条要求保障数据出境安全、发生或可能发生安全事件时采取补救并向省级以上网信部门等报告。
+
+## 六、企业落地清单
+
+1. **盘点与分类**：列出出境场景、字段、系统、接收方、国家/地区与用途；识别重要数据、敏感与一般个人信息，形成台账。
+2. **计数与留痕**：同一主体按当年 1 月 1 日起累计去重统计一般/敏感人数，记录口径与时间；避免拆分规避。
+3. **路径判断**：按 2024 规定第七、八条及第三至六条判断，依据存证；拿不准时咨询主管部门/律师。
+4. **合同与接收方管理**：采用标准合同或数据保护协议，明确再转移、子处理者、保存期限、安全事件通知、审计权、删除/返还与争议解决；做供应商尽调。
+5. **评估与申报/备案**：安全评估前做风险自评估并按材料清单申报；标准合同做 PIPIA、签合同、生效后 10 个工作日内备案；认证按机构要求准备。
+6. **告知同意与权利**：更新隐私政策与单独同意机制，提供向境外接收方行使权利的渠道；未成年人信息按 PIPL 特别要求处理。
+7. **技术与留存**：加密、最小化传输、访问控制、日志与应急；保存评估报告、合同、备案、同意记录与日志。
+8. **持续复审**：业务、数据、接收方、境外法规或自贸区清单变化时重新判断；关注有效期与法规更新。
+
+## 七、常见误区与边界
+
+- **“签了标准合同就能随便出境”**：标准合同仅适用于特定情形；数量/主体/数据类型不匹配须走评估或认证；还应按官方附件、做准备与备案。
+- **“旧办法的 2 年有效期和旧门槛仍然适用”**：2024 规定已调整有效期与部分门槛，按现行规则；不一致处适用 2024 规定。
+- **“过了评估即可长期出境”**：3 年有效期、变更重报、延期申请都要管；有效期届满前 60 个工作日可申请延长。
+- **“本文就是法律意见”**：不构成法律意见；涉及重要数据认定、行业规定、自贸区清单、认证实施细则等，以官方最新文本与专业意见为准。
+
+## 八、小结
+
+数据出境合规的顺序是：**盘点数据与主体 → 识别重要数据/敏感个人信息 → 按当年累计数量套现行门槛 → 判断豁免与自贸区负面清单 → 选安全评估/标准合同/认证 → 做自评估或 PIPIA、合同、告知同意、备案/申报 → 持续监控变更与有效期**。分类分级与审计是基础，但不能替代跨境路径判断；遇到边界情形，以主管部门要求和专业法律意见为准。
+
+## 外部核验
+
+- 中国网信网 · 数据出境安全评估办法（2022-07-07 公布，2022-09-01 施行；风险自评估、申报材料、时限、法律文件、重要数据定义）：[cac.gov.cn](https://www.cac.gov.cn/2022-07/07/c_1658811536396503.htm)
+- 中国网信网 · 个人信息出境标准合同办法（2023-02-22 公布，2023-06-01 施行；标准合同、PIPIA、备案、变更）：[cac.gov.cn](https://www.cac.gov.cn/2023-02/24/c_1678884830036813.htm)
+- 中国网信网 · 促进和规范数据跨境流动规定（2024-03-22 公布；豁免、门槛、自贸区负面清单、有效期）：[cac.gov.cn](https://www.cac.gov.cn/2024-03/22/c_1712776611775634.htm)
+- 中国网信网 · 中华人民共和国个人信息保护法（全文）：[cac.gov.cn](https://www.cac.gov.cn/2021-08/20/c_1631050028355286.htm)
+
+
+## 常见问题
+### 安全评估、标准合同、个人信息保护认证怎么选？
+按《促进和规范数据跨境流动规定》第五条至第八条的现行门槛判断：关键信息基础设施运营者向境外提供个人信息或重要数据，或非关键信息基础设施运营者向境外提供重要数据、自当年1月1日起累计向境外提供100万人以上个人信息（不含敏感）或1万人以上敏感个人信息，应申报安全评估；非关键信息基础设施运营者累计10万人以上不满100万人个人信息（不含敏感）或不满1万人敏感个人信息的，应订立标准合同或通过个人信息保护认证。另有第三条至第六条的豁免与自贸区负面清单；数量口径以现行规定为准，不能沿用2022年办法的旧门槛。
+### 标准合同下载模板签完就完了吗？
+不是。个人信息出境标准合同办法要求按官方附件订立，个人信息处理者出境前要做个人信息保护影响评估，标准合同生效后方可开展出境活动，并在生效之日起10个工作日内向所在地省级网信部门备案（标准合同和个人信息保护影响评估报告）；目的、范围、敏感程度、保存地点或境外接收方等发生影响个人信息权益变化时，要重新评估、补充或重新订立合同并备案。
+### 数据出境风险自评估和个人信息保护影响评估是一回事吗？
+不是同一名称与程序。走安全评估路径时，《数据出境安全评估办法》要求先做数据出境风险自评估并提交自评估报告；走标准合同路径时，《个人信息出境标准合同办法》要求做个人信息保护影响评估；《促进和规范数据跨境流动规定》第十条也要求履行告知、取得个人单独同意、进行个人信息保护影响评估等义务。两类评估内容可复用，但申报/备案时应按对应办法准备，不要混为一份报告。
+### 自贸区负面清单意味着自动豁免吗？
+不是自动的。促进和规范数据跨境流动规定第六条允许自由贸易试验区在国家数据分类分级保护制度框架下自行制定负面清单，经省级网络安全和信息化委员会批准后，报国家网信部门、国家数据管理部门备案；区内的数据处理者向境外提供负面清单外的数据，可以免予申报安全评估、订立标准合同或通过认证。是否适用取决于所在自贸区、有效清单与具体数据，不是企业自行判断‘不在清单就都能出’。
+
+----
+<!-- article: https://www.souljian.cn/p/cloud-log-forensics-cloudtrail/ -->
+# 云日志取证：CloudTrail、VPC Flow、Azure
+
+- URL: https://www.souljian.cn/p/cloud-log-forensics-cloudtrail/
+- 分类: 安全服务
+- 标签: 云安全、取证、应急响应、安全运维
+- 发布: 2026-12-24 / 更新: 2026-12-24
+- 摘要: 云日志取证：CloudTrail 管理/数据事件、VPC Flow Logs、Azure Activity Log 与跨源时间线。
+
+
+**只对自有或已获授权的云账号、订阅、日志桶与日志平台做查询和取证；不要对被授权范围以外的账号、组织或第三方资源做探测。日志可能包含个人信息、访问密钥标识或业务数据，应按合规要求限制访问、脱敏与保留。本文依据 AWS、Microsoft Learn 与 CloudWatch Logs Insights 官方文档核对（2026-12-23），未在真实云环境中执行验证。**
+
+**一句话结论**：云日志取证的核心不是“打开一个日志页”，而是先确认**日志源、保留期、事件类型和投递链路**，再用 UTC 时间线把 CloudTrail 的“谁调了什么 API”、VPC Flow Logs 的“哪些 IP/端口上发生了什么”、Azure Activity Log 与 Entra 登录日志的“谁在控制面/身份层做了什么”串起来；跨源关联只能作为证据链的一部分，不能用单一日志或单一 IP 定性。
+
+## 一、先选对日志源与留存方式
+
+| 日志源 | 记录什么 | 默认/典型保留 | 关键限制 |
+| --- | --- | --- | --- |
+| CloudTrail 事件历史 | 管理事件（控制面 API） | 90 天 | 不是数据事件；不可作为长期留存来源 |
+| CloudTrail trail | 投递到 S3、CloudWatch Logs 等；可覆盖组织、配置数据类型 | 取决于目的地与生命周期 | 默认不含数据事件/Insights；数据事件可能高容量 |
+| VPC Flow Logs | VPC 网络接口的 IP 流记录 | 取决于 CloudWatch Logs/S3 保留 | 无载荷/URL/域名；覆盖范围有明确限制 |
+| Azure Activity Log | 订阅/资源管理面操作 | 90 天（Azure Monitor） | 控制面，不含资源数据面；扩展留存需诊断设置 |
+| Entra sign-in / audit logs | 登录事件、目录/策略变更 | 取决于许可证与导出配置 | 有交互式/非交互式/服务主体/托管标识等类型；需导出才便于长期查询 |
+
+AWS 文档说明，CloudTrail 记录四类事件：管理事件、数据事件、网络活动事件和 Insights；默认 trail/事件数据存储记录管理事件，不记录数据事件与 Insights。事件历史是过去 90 天管理事件的不可变记录，适合快速回看，**不能替代 trail 的长期留存**。trail 可以把事件送到 S3、CloudWatch Logs 等目的地；组织 trail 可以覆盖成员账号，但需要正确配置权限与成员范围。
+
+在取证场景中建议先确认：
+
+1. 哪些区域、哪些账号/订阅、哪些日志源已启用；组织 trail/诊断设置有没有遗漏。
+2. 保留多久、在哪个账号/桶/工作区；日志是否集中到独立的安全账号，权限是否过大。
+3. 取证对象的时间窗内是否有日志缺口（未启用、投递失败、采样、轮转）。
+4. 目的地与日志的完整性：S3 版本控制/对象锁定、日志平台只读权限、访问审计；日志本身的删除/修改是否有人告警。
+
+站内 [ELK 日志平台搭建：采集、索引、检索三步落地](https://www.souljian.cn/p/elk-log-platform-setup/) 讲集中日志平台，本文只讲云日志源的取证方法。
+
+## 二、CloudTrail 事件怎么读
+
+CloudTrail 事件是 AWS API 活动的 JSON 记录。取证时常用字段包括：
+
+- `eventTime`：事件的 UTC 时间戳（ISO 8601，如 `...Z`）；
+- `eventSource` 与 `eventName`：哪个服务、调用了什么 API；
+- `userIdentity`：调用者类型（如 IAMUser、AssumedRole、Service）、账号、ARN、accessKeyId、会话上下文等；
+- `sourceIPAddress`、`userAgent`：请求来源 IP 与客户端标识；
+- `requestParameters`、`responseElements`：请求与响应中的资源/参数（可能含敏感信息，需脱敏）；
+- `awsRegion`、`eventID`、`requestID`、`readOnly`、`eventCategory` 等，用于定位与关联。
+
+例如一条 CloudTrail 记录里，`userIdentity` 能区分 root/IAM 用户/角色会话，`eventName` 能区分 `ConsoleLogin`、`StartLogging` 或其他 API。**不要重复把“按账号/密钥排查后门”的完整清单讲一遍**：控制台登录异常与持久化排查见站内 [AWS 账号接管排查：控制台登录异常与后门持久化](https://www.souljian.cn/p/aws-account-takeover-console-login-persistence/)；按 AccessKeyId 反查调用与影响范围见 [AWS AccessKey 泄露：云账号接管影响范围自查](https://www.souljian.cn/p/aws-access-key-leak-impact-scope/)。本文补的是事件字段、数据事件、留存与时间线方法。
+
+几个取证要点：
+
+- AWS 文档明确说明：CloudTrail 日志不是公共 API 调用的有序堆栈，事件**不保证按时间顺序排列**。不要把文件里的第一条当成最早事件，应该按 `eventTime` 排序并用 eventID/requestID 去重。
+- **默认只有管理事件**。要看谁读取/下载了某个 S3 对象，需要为对应桶/前缀开启 S3 数据事件（`GetObject`、`PutObject` 等）；这会产生大量记录，使用高级事件选择器限制范围与成本。Lambda Invoke 也可作为数据事件记录。
+- 需要长期取证时，使用 trail 投递到 S3/CloudWatch Logs，并配置对象保留、访问控制与删除保护；考虑用组织 trail 覆盖多账号。
+- 事件字段可能包含敏感数据（请求参数、资源名、用户身份），导出和共享时脱敏并记录查询范围。
+
+## 三、VPC Flow Logs 字段与聚合
+
+VPC Flow Logs 捕获 VPC 网络接口上 IP 流量的信息，可以发布到 CloudWatch Logs、S3 或 Amazon Data Firehose；它不是实时流，创建后需要一段时间才会有数据。它适合回答：
+
+- 某时刻哪个 IP/端口的流量被安全组或 NACL **ACCEPT/REJECT**；
+- 去往/来自哪些 IP、哪些端口、流量多大；
+- 与 CloudTrail 的 API 调用时间、IP、实例 ID 对齐，判断是不是同一活动。
+
+字段（默认格式/常用字段）包括：`version`、`account-id`、`interface-id`、`srcaddr`、`dstaddr`、`srcport`、`dstport`、`protocol`、`packets`、`bytes`、`start`、`end`、`action`、`log-status` 等；自定义格式可包含更多字段。`action` 为 ACCEPT 或 REJECT；`log-status` 为 OK/NODATA/SKIPDATA 等。文档说明元数据字段若不直接来自包内容，可能是 best-effort，缺失或不准确。
+
+关于聚合：
+
+- 默认最大聚合间隔（capture window）为 **10 分钟**；创建时可指定 **1 分钟**，但记录量会更高；Nitro 实例的网络接口聚合间隔始终为 1 分钟或更短，不受指定上限影响。
+- 每条记录是聚合后的流，不是每个包一条；`start`/`end` 是 Unix 秒，表示聚合窗口内首包/末包时间（可能有最多 60 秒的偏差说明见文档）。
+
+限制：
+
+- Flow Logs **不记录包载荷**，也没有 URL、Host、DNS 名称、HTTP 方法或文件内容；
+- 不是所有流量都记录，例如实例访问 Amazon DNS 服务器的流量、Windows 许可激活、实例访问 169.254.169.254 等明确列出的流量可能不记录；有自家 DNS 时行为不同；
+- 不捕获实时日志流，创建后需等待；日志量与聚合间隔、范围（VPC/子网/网卡）有关。
+
+## 四、Azure Activity Log 与 Entra 登录日志
+
+**Azure Activity Log** 记录 Azure 资源的管理面（control plane）操作，例如创建 VM、修改 Key Vault 访问策略、部署错误；Azure 文档把它与资源日志（data plane）区分开：资源日志默认不收集，需要诊断设置。Activity Log 默认在 Azure Monitor 保留 **90 天**，超时删除；要更长保留，需要创建 diagnostic setting 导出到 Log Analytics 工作区、事件中心或存储。事件通常在发生后 3–20 分钟可供分析/告警；文档也提醒某些请求不会生成 Activity Log 条目。
+
+在 Log Analytics 中，Activity Log 数据进入 `AzureActivity` 表；例如：
+
+```kusto
+AzureActivity
+| where TimeGenerated > ago(7d)
+| where CategoryValue =~ "Administrative"
+| take 100
+```
+
+字段大小写在不同来源中可能不一致，文档建议查询时用大小写不敏感操作符或先统一大小写。导出与表结构、保留策略以 Azure Monitor 文档为准。
+
+**Entra sign-in logs** 回答“谁、用什么客户端、访问了什么资源”，其类型包括交互式用户登录、非交互式用户登录、服务主体登录、托管标识登录；legacy 体验只包含交互式用户登录。Entra 的登录/审计日志可通过诊断设置流到事件中心（再转发 SIEM/Log Analytics）或其他目的地；Activity Log 与 sign-in logs 不是同一份数据，前者是资源管理面，后者是身份登录事件，需要按时间、IP 与身份主体交叉。
+
+## 五、CloudWatch Logs Insights 查询示例
+
+CloudWatch Logs Insights 支持 `fields`、`filter`、`stats`、`sort`、`limit` 等命令；日志组里的事件字段概览以控制台/文档为准。以下为只读查询思路：
+
+```text
+# CloudTrail 日志组：按事件源筛选
+fields @timestamp, eventName, eventSource, sourceIPAddress
+| filter eventSource = "sts.amazonaws.com"
+| sort @timestamp desc
+| limit 50
+```
+
+```text
+# VPC Flow 日志组：看 443 流量
+fields @timestamp, srcaddr, dstaddr, dstport, action, bytes
+| filter action = "ACCEPT" and dstport = 443
+| stats sum(bytes) as total_bytes by srcaddr
+| sort total_bytes desc
+| limit 20
+```
+
+注意：CloudTrail 日志可以是 JSON 嵌套结构，具体字段是否可被 Insights 直接引用取决于事件结构与日志组；数据量大的数据先用 `stats` 汇总，再定位到具体时间窗和事件，避免一次查询扫描过多数据。VPC Flow 字段名应与启用的格式一致；如果使用自定义格式，字段会不同。
+
+## 六、跨源关联与时间线方法
+
+把三种日志串起来时，建议按以下顺序：
+
+1. **统一时间**：全部换算为 UTC。CloudTrail `eventTime` 通常是 ISO 8601 `Z`；VPC Flow 的 `start`/`end` 是 Unix 秒；Azure Activity Log 用 `TimeGenerated`/`eventTimestamp`（以实际导出 schema 为准）。同时记录日志入库时间与事件发生时间，避免把延迟当先后。
+2. **按账号/订阅/区域分组**：AWS 账号、VPC/子网/网卡 ID、Azure 订阅/资源 ID 先对齐；跨账号场景先确认组织 trail 与目的账号。
+3. **用多个标识 join**：IP 只是一条线索，可能经过 NAT、代理、CDN 或共享出口；应结合事件时间窗、`eventName`、资源 ID、实例 ID、AccessKeyId/角色、UserAgent、Azure correlationId/identity 等字段。
+4. **区分三类日志的视角**：CloudTrail 是 API 调用（谁发起），VPC Flow 是网络流（IP/端口/流量），Azure Activity Log 是资源操作，Entra sign-in 是身份认证。四条线可能在时间上相关，但一条不能替代另一条。
+5. **保留原始证据**：导出原始日志/事件文件，记录查询语句、时间范围、筛选条件与操作者；必要时对导出文件做哈希；脱敏后再共享。
+6. **标注缺口**：日志未开启、未覆盖区域、数据事件未开、Flow 不捕获 DNS/载荷、Activity Log 90 天限制等，都要在报告里明确，不要用“没查到”写成“没发生”。
+
+例如，一个可疑的公网 IP 在 CloudTrail 中调用 `AssumeRole`/管理 API，同时在 VPC Flow 中出现到某实例 443 端口的流量，且在 Azure Activity Log/Entra 登录日志中出现同时间窗的登录/资源操作——这只能形成“待验证的关联”，还要核对 NAT、堡垒机、自动化任务和基线访问后才能定性。跨云/跨来源记录的时间偏差与共享出口会造成误判。
+
+## 七、常见误区与取证边界
+
+- **“开了 CloudTrail 就什么都有”**：默认只有管理事件；数据事件要另开；事件历史只有 90 天；trail 也要配置目的地、保留与监控。
+- **“VPC Flow 能看到下载了什么文件”**：只能看到 IP 流与字节数，不能看到 URL/对象名/包内容；要与 S3 数据事件、应用日志、DNS 日志配合。
+- **“Azure Activity Log 能覆盖资源内访问”**：Activity Log 是控制面；Key Vault 取密钥等 data-plane 操作需要资源日志/诊断设置。
+- **“日志里的 IP 就是攻击者”**：NAT 网关、跳板机、CDN、云函数/托管运行环境都可能共享出口 IP；要结合身份、API 事件和会话。
+- **“日志不会丢”**：日志可能因未开启、投递失败、保留到期或攻击者删除而缺失；关键日志要送到隔离账号、限制删除权限、做备份和告警。
+- **“日志平台里查不到就是不存在”**：日志平台采集范围、字段解析、索引与时间范围都可能漏数据；先核对采集与 schema，再下结论。
+
+## 八、小结
+
+云日志取证按“**源、留、查、串**”四步做：
+
+- **源**：CloudTrail 管理/数据事件、VPC Flow、Azure Activity Log、Entra 登录/审计日志各覆盖一层；确认开启了什么、没有记录什么；
+- **留**：事件历史/Activity Log 的 90 天只是默认保留，长期取证要用 trail、诊断设置与集中日志平台，限制访问与删除；
+- **查**：按字段与时间范围查询（CloudTrail 的 userIdentity/eventName/sourceIPAddress，VPC Flow 的 IP/端口/action/bytes，Activity Log 的 Category/TimeGenerated）；
+- **串**：统一 UTC，区分事件时间与入库时间，保留原始日志，多标识交叉并标注证据边界。
+
+不重复账号接管与 AK 泄露的按凭据排查流程，也不重复 ELK 平台搭建；把四种云的日志源放在同一条时间线上，才能从“看到异常日志”走到“说得清发生了什么”。
+
+## 外部核验
+
+- AWS CloudTrail User Guide · CloudTrail concepts（管理/数据/网络/Insights 事件、事件历史 90 天、trails）：[docs.aws.amazon.com](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-concepts.html)
+- AWS CloudTrail User Guide · Understanding CloudTrail events（事件 JSON 字段与示例）：[docs.aws.amazon.com](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-event-reference.html)
+- AWS CloudTrail User Guide · Logging data events（S3 GetObject/PutObject/DeleteObject、Lambda Invoke 等数据事件）：[docs.aws.amazon.com](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/logging-data-events-with-cloudtrail.html)
+- AWS VPC User Guide · Logging IP traffic using VPC Flow Logs（功能、目的地与限制入口）：[docs.aws.amazon.com](https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs.html)
+- AWS VPC User Guide · Flow log records（字段、默认最大聚合间隔 10 分钟、可选 1 分钟、start/end、action）：[docs.aws.amazon.com](https://docs.aws.amazon.com/vpc/latest/userguide/flow-log-records.html)
+- AWS VPC User Guide · Flow logs limitations（不记录的部分流量、有限覆盖、Nitro 聚合间隔说明）：[docs.aws.amazon.com](https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs-limitations.html)
+- AWS CloudWatch Logs · CloudWatch Logs Insights language query syntax（fields/filter/stats 等命令）：[docs.aws.amazon.com](https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/CWL_QuerySyntax.html)
+- Microsoft Learn · Activity Log in Azure Monitor（控制面操作、90 天保留、诊断设置导出与延迟）：[learn.microsoft.com](https://learn.microsoft.com/en-us/azure/azure-monitor/essentials/activity-log)
+- Microsoft Learn · Sign-in logs in Microsoft Entra ID（交互式/非交互式/服务主体/托管标识登录）：[learn.microsoft.com](https://learn.microsoft.com/en-us/entra/identity/monitoring-health/concept-sign-ins)
+- Microsoft Learn · How to stream activity logs to an event hub（Entra 日志的诊断设置导出）：[learn.microsoft.com](https://learn.microsoft.com/en-us/entra/identity/monitoring-health/howto-stream-logs-to-event-hub)
+
+
+## 常见问题
+### CloudTrail 事件历史够查 90 天，为什么还要 trail？
+事件历史只提供过去 90 天的管理事件视图，且不是可长期保存的完整数据源；trail 才能把事件持续投递到 S3、CloudWatch Logs 等目的地，并可覆盖组织范围、配置数据事件和长期留存。默认 trail/事件数据存储记录管理事件，不记录数据事件或 Insights，需要显式开启。
+### VPC Flow 能看到访问了哪个 URL、哪个文件或哪个域名吗？
+通常不能。VPC Flow Logs 记录的是 IP 流（五元组、源/目的地址与端口、协议、包数、字节数、ACCEPT/REJECT、起止时间等），不含应用层载荷、URL、HTTP Host 或文件内容；它也不覆盖所有流量（如实例访问 Amazon DNS 的流量）。域名解析要看 DNS 日志或代理日志，应用访问要看应用/审计日志；Flow 用于和它们做时间与 IP 的交叉验证。
+### Azure Activity Log 和 Entra 登录日志是一回事吗？
+不是。Activity Log 记录 Azure 资源管理面（control plane）操作，例如创建虚拟机、修改 Key Vault 访问策略；默认在 Azure Monitor 保留 90 天。Entra sign-in logs 记录身份登录事件，分为交互式用户、非交互式用户、服务主体、托管标识等类型。两者可通过 Diagnostic settings 导出到 Log Analytics/事件中心/存储，用时间、IP 与身份关联。
+### 跨源关联最容易错在哪？
+常见错误是把不同来源的时间、IP 与主体直接等同：CloudTrail、VPC Flow、Azure/Entra 日志的字段格式和时区不同，事件时间与入库时间也不同；NAT/代理/CDN 会导致源 IP 变化，日志还可能延迟、缺字段或重复。应先统一到 UTC，区分事件时间与写入时间，保留原始日志，再用多个标识（时间窗、IP、账号/角色、请求/实例 ID）交叉，不能只凭一个 IP 定性。
 
 ----
 <!-- article: https://www.souljian.cn/p/c2-infrastructure-redirector-cdn-fronting/ -->
