@@ -2,10 +2,655 @@
 
 > 站点：https://www.souljian.cn
 > 作者：SoulJian
-> 内容：全站 266 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
+> 内容：全站 270 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
 > 引用时请保留每篇的 URL 与作者署名。
 > 使用边界：文中命令仅用于自有环境或已获授权的系统。
 
+
+----
+<!-- article: https://www.souljian.cn/p/ad-trust-forest-cross-domain/ -->
+# AD 信任与跨域：域信任、林信任与信任密钥
+
+- URL: https://www.souljian.cn/p/ad-trust-forest-cross-domain/
+- 分类: 域渗透
+- 标签: 域渗透、Active Directory、权限提升、安全运维
+- 发布: 2026-12-23 / 更新: 2026-12-23
+- 摘要: AD 信任与跨域审计：信任方向、SID 过滤、选择性认证、SIDHistory 与信任密钥（TDO 属性），以及只读枚举、事件判读与加固。
+
+
+**只在自有或已获书面授权的 AD 域、林与测试环境做只读查询与审计。不要跨信任访问未授权资源；不要读取、展示或导出信任密钥（trustAuthIncoming、trustAuthOutgoing）的具体值，审计命令只显式读取信任方向、属性、类型等安全字段；不要修改信任、SID 过滤与权限配置，任何变更都走组织审批与变更管理。**
+
+**一句话结论**：信任关系只提供跨域的名称查找与认证通道，不等于资源授权；判断跨域安全要看信任方向与属性（SID 过滤、quarantine、treat-as-external、cross-organization）、SIDHistory 与 TDO 里的信任认证信息，以及资源 ACL。只读枚举应围绕 TDO 属性、SIDHistory 与域间信任账户展开，监控 4706、4707、4716、4765 等事件，加固靠最小化信任、保持 SID 过滤、按需启用选择性认证。
+
+依据 MS-ADTS 的 TDO 属性、trustAttributes、trustDirection、域间信任账户与 MS-PAC 的 SID 过滤规则，以及 Windows 安全审计事件与 Get-ADTrust 文档核对（2026-12-23）。文中命令为只读检查，未在真实企业域执行。
+
+## 一、信任关系在 AD 里是什么
+
+域信任是两个域（或林）之间的一条认证通道：一个域的用户可以拿另一个域的 TGT 或服务票据，访问对方被授权访问的资源。AD 把每条信任保存为一个 Trusted-Domain 对象（TDO），TDO 位于域内 System 容器下，按受信任域的 FQDN 命名（MS-ADTS）。它的关键属性包括：
+
+- `trustDirection`：信任方向；
+- `trustAttributes`：信任属性标志；
+- `trustType`：信任类型（例如 Windows NT 或 MIT，MS-ADTS 的 Trust-Type 属性说明）；
+- `trustPartner`：受信任域；
+- `trustAuthIncoming`、`trustAuthOutgoing`：传入、传出方向的认证信息；
+- `msDS-TrustForestTrustInfo`、`securityIdentifier`：林信任信息与信任域 SID。
+
+### 1. 信任方向怎么读
+
+MS-ADTS 的 trustDirection 属性有四个有效值：
+
+| 值 | 含义 |
+| --- | --- |
+| `TRUST_DIRECTION_DISABLED` | 信任存在但被禁用 |
+| `TRUST_DIRECTION_INBOUND` | 受信任域信任本域执行名称查找和认证 |
+| `TRUST_DIRECTION_OUTBOUND` | 本域信任受信任域执行名称查找和认证 |
+| `TRUST_DIRECTION_BIDIRECTIONAL` | 双向 |
+
+注意方向字段描述的是「谁可以来认证谁」，不是「谁能访问谁的资源」。有传出的认证通道也不等于对方用户能在你的资源上拿到权限。
+
+### 2. trustAttributes 里的关键标志
+
+MS-ADTS（6.1.6.7.9）列出的标志很多，与防御判断最相关的有：
+
+- `TRUST_ATTRIBUTE_WITHIN_FOREST`（0x20）：受信任域在同一林内；
+- `TRUST_ATTRIBUTE_FOREST_TRANSITIVE`（0x08）：林根之间的跨林信任；
+- `TRUST_ATTRIBUTE_NON_TRANSITIVE`（0x01）：信任不可传递；
+- `TRUST_ATTRIBUTE_QUARANTINED_DOMAIN`（0x04）：受信任域被隔离，按 MS-PAC 的 SID 过滤规则处理；
+- `TRUST_ATTRIBUTE_TREAT_AS_EXTERNAL`（0x40）：把跨林信任在 SID 过滤上按外部信任对待（放松原有的严格过滤）；
+- `TRUST_ATTRIBUTE_CROSS_ORGANIZATION`（0x10）：信任指向组织之外的域或林，其行为见 MS-KILE 3.3.5.7.5；
+- `TRUST_ATTRIBUTE_CROSS_ORGANIZATION_NO_TGT_DELEGATION` 与 `TRUST_ATTRIBUTE_CROSS_ORGANIZATION_ENABLE_TGT_DELEGATION`：控制该信任下票据是否可用于委派。
+
+这些标志是「这条信任到底放行了什么」的核心，只读枚举时应当优先解读它们。
+
+## 二、SIDHistory 与 SID 过滤
+
+### 1. SIDHistory 是什么
+
+AD 的 SID-History 属性保存对象从一个域移动到另一个域之前的旧 SID；移动时会生成新的 objectSID，旧值追加到 sIDHistory，且由系统写入。微软的「Security Identifiers」说明还指出，用户登录成功后，域认证服务会查询与用户关联的全部 SID，一并放入访问令牌。
+
+### 2. 为什么跨信任要过滤 SID
+
+如果旧 SID 在跨越信任边界时仍然被接受，一个身份就可能拿到目标域里「原本属于别人」的访问权限。MS-PAC（4.1.2.2 SID Filtering and Claims Transformation）按信任边界类型规定了不同的过滤规则，例如：
+
+- **跨林（CrossForest）**：允许另一个林内各域的 SID 通过，不允许本地林的 SID 通过；
+- **外部（External）**：不允许本地林的 SID 通过外部信任进入；
+- **隔离外部（QuarantinedExternal）**：只允许受信任域自己的 SID 通过；
+- **林内隔离（QuarantinedWithinForest）**：父域信任中的隔离域只允许 Enterprise Domain Controllers SID 及 TDO 描述的内容。
+
+`TRUST_ATTRIBUTE_QUARANTINED_DOMAIN` 表示信任域被隔离并适用 SID 过滤；`TRUST_ATTRIBUTE_TREAT_AS_EXTERNAL` 则把跨林信任按外部信任的过滤强度处理，文档说明这个属性会「放松」跨林信任的过滤严格度。
+
+### 3. 只读检查 SIDHistory
+
+```powershell
+Import-Module ActiveDirectory
+
+Get-ADUser -Filter * -Properties SIDHistory |
+  Where-Object { $_.SIDHistory } |
+  Select-Object Name, DistinguishedName, SIDHistory
+```
+
+在迁移完成后仍有 SIDHistory 的用户、或出现与变更无关的 SIDHistory，值得核实。审计前先确认当前账号有读取这些属性的权限。
+
+## 三、信任密钥与域间信任账户
+
+### 1. 信任密钥在 TDO 里
+
+TDO 的 `trustAuthIncoming`、`trustAuthOutgoing` 是「传入、传出方向的认证信息」，trustDirection 文档还说明：如果 inbound 标志置位，则对象上存在 trustAuthIncoming；如果 outbound 标志置位，则存在 trustAuthOutgoing。可以把它们理解为维护跨域认证（Kerberos 跨域密钥）的信任凭据，具体取值属于敏感信息，不应出现在报告、截图或工单中。
+
+只读审计只需要知道「认证信息是否存在、信任对象与属性是否正确」：按 MS-ADTS，trustDirection 的 inbound 或 outbound 标志置位就说明对应的 trustAuthIncoming 或 trustAuthOutgoing 存在，不必读取这两个字段的具体值。再检查谁能修改 TDO，对信任的增删改应走变更审批与监控。
+
+### 2. 域间信任账户
+
+MS-ADTS 还描述了与信任关联的域间信任账户：当 trustDirection 为 inbound 或 bidirectional 时，Users 容器里会有一个域间信任账户，其 sAMAccountName 形如 `<NetBIOS名>$`，与 TDO 的 flatName 对应。它本质上是信任关系的一部分，不是普通业务账号。审计时应确认：
+
+- 哪些信任仍然需要，对应的信任账户与信任对象是否都已清理；
+- 谁对这些账户与 TDO 有修改权限；
+- 是否存在与信任无关、却以 `$` 结尾的可疑账户。
+
+## 四、只读枚举与会读属性
+
+先用微软的 `Get-ADTrust`（文档说明它返回目录内所有 trusted domain objects）确认有哪些信任；只取默认输出，不展开全部属性：
+
+```powershell
+Get-ADTrust -Filter *
+```
+
+需要看具体属性时，按 MS-ADTS 中 TDO 的存储位置显式读取安全字段（不读取 trustAuthIncoming、trustAuthOutgoing 这两个信任认证信息）：
+
+```powershell
+$sys = "CN=System,$((Get-ADDomain).DistinguishedName)"
+Get-ADObject -LDAPFilter "(objectClass=trustedDomain)" -SearchBase $sys `
+  -Properties trustDirection,trustAttributes,trustType,trustPartner,msDS-TrustForestTrustInfo |
+  Format-List Name, trustDirection, trustAttributes, trustType
+```
+
+读结果时至少回答四个问题：
+
+1. 这条信任是否仍被业务需要？方向是单向还是双向？
+2. 它是林内信任、跨林信任还是外部或跨组织信任？`trustAttributes` 里有没有 TATE（放松过滤）这类需要确认的标志？
+3. 是否启用了隔离（TAQD）或组织外标志（TACO）？对应的 SID 过滤与访问控制是否符合预期？
+4. 信任方向与属性是否异常，域间信任账户或 SIDHistory 是否有不应存在的使用？（认证信息是否存在可由 trustDirection 判断，不必读其值）
+
+同时，站内 [BloodHound：把域里的权限关系画成图](https://www.souljian.cn/p/bloodhound-ad-attack-path/) 与 [域内信息收集](https://www.souljian.cn/p/domain-recon-normal-user/) 两篇分别给出了图分析与普通域用户可见的信任信息，可配合本文使用；域、OU、GPO 等基础概念见 [AD 域基础](https://www.souljian.cn/p/active-directory-basics-ou-gpo/)。信任关系本身只是图上的边，最终是否能访问资源还要看 ACL。
+
+## 五、检测与事件判读
+
+Windows 安全审计对信任与 SIDHistory 的关键事件：
+
+| 事件 ID | 含义 |
+| --- | --- |
+| 4706 | 新建域信任（在域控上产生） |
+| 4707 | 删除域信任 |
+| 4716 | 受信任域信息被修改 |
+| 4765 | 账户被添加 SIDHistory（4766 为失败尝试） |
+
+把这几类事件集中到 SIEM，并为「期望的信任清单」建基线：出现新的 4706、预期外的 4716、或非迁移窗口的 4765，就应核对变更单。跨域认证本身还会体现在 Kerberos 的 4768、4769 等事件上，可结合域控日志按账号、时间与域名聚合，排查异常登录路径。
+
+## 六、加固与修复
+
+1. **最小化信任**：只保留业务确实需要的信任；删除不再使用的信任（删除动作会记入 4707）。
+2. **保留 SID 过滤**：按 MS-PAC 的边界规则理解过滤强度；对需要隔离的外部或林信任保留 quarantine 标志；除非明确知道后果，不要启用 `TRUST_ATTRIBUTE_TREAT_AS_EXTERNAL` 去放松跨林过滤。
+3. **按需使用选择性认证**：`TRUST_ATTRIBUTE_CROSS_ORGANIZATION` 置位时，MS-KILE 规定 KDC 处理 TGS 请求会对目标服务器 AD 账户对象做 ACL 检查（需要 `ACTRL_DS_CONTROL_ACCESS`），不通过就拒绝。这正是对组织外访问收紧权限的机制，对应选择性认证的访问控制行为；是否启用该选项，以信任向导与实际配置为准。
+4. **管好 SIDHistory**：只用于迁移场景，迁移完成后清理；用 4765 监控新增，并限制谁能写入。
+5. **保护 TDO 与信任账户**：限制能读取、修改 TDO 与域间信任账户的高权限角色；如果怀疑信任凭据被滥用，按组织的应急与域恢复流程评估处理。
+6. **变更与监控**：把信任方向、属性、SID 过滤、选择性认证纳入定期复核；对 4706、4707、4716、4765 告警。
+
+## 七、小结
+
+AD 信任不是「建完就自动互通」：方向决定谁能来认证，`trustAttributes` 决定这条信任在 SID 过滤、隔离、跨组织访问上的行为，SIDHistory 与信任密钥则决定了令牌和票据里到底带着什么。审计的思路是**用只读命令把 TDO 属性展开、看 SIDHistory 与信任账户、把 4706/4716/4765 纳入监控**；加固的思路是**只留必要的信任、保持 SID 过滤、按需选择性认证、管好 TDO 与迁移遗留**。
+
+## 外部核验
+
+- MS-ADTS · Essential Attributes of a Trusted Domain Object（TDO 在 System 容器，trustDirection、trustAttributes、trustAuthIncoming、trustAuthOutgoing 等属性）：[learn.microsoft.com](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/c9efe39c-f5f9-43e9-9479-941c20d0e590)
+- MS-ADTS · trustAttributes（TAQD、TAFT、TACO、TAWF、TATE 等标志含义）：[learn.microsoft.com](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/e9a2d23c-c31e-4a6f-88a0-6646fdb51a3c)
+- MS-ADTS · trustDirection（四个方向值，以及 trustAuthIncoming、trustAuthOutgoing 与方向的关系）：[learn.microsoft.com](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/5026a939-44ba-47b2-99cf-386a9e674b04)
+- MS-ADTS · Essential Attributes of Interdomain Trust Accounts（域间信任账户与 `<NetBIOS名>$` 命名）：[learn.microsoft.com](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/ac527b5b-0e88-48a1-8c73-497d40388d04)
+- MS-PAC · SID Filtering and Claims Transformation（4.1.2.2，按信任边界类型规定 SID 过滤）：[learn.microsoft.com](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-pac/55fc19f2-55ba-4251-8a6a-103dd7c66280)
+- MS-KILE · Cross-Domain Trust and Referrals（3.3.5.7.5，TACO 置位时的 ACL 检查与 KDC_ERROR_POLICY）：[learn.microsoft.com](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-kile/bac4dc69-352d-416c-a9f4-730b81ababb3)
+- SID-History attribute（旧 SID 在对象移动时写入 sIDHistory）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows/win32/adschema/a-sidhistory)
+- Trust-Auth-Incoming attribute（传入方向的认证信息）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows/win32/adschema/a-trustauthincoming)
+- Security Identifiers（登录时汇总关联 SID、SIDHistory 说明）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-security-identifiers)
+- Get-ADTrust（返回目录内的 trusted domain objects）：[learn.microsoft.com](https://learn.microsoft.com/en-us/powershell/module/activedirectory/get-adtrust)
+- Windows 安全审计事件 4706（新建信任）、4716（受信任域信息被修改）、4765（添加 SIDHistory）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4706)、[learn.microsoft.com](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4716)、[learn.microsoft.com](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4765)
+
+
+## 常见问题
+### 建立了域信任，就能直接访问对方的资源吗？
+不能。信任提供的是跨域的名称查找与认证通道；访问资源还需要目标资源上的 ACL 授予该身份权限。反过来，只靠信任关系就假定对方能看全部资源也不对，要分别看信任方向、SID 过滤、选择性认证等设置，以及资源 ACL。
+### 信任密钥是什么，存在哪里？
+微软的 MS-ADTS 规范把信任关系保存在 Trusted-Domain 对象（TDO）里，对象位于 System 容器下，关键属性包括 trustDirection、trustAttributes、trustType、trustPartner、trustAuthIncoming、trustAuthOutgoing 与 msDS-TrustForestTrustInfo 等。trustAuthIncoming、trustAuthOutgoing 保存的是信任的认证信息（信任密钥），只应被高权限角色读取与维护；审计时不读取、不展示、不导出这两个字段的具体值，只用 trustDirection 等安全属性做判断。
+### SIDHistory 和 SID 过滤为什么总一起出现？
+SIDHistory 保存对象从一个域移动到另一个域之前的旧 SID；登录时域认证服务会把用户关联的 SID 放进访问令牌。跨域或跨林时，如果令牌里带进了对方不认可的 SID，就可能访问到原本不属于自己的资源，所以 MS-PAC 按信任类型规定 SID 过滤规则：跨林信任只允许另一个林内各域的 SID、不允许本地林的 SID 通过；外部信任不允许本地林的 SID 通过；隔离外部信任只允许受信任域自己的 SID。
+### 怎么发现有人新建或改了信任？
+在 Windows 安全审计事件里，域控制器的审核认证策略更改子类别会产生 4706（新建域信任）、4707（删除信任）、4716（修改受信任域信息）；添加 SIDHistory 有 4765。把这几类事件纳入集中日志与告警，对照变更单，就能发现异常信任或 SIDHistory 改动。
+
+----
+<!-- article: https://www.souljian.cn/p/android-exported-components-vulnerability/ -->
+# Android 组件导出漏洞：四类组件与权限
+
+- URL: https://www.souljian.cn/p/android-exported-components-vulnerability/
+- 分类: 工具类
+- 标签: 移动安全、APK、代码审计
+- 发布: 2026-12-23 / 更新: 2026-12-23
+- 摘要: Android 组件导出漏洞：exported、intent-filter、权限与 protectionLevel，Manifest 静态审查、验证步骤与加固。
+
+
+**只在自有或已获书面授权的 App、测试设备与测试账号上做静态审查和验证，不要尝试访问他人 App 的组件、私有数据或线上服务。本文不提供绕过校验或攻击他人的步骤；工作机没有 Android 设备，文中只写验证步骤与判据，没有真实设备回显。**
+
+**一句话结论**：Android 组件导出风险来自「组件可被其他 App 或用户通过 Intent、Binder 触发」加「缺少权限或权限保护级别不当」加「组件处理的数据或功能敏感」；审查看 Manifest 的 exported、intent-filter、permission 与 authority，再看代码里的输入校验，修复是默认不导出、显式声明、用合适的权限保护并校验外部输入。
+
+依据 OWASP MASTG 的导出组件测试项（MASTG-TEST-0364/0365/0366）、Content Provider 与组件访问最佳实践、Intent 与 IPC 知识页，以及 MASVS-PLATFORM-1 核对（2026-12-23）。
+
+## 一、四类组件为什么能成为入口
+
+Android 应用运行在各自的沙箱里，进程间通信（IPC）通过 Binder 等系统机制完成（MASTG-KNOW-0020）。Android 把常见入口做成四类组件：
+
+- **Activity**：界面与功能入口，可被 Intent 启动；
+- **Service**：后台任务或绑定接口，可被启动或绑定；
+- **Broadcast Receiver**：接收广播（包括代码里动态注册的）；
+- **Content Provider**：以 URI 暴露结构化数据或文件，通过 ContentResolver 读写。
+
+MASVS-PLATFORM-1 的要求就是「应用安全地使用 IPC 机制」，其关联弱点包括对应用组件缺乏认证或授权、Intent 使用不当等。也就是说，风险不只在某个属性写错，而在「别的 App 能不能触发你的组件、触发后能做什么、有没有做认证授权」。
+
+Intent 有两种（MASTG 知识页）：显式 Intent 指明目标包名或组件类，通常用于应用内部通信；隐式 Intent 不指名具体组件，只声明 action、data、category，由系统匹配已安装组件的 `<intent-filter>`。隐式解析意味着动作可能被其他应用接收，这也是内部通信更推荐显式 Intent 的原因。
+
+## 二、导出的判定：Manifest 上到底看什么
+
+`android:exported` 是核心，但它的语义随版本、组件类型变化（MASTG 最佳实践 MASTG-BEST-0052）：
+
+- 默认值在不同 Android 版本和组件类型之间变过；历史上，有 intent-filter 的组件在未显式设置时默认被导出；
+- 从 Android 12（API 31）起，带 intent-filter 的 activity、service、broadcast receiver 必须显式声明 `android:exported`；
+- 对 Content Provider，MASTG 的枚举指南写明：`android:exported="true"` 即为导出；targetSdk 不高于 API 16 且未设置 exported 时按历史默认也为导出（MASTG-BEST-0049 则指出从 API 17 起默认不导出）。
+
+因此**看到没有 `android:exported`，不能直接判定为不导出**，要结合 targetSdk 与组件类型。
+
+权限是第二道门。MASTG 测试项的共同判据是：导出的组件若定义了带合适 protectionLevel 的 `android:permission`，并且确实需要该权限才能访问敏感功能，风险就受到控制；反之，导出且没有权限保护、又能访问敏感功能的组件就是问题。
+
+| 组件 | 关键 Manifest 声明 | 重点看什么 |
+| --- | --- | --- |
+| Activity | `android:exported`、`intent-filter`、`android:permission` | 外部 App 能否用 Intent 启动并触发敏感操作 |
+| Service | `android:exported`、`android:permission` | 外部 App 能否启动或绑定并调用接口 |
+| Broadcast Receiver | `android:exported`、`android:permission`、`intent-filter` | 外部 App 能否发送广播触发处理逻辑 |
+| Content Provider | `android:exported`、`android:authorities`、`android:readPermission`、`android:writePermission`、`android:grantUriPermissions` | 外部 App 能否查询或写入数据、URI 范围是否过宽 |
+
+Content Provider 还需要注意权限的 `protectionLevel`（MASTG-BEST-0049）：`normal` 在安装时自动授予，`dangerous` 需要用户批准，`signature` 只授予与声明方同一开发者证书签名的应用。客户端 Manifest 里的 `<uses-permission>` 只是申请，是否授予取决于保护级别。
+
+## 三、静态审查步骤（授权 App）
+
+以下步骤只针对自有或获授权的 APK，不涉及绕过任何保护。
+
+### 1. 准备 Manifest 与代码
+
+用 jadx 或 apktool 解包，取得 `AndroidManifest.xml` 与反编译代码（工具用法见站内 [APK 反编译与脱壳](https://www.souljian.cn/p/apk-decompile-unpack-jadx-frida/)）：
+
+```bash
+jadx -d out app.apk
+# 或
+apktool d app.apk -o out
+```
+
+### 2. 列出导出的组件
+
+如果 Manifest 已解码为标准 XML，MASTG 给出的做法包括：
+
+```bash
+# 列出 provider 的名称、authority 与导出状态
+xmlstarlet sel -t -m "//provider" -v "@android:name" -o " authorities=" \
+  -v "@android:authorities" -o " exported=" -v "@android:exported" -n AndroidManifest.xml
+
+# 也可以不解码整个 XML，直接用 aapt2 看组件声明
+aapt2 d xmltree app.apk --file AndroidManifest.xml | grep -A4 "E: provider"
+```
+
+在已安装该 App 的授权设备上，MASTG 还给出了用 `adb shell dumpsys package <package_name>` 查看已注册 provider 的选项（注意 shell 的权限与普通应用不同，结果仅作参考）。把所有 `android:exported="true"` 的组件、带 intent-filter 的隐式入口、以及声明了 `permission` 的组件列成表，逐项确认权限与保护级别。
+
+### 3. 读组件代码
+
+对每个导出组件，回到代码看三件事：
+
+1. **外部输入是否被当数据处理**：Activity 的 `getIntent()` 取出的 extras、Service 的 Intent 参数、Receiver 的 `onReceive` 内容、Provider 的 `query/insert/update/delete` 路径与 selection 参数。MASTG 最佳实践 MASTG-BEST-0057 要求把来自外部组件的数据（Intent extras、activity 结果、ContentProvider 结果）当作不可信数据校验，例如校验 URI scheme、优先处理 `content://` 而不是 `file://`，防止任意文件访问与路径穿越。
+2. **有没有权限检查或调用方检查**：除了 Manifest 权限，代码里是否校验调用方身份或业务授权。
+3. **会不会拼进查询或命令**：Provider 是否把 URI 路径片段或 selection 直接拼进 SQL（MASTG 的 SQL 注入测试项 MASTG-TEST-0339 明确以 `getPathSegments()`、`SQLiteQueryBuilder.appendWhere()` 等拼接为失败判据）。
+
+## 四、动态验证步骤（授权设备 + 测试 App）
+
+静态审查给出候选，动态验证确认「普通第三方 App 视角下是否真的可调用」。准备一台授权测试设备或模拟器，以及一个只用于测试的 App（不申请目标组件要求的权限），然后：
+
+1. **确认目标 App 版本与组件名**：静态得到的包名、组件类名、authority/path。
+2. **测试导出的 Activity/Service/Receiver**：在测试 App 里用显式 Intent 指向目标组件（设置包名与类名，或 `setClassName`），传入无害参数，观察目标是否被启动、是否产生可观察的动作；Receiver 则发送匹配的广播。若组件需要 Intent 动作或 extras，按静态分析得到的结构构造。行为结果与静态判据对照。
+3. **测试导出的 Content Provider**：在测试 App 中用 `ContentResolver` 对 `content://<authority>/<path>` 发起查询或写入（只做读取或无害写入，按授权范围）。关注是否返回数据、是否接受拼接入参、是否会暴露文件路径。MASTG 的 provider 枚举与交互实践给出了 Manifest、adb 与工具三种方式，测试 App 才是「普通第三方应用视角」。
+4. **记录结果**：成功调用、抛 `SecurityException`、被权限拦截、或组件不存在，都要记录；把测试 App 是否声明权限、目标 `protectionLevel`、结果一起写进报告。
+
+注意：`adb shell`（shell UID）权限高于普通安装的应用，用它成功调用不等于任意第三方 App 都能调用；反过来，用测试 App 验证也被拒，才是较可靠的「受权限保护」判据。
+
+## 五、影响与常见误判
+
+**影响**（同一设备内）：
+
+- 其他 App 可以启动导出的 Activity 或 Service、发送广播，触发原本只应从应用正常流程进入的功能；
+- 导出的 Content Provider 可能被未授权读取或写入数据，或因为 URI 参数拼接导致 SQL 注入（MASTG-TEST-0339）；外部数据未校验还可导致路径穿越或任意文件访问（MASTG-BEST-0057）；
+- 如果组件返回的数据被回传给调用方，还可能造成信息泄露。
+
+**常见误判**：
+
+- 导出但被 `signature` 级权限保护：第三方应用拿不到该权限，通常不是可被任意应用利用的问题；
+- 只看 `android:exported="true"` 不看权限与功能：导出的空组件或只做无敏感动作的组件风险低；
+- 用 adb shell 的结果下结论：shell 有更高权限；
+- 忽略隐式 Intent 与 intent-filter：带 intent-filter 的组件可能在旧版本默认导出，且动作可被其他应用匹配；
+- 把导出组件说成「远程可利用」：它通常是本机 IPC 层面的暴露，遥控的前提是攻击者已经能在设备上安装应用或已有其他入口。
+
+## 六、修复与加固
+
+1. **默认不导出**：不需要被其他 App 访问的组件显式写 `android:exported="false"`（MASTG-BEST-0052）；不要依赖版本默认值。
+2. **必须导出时加权限**：给导出的 Activity、Service、Receiver 配置合适的 `android:permission`；对 Content Provider 用 `android:readPermission`、`android:writePermission` 或 `android:permission`，并把保护级别设为能挡住第三方应用的类型（如 `signature`）。MASTG-BEST-0049 强调只导出真正需要的组件、收窄 URI 范围。
+3. **校验外部输入**：按 MASTG-BEST-0057 校验来自 Intent extras、Activity 结果、ContentProvider 结果的数据与 URI，优先 `content://`；Provider 的 URI 参数与 selection 用参数化查询，不要拼接。
+4. **内部通信用显式 Intent**：MASTG-BEST-0056 建议同一应用组件间用显式 Intent，避免被第三方通过隐式解析接收；对动态注册的 Receiver 也检查导出与 intent-filter。
+5. **回归验证**：改完重新跑静态检查与第五节的手工验证，确认第三方测试 App 被正确拒绝；相关本地数据与存储的检查见站内 [Android 本地数据自查](https://www.souljian.cn/p/android-local-data-storage-logs-backups/)，网络层与证书固定的评估见 [Android 证书固定评估](https://www.souljian.cn/p/android-certificate-pinning-assessment/)。
+
+## 七、小结
+
+Android 的组件导出不是单看一个布尔值：**导出状态（版本相关的默认值、intent-filter）＋权限与保护级别＋组件实际暴露的功能和数据**三者一起，才构成一个漏洞判据。审查的顺序是先在 Manifest 里列组件与权限，再读代码看输入校验与敏感动作，最后在授权设备上用普通测试 App 验证「能不能真的被调用」。修复的顺序是默认不导出、必须导出时加合适权限、把外部输入当作不可信数据处理。
+
+## 外部核验
+
+- OWASP MASVS · MASVS-PLATFORM-1（应用安全地使用 IPC 机制）：[mas.owasp.org](https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-1/)
+- MASTG · MASTG-KNOW-0020 进程间通信（IPC）机制（Binder 与各 IPC 机制）：[mas.owasp.org](https://mas.owasp.org/MASTG/knowledge/android/MASVS-PLATFORM/MASTG-KNOW-0020/)
+- MASTG · MASTG-TEST-0364 导出且未受保护的 Activity：[mas.owasp.org](https://mas.owasp.org/MASTG/tests/android/MASVS-PLATFORM/MASTG-TEST-0364/)
+- MASTG · MASTG-TEST-0365 导出且未受保护的 Service：[mas.owasp.org](https://mas.owasp.org/MASTG/tests/android/MASVS-PLATFORM/MASTG-TEST-0365/)
+- MASTG · MASTG-TEST-0366 导出且未受保护的 Broadcast Receiver：[mas.owasp.org](https://mas.owasp.org/MASTG/tests/android/MASVS-PLATFORM/MASTG-TEST-0366/)
+- MASTG · MASTG-BEST-0052 限制对 Android 应用组件的访问（显式 exported 与 Android 12 要求）：[mas.owasp.org](https://mas.owasp.org/MASTG/best-practices/MASTG-BEST-0052/)
+- MASTG · MASTG-BEST-0049 限制并校验对导出 Content Provider 的访问（readPermission、writePermission、protectionLevel）：[mas.owasp.org](https://mas.owasp.org/MASTG/best-practices/MASTG-BEST-0049/)
+- MASTG · MASTG-BEST-0057 清理来自外部组件的数据（URI 校验、优先 content://）：[mas.owasp.org](https://mas.owasp.org/MASTG/best-practices/MASTG-BEST-0057/)
+- MASTG · MASTG-BEST-0056 内部 IPC 使用显式 Intent：[mas.owasp.org](https://mas.owasp.org/MASTG/best-practices/MASTG-BEST-0056/)
+- MASTG · MASTG-KNOW-0025 显式与隐式 Intent：[mas.owasp.org](https://mas.owasp.org/MASTG/knowledge/android/MASVS-PLATFORM/MASTG-KNOW-0025/)
+- MASTG · MASTG-TECH-0163 枚举 Content Provider（manifest、aapt2 与 adb 方式）：[mas.owasp.org](https://mas.owasp.org/MASTG/techniques/android/MASTG-TECH-0163/)
+- MASTG · MASTG-TEST-0339 Content Provider 中的 SQL 注入：[mas.owasp.org](https://mas.owasp.org/MASTG/tests/android/MASVS-CODE/MASTG-TEST-0339/)
+
+
+## 常见问题
+### android:exported 没写，到底是导出还是没导出？
+不能一概而论。OWASP MASTG 的说明是默认值随 Android 版本和组件类型变化，带 intent-filter 的组件在旧版本上默认会被导出；从 Android 12（API 31）起，带 intent-filter 的 activity、service、receiver 必须显式声明 android:exported。Content Provider 的导出判定是 exported=true，或 targetSdk 不高于 API 16 且未设置 exported。审查时不要把没写当成没导出，要按目标平台版本与组件类型核对。
+### 组件导出了就一定是漏洞吗？
+不一定。MASTG 测试用例把问题定义为导出、未用合适权限保护、并暴露了敏感功能；如果导出的组件只做无敏感数据的动作，或用 signature 级权限限制为同一签名证书的应用才能调用，风险就不同。判据要同时看导出状态、权限及其保护级别、组件实际能做什么。
+### Content Provider 的 readPermission 和 writePermission 有什么区别？
+MASTG 的最佳实践写明：android:readPermission 是读取或查询 provider 所需权限，android:writePermission 是插入、更新、删除所需权限，android:permission 同时约束读写但会被 readPermission 或 writePermission 覆盖。声明了权限还要看 protectionLevel，例如 signature 级只授予同一开发者证书签名的应用。
+### 没有 Android 设备能做这个评估吗？
+可以做静态部分：解包 APK，审查 AndroidManifest 中的 exported、intent-filter、permission 与 authority，再读对应组件的代码，看输入校验、权限检查与是否暴露敏感功能。动态验证需要授权设备和测试应用：用一个没有声明相关权限的测试 App，向目标组件发送显式 Intent 或查询 provider，观察是否成功；不要用 adb shell 的高权限结果代替普通第三方应用的视角。
+
+----
+<!-- article: https://www.souljian.cn/p/serverless-security-function-permissions/ -->
+# Serverless 安全：函数权限与事件注入
+
+- URL: https://www.souljian.cn/p/serverless-security-function-permissions/
+- 分类: 云与容器
+- 标签: 云安全、权限提升、安全运维、配置安全
+- 发布: 2026-12-23 / 更新: 2026-12-23
+- 摘要: Serverless 安全自查：Lambda 执行角色最小权限、资源策略与事件源映射，事件注入的风险、验证步骤、只读审计命令与加固。
+
+
+**只对自有或已获书面授权的 AWS 账号、函数与事件源做只读检查；不要向他人函数发送事件或做注入测试。需要验证时只用自己账号里的测试函数与无害数据，命令中的函数名、角色名、账号 ID 均为占位符。本文没有在真实 AWS 账号执行命令。**
+
+**一句话结论**：Serverless 的权限面有两层——函数的执行角色（它能访问什么）与调用方或资源策略（谁能调用它）——事件源传来的数据则是外部输入；审计时把执行角色策略、资源策略、函数 URL 与事件源映射逐项展开，防守靠最小权限、显式授权、输入校验与可观测性。
+
+依据 AWS Lambda 的执行角色、资源策略、事件源映射、函数 URL 与事件过滤文档，AWS IAM 最佳实践、CloudTrail 数据事件说明与 OWASP 输入校验、命令注入防护 Cheat Sheet 核对（2026-12-23）。
+
+## 一、先分清两层权限
+
+Lambda 函数运行时，AWS 会自动代入执行角色（execution role）。AWS 文档说明：执行角色是一个 IAM 角色，授予函数访问 AWS 服务与资源的权限，例如向 CloudWatch 写日志、向 X-Ray 上传跟踪数据；角色的信任策略必须把 Lambda 服务主体 `lambda.amazonaws.com` 列为受信任服务。文档还提醒不要在函数代码里手动调用 `sts:AssumeRole` 去代入执行角色。
+
+第二层是调用权限。资源策略（resource-based policy）是附加在函数、版本或别名上的 JSON 文档，用来把访问权限授予其他 AWS 账号、用户、组织或 AWS 服务。AWS 文档列出每条语句的四个核心元素：`Principal`（授权对象）、`Action`（允许或拒绝的 API 操作）、`Effect`（允许或拒绝）、`Resource`（作用于哪个函数、版本或别名）。
+
+| 层 | 问的问题 | 在哪里看 |
+| --- | --- | --- |
+| 执行角色 | 函数运行后能读写哪些 AWS 资源？ | 角色附加的托管策略、内联策略、信任策略 |
+| 调用权限 | 谁能触发这个函数？ | 函数的资源策略、函数 URL 的 AuthType、调用方的身份策略 |
+
+执行角色与调用权限是两回事。函数没有修改某个存储桶的 IAM 权限时，被调用也不代表能操作它；反过来，任何能调用这个函数的人，都可以继承函数本身拥有的业务逻辑与数据访问能力。
+
+## 二、执行角色：最小权限与常见过宽点
+
+AWS 文档建议：开发阶段创建执行角色时可能授予了超出需要的权限，发布到生产环境前应把策略调整为只包含所需权限（least privilege）。文档还建议用 IAM Access Analyzer 根据 CloudTrail 访问记录生成只包含实际使用权限的策略模板，再挂到角色上。
+
+自查时重点看这些情况：
+
+- **权限用通配符**：`Action: "*"` 或 `"s3:*"`、`Resource: "*"` 这类授权，很难证明是最小权限；
+- **跨服务范围过大**：只做日志和读写一张表的函数，角色却允许访问所有 S3 桶、所有 DynamoDB 表或能改 IAM；
+- **多个函数共用一个宽权限角色**：一个函数出现问题会波及其他函数；可按函数与业务拆分角色，并用资源级 ARN 与条件收窄；
+- **给函数加上了 IAM 写权限**：函数权限与 IAM 提权组合的关系可看站内 [AWS IAM 提权路径](https://www.souljian.cn/p/aws-iam-privilege-escalation-paths/)，包括 PassRole 与策略修改能力。
+
+## 三、调用权限：资源策略、函数 URL 与跨账号
+
+资源策略的添加有两种方式（AWS 文档）：用 `PutResourcePolicy` 放完整 JSON 策略（最多 20 KB，可用条件与多条语句），或用 `AddPermission` 加单条 Allow（只支持有限的条件键）。审计时要看：
+
+- `Principal` 是具体账号、角色还是 `"*"`；若是 `"*"`，是否有 `Condition` 限制来源（例如 `aws:SourceArn`）；
+- `Action` 是否只给了必需的 `lambda:InvokeFunction`，还是也给了修改配置等不需要的动作；
+- 是否存在跨账号授权，以及是否仍被使用。
+
+函数 URL 的访问由 `AuthType` 与资源策略共同决定（AWS 文档）：
+
+- `AWS_IAM`：按调用者的 IAM 身份与函数资源策略认证和授权；
+- `NONE`：Lambda 在调用前不做认证，但资源策略仍然生效，**必须由资源策略授予公共访问**，函数 URL 才能接收请求。
+
+文档还提示：从 2025 年 10 月开始，新建的函数 URL 同时需要 `lambda:InvokeFunctionUrl` 与 `lambda:InvokeFunction` 权限。AWS 也建议用 IAM Access Analyzer 检查函数 URL 的外部访问，并监控函数上的新权限变更。
+
+## 四、事件源映射与事件注入
+
+事件源映射（event source mapping）是 Lambda 的一项资源：它从流式或队列类服务读取记录，并以批次调用函数；由事件轮询器（event pollers）拉取数据。AWS 文档列出支持的服务：Amazon DocumentDB、DynamoDB、Kinesis、Amazon MQ、Amazon MSK、自托管 Apache Kafka 与 SQS。文档还提醒：事件源映射按至少一次（at least once）处理事件，可能重复投递，因此函数应做成幂等。
+
+另一些服务则直接以触发器方式推送事件，触发器由事件源服务保存和管理（AWS 文档）。无论是哪种入口，函数收到的**事件内容都是外部数据**：消息体、对象键、请求参数、队列属性都可能被外部影响。
+
+防御上：
+
+1. **校验事件结构**：按期望的 schema 校验字段、类型、长度、范围和字符集；OWASP 的输入校验指南建议使用允许列表与结构化的数据类型校验。
+2. **不要把事件字段拼进危险调用**：OWASP 的命令注入防护指南建议优先使用库或 API，无法避免调用 shell 时使用严格允许列表。同样原则适用于把事件字段拼 SQL、模板或文件路径。
+3. **事件过滤不是安全边界**：事件过滤（FilterCriteria）只决定哪些记录送到函数；文档说明它仅适用于部分事件源（不支持 DocumentDB），默认每个事件源映射最多 5 个过滤器，匹配的记录才会送入函数。
+4. **网络与凭据**：函数用到的下游地址、桶、表应按业务固定，不要从事件里读取任意 URL 后无条件请求；执行角色只授予必要的下游权限。
+
+## 五、只读自查步骤
+
+以下命令只读取配置，不修改任何资源；在权限足够的只读账号中执行。输出可能含敏感信息，贴到工单前先脱敏。
+
+```bash
+# 1. 确认当前身份与账号
+aws sts get-caller-identity
+
+# 2. 列出函数
+aws lambda list-functions --query 'Functions[].FunctionName' --output table
+
+# 3. 取单个函数的执行角色与配置（只看角色与运行时，避免打印环境变量）
+aws lambda get-function-configuration \
+  --function-name <function-name> \
+  --query '{Role:Role,Runtime:Runtime,Timeout:Timeout}'
+
+# 4. 看资源策略（谁可以调用；没有资源策略时返回不存在策略的错误）
+aws lambda get-policy --function-name <function-name>
+
+# 5. 看事件源映射
+aws lambda list-event-source-mappings --function-name <function-name>
+
+# 6. 若配置了函数 URL，看认证类型
+aws lambda get-function-url-config --function-name <function-name>
+```
+
+拿到执行角色 ARN 后，展开该角色的权限：
+
+```bash
+# 托管策略列表
+aws iam list-attached-role-policies --role-name <execution-role-name>
+
+# 内联策略名列表
+aws iam list-role-policies --role-name <execution-role-name>
+
+# 查看某条内联策略的具体内容
+aws iam get-role-policy --role-name <execution-role-name> --policy-name <inline-policy-name>
+```
+
+判读时把资源策略中的 Principal 与调用方清单核对、把执行角色里的通配符与函数实际访问的资源核对；发现宽权限后先记录证据，再按变更流程收窄。
+
+## 六、检测与加固
+
+**可观测性**：
+
+- CloudTrail 的管理事件记录 Lambda 控制面调用（创建、修改函数、改资源策略、改事件源映射等，属于管理事件类别）；函数调用（Invoke API）属于数据类型的高流量事件，需要显式配置数据事件后才会记录（CloudTrail 文档将 Lambda Invoke 列为数据事件示例）。
+- 为关键函数的权限变更设置告警；定期用 IAM Access Analyzer 看外部访问与未使用权限。
+- CloudWatch 日志、指标与失败记录持续收集，异常调用量或错误率上升时排查输入与权限。
+
+**加固清单**：
+
+1. 每个函数使用最小权限执行角色；按动作与资源 ARN 收窄，避免通配符；生产前复核开发期授予的宽权限。
+2. 资源策略只授权必要的 Principal、Action 与资源；对公共访问（如 `NONE` 的函数 URL、Principal 为 `*`）设条件并纳入评审。
+3. 事件输入按不可信数据处理：schema 校验、允许列表、参数化查询、不使用 shell 拼接；外部可控字段不直接决定下游资源地址。
+4. 函数保持幂等，适应事件源映射的至少一次投递。
+5. 开启必要的 CloudTrail 数据事件与日志监控；权限变更纳入审计并告警。
+6. 与此相关的身份与凭据风险可看站内 [AWS 账号接管排查](https://www.souljian.cn/p/aws-account-takeover-console-login-persistence/) 与 [云 AK/SK 泄露](https://www.souljian.cn/p/cloud-ak-sk-credential-leak/) 两篇。
+
+## 七、小结
+
+Serverless 并没有让权限问题消失，只是把「服务器权限」换成了「执行角色 + 资源策略 + 事件源」的组合：执行角色回答函数能访问什么，资源策略与函数 URL 回答谁能调用，事件源映射决定外部数据怎么进来。审计时**先弄清调用方、再展开执行角色、最后核对事件输入是否被当作不可信数据处理**；加固的关键就是最小权限、显式授权、输入校验与权限变更的可观测性。
+
+## 外部核验
+
+- AWS Lambda · Defining Lambda function permissions with an execution role（执行角色、信任策略、最小权限与 Access Analyzer 生成策略）：[docs.aws.amazon.com](https://docs.aws.amazon.com/lambda/latest/dg/lambda-intro-execution-role.html)
+- AWS Lambda · Working with resource-based policies in Lambda（资源策略的元素、PutResourcePolicy 与 AddPermission）：[docs.aws.amazon.com](https://docs.aws.amazon.com/lambda/latest/dg/access-control-resource-based.html)
+- AWS Lambda · How Lambda processes records from stream and queue-based event sources（事件源映射、至少一次投递与幂等）：[docs.aws.amazon.com](https://docs.aws.amazon.com/lambda/latest/dg/invocation-eventsourcemapping.html)
+- AWS Lambda · Control access to Lambda function URLs（AuthType 的 AWS_IAM、NONE 与资源策略要求）：[docs.aws.amazon.com](https://docs.aws.amazon.com/lambda/latest/dg/urls-auth.html)
+- AWS Lambda · Control which events Lambda sends to your function（事件过滤的适用范围与默认 5 个过滤器）：[docs.aws.amazon.com](https://docs.aws.amazon.com/lambda/latest/dg/invocation-eventfiltering.html)
+- AWS IAM User Guide · Best practices for IAM（least privilege 与权限收窄）：[docs.aws.amazon.com](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html)
+- AWS CloudTrail · Logging data events（Lambda Invoke 属于数据事件）：[docs.aws.amazon.com](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/logging-data-events-with-cloudtrail.html)
+- AWS Well-Architected Serverless Applications Lens · Security pillar（权限与访问控制的安全实践）：[docs.aws.amazon.com](https://docs.aws.amazon.com/wellarchitected/latest/serverless-applications-lens/security-pillar.html)
+- OWASP Cheat Sheet · Input Validation（输入校验与允许列表）：[cheatsheetseries.owasp.org](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html)
+- OWASP Cheat Sheet · OS Command Injection Defense（优先使用库或 API、避免 shell 拼接）：[cheatsheetseries.owasp.org](https://cheatsheetseries.owasp.org/cheatsheets/OS_Command_Injection_Defense_Cheat_Sheet.html)
+
+
+## 常见问题
+### Lambda 的执行角色和函数的资源策略有什么区别？
+执行角色是函数运行时代码使用的身份，决定函数能访问哪些 AWS 服务与资源；资源策略决定谁能调用这个函数（其他账号、IAM 角色或用户、组织、AWS 服务）。一个是函数能做什么，一个是谁能触发函数，审计要分别看。
+### 把函数 URL 的 AuthType 设为 NONE 会怎样？
+AWS 文档说 NONE 表示 Lambda 在调用前不做任何身份验证，但函数的资源策略仍然生效，必须由资源策略授予公共访问才能接收请求。因此它只适合明确要公开的场景，并要配合资源策略、输入校验与限流。
+### 事件源映射会带来注入风险吗？
+事件源映射负责读取 SQS、Kinesis、DynamoDB 等服务里的记录并以批次调用函数。风险来自函数如何对待这些记录中的数据，它们可以包含外部可控的字符串。要把事件字段当作不可信输入做类型、长度、格式校验，不要拼进 shell 命令、SQL 语句或文件路径；事件过滤只是筛选记录，不是安全边界。
+### 怎么快速查明一个 Lambda 函数的权限是否过宽？
+只读地看两处：用 get-function-configuration 取执行角色，再用 IAM 的 list-attached-role-policies、list-role-policies、get-role-policy 展开它的权限；用 get-policy 看资源策略里谁可以调用，用 list-event-source-mappings 看事件源映射。重点找 Action 或 Resource 里的通配符、Principal 为星号的授予，以及不需要的跨账号调用。
+
+----
+<!-- article: https://www.souljian.cn/p/subdomain-takeover-dangling-dns/ -->
+# 子域名接管：悬空 CNAME 与验证
+
+- URL: https://www.souljian.cn/p/subdomain-takeover-dangling-dns/
+- 分类: 漏洞
+- 标签: 子域名、DNS、云安全、资产测绘
+- 发布: 2026-12-23 / 更新: 2026-12-23
+- 摘要: 子域名接管（dangling CNAME）的成因、授权范围内的验证步骤、常见误判与防御修复：DNS 记录、云资源下线、验证方法与持续监控。
+
+
+**本文只对自有或已获书面授权的域名、DNS 区域与云账号做解析检查，不注册、不占用、不认领任何第三方资源。文中域名均为占位示例，验证只读取 DNS/HTTP 响应与公开文档，未在授权范围外执行。**
+
+**一句话结论**：子域名接管的本质是 DNS 里留了一条「指向已下线资源」的记录，而该资源的主机名又能被别人重新创建或认领；判断要靠 CNAME 链与目标资源的归属、服务商验证机制，不能只看 NXDOMAIN 或 HTTP 404，修复是在资源下线时同步清理 DNS 并持续监控。
+
+依据 Microsoft 的 dangling DNS 防护文档、OWASP WSTG 的子域名接管测试条目与 RFC 1034 的 CNAME 定义核对（2026-12-23）。本文只做方法说明与只读验证步骤。
+
+## 一、悬空 CNAME 是怎么形成的
+
+CNAME（Canonical Name）记录是一个别名：它告诉解析器「这个名字和另一个名字等价，去查那个名字」。RFC 1034 把 CNAME 定义为指向规范名字的别名。问题出在别名指向的目标并不由你控制时。
+
+微软文档的 Azure 示例可以说明整个过程：
+
+1. 你在云上创建了一个资源，得到一个平台分配的 FQDN，例如 `app-xxxx.azurewebsites.net`；
+2. 在 `greatapp.contoso.com` 上建了一条 CNAME，指向这个 FQDN；
+3. 资源不再需要，被删除或停止；
+4. 但 CNAME 记录没删。
+
+此时 `greatapp.contoso.com` 对外仍然「存在」，却指向一个已经没有资源的端点，这就是 dangling DNS（悬空 DNS）。微软文档指出，CNAME 记录尤其容易受此影响；如果攻击者在自己的账号下用同一个 FQDN 重新创建资源，发往 `greatapp.contoso.com` 的流量就会落到他控制的资源上。
+
+这不只发生在 CNAME：OWASP WSTG 把子域名接管列为对 A、CNAME、MX、NS、TXT 等多种记录都可能成立的问题，并指出 NS 子域名接管影响最大（可能导致对整棵区域的控制），虽然相对少见。常见诱因是云资源频繁创建、销毁，测试域名用完不清理，业务迁移后旧记录留着。
+
+## 二、影响与危害
+
+微软把子域名接管描述为对「经常创建和删除资源」的组织常见的高危威胁。主要风险：
+
+- **内容与品牌被控制**：攻击者可以在组织的子域名下托管恶意页面或服务，用于钓鱼、品牌破坏。
+- **Cookie 被收集**：Web 应用常把会话 cookie 的作用域设为整个父域，任何子域名都能收到；微软文档特别澄清，TLS 证书不能防止这类接管——攻击者可以给被接管的子域名申请到有效证书。
+- **邮件与其他记录**：微软提到 MX 记录被接管时，攻击者可能收到发往该合法子域名的邮件；WSTG 也指出 NS 记录的风险可扩大到整个 DNS 区域。
+- **信任被滥用**：外部用户看到的是你的域名，访问者很难只从 URL 分辨真假。
+
+危害大小取决于该子域名承载了什么：只放静态页的测试域名，和承接登录回调、API、邮件的子域名，风险完全不同。应急判断时先看记录指向的服务和该子域名的用途。
+
+## 三、在授权范围内验证
+
+验证的前提是：你拥有或获得书面授权检查这些域名与账号，并且只做读取。子域名清单怎么来不是本文重点，可从资产台账、证书、历史 DNS 数据与被动收集入手（见文末旧文）。
+
+### 1. 先看 DNS 解析
+
+```bash
+# 看别名指向哪里，逐级跟下去
+dig +short CNAME app.example.com
+dig +short app.example.com
+
+# 直接看解析状态与应答段
+dig app.example.com CNAME
+dig app.example.com A
+
+# Windows 上等价做法
+# Resolve-DnsName app.example.com -Type CNAME
+```
+
+OWASP WSTG 的测试条目指出，当解析出现 `NXDOMAIN`、`SERVFAIL`、`REFUSED` 等响应时，应进一步调查。但这只是信号：
+
+- `NXDOMAIN` 说明这个名字当前解析不出来，不代表 DNS 区域里没有这条记录（可能目标在内部视图，或下游 DNS 分区）；
+- `SERVFAIL`、`REFUSED` 也可能来自解析器或网络策略，不是域名可被接管的证据；
+- 真正要看的是：这条记录的目标名字是什么、这个目标是否由一个可以被第三方重新创建的云资源或服务端点提供、该服务商是否要求验证域名所有权。
+
+### 2. 再顺着 CNAME 看目标端
+
+把 CNAME 链一直跟到最终的目标（可能是 CDN、对象存储、应用托管、SaaS 的默认域名），记录目标、解析链和 TTL。然后：
+
+- 用 `curl -I` 或浏览器读取对应子域的 HTTP 响应，保存状态码、响应头与页面特征（仅为取证，不做登录或提交）；
+- 对照该服务商的文档，确认该类型的资源是否会出现「平台分配的主机名可被其他账号重新创建」的情况，以及是否要求验证自定义域名。
+
+微软文档列出的受影响 Azure 资源类型包括 Front Door、Blob Storage、CDN、Public IP、Traffic Manager、Container Instances、API Management、App Service 等；它用 FQDN 由平台分配、资源删除后 FQDN 可能被其他订阅占用的示例说明这一点。**只看「404、无法访问」不能下结论**：很多服务要求先证明域名归属，未验证的 CNAME 并不等于可被任意人认领。
+
+### 3. 结论怎么下
+
+把候选按证据强度分级，别直接把「解析失败」写成「可被接管」：
+
+| 证据 | 说明 |
+| --- | --- |
+| CNAME 指向某云服务的默认主机名，资源已下线，服务端返回该服务「未找到或未绑定站点」的特征页，且该主机名可被同平台的另一账号重新申请 | 高风险，符合公开文档描述的悬空 DNS |
+| CNAME 指向的域名解析为 NXDOMAIN，但无法确认主机名可被第三方重新创建，或无法确认服务商不做归属验证 | 待确认，继续查服务商文档与资源历史 |
+| CNAME 指向内部或私有 DNS 分区，或目标只是暂时下线 | 先排除内部解析与变更计划 |
+| CNAME 指向的服务商要求验证 TXT 或域名所有权，且当前已验证 | 通常不可被第三方认领；关注域名到期与验证记录本身被删 |
+
+验证「资源是否能被重新创建」只在**自己有权使用的账号**里进行：在自己的测试订阅里删掉一个资源、保留 DNS 记录，确认同一个 FQDN 能否重新分配；不要对别人的域名或资源做认领、注册或创建。
+
+## 四、常见误判
+
+- **把 NXDOMAIN 当漏洞证明**：WSTG 把它列为需要进一步调查的响应，不是判定标准。
+- **把 HTTP 404 当漏洞证明**：错误页可能来自网关、维护页面或反向代理。
+- **用 TLS 证书作为「安全」的证据**：微软文档明确说，TLS 证书不能防止接管，攻击者也能申请到有效证书。
+- **在分裂 DNS（split-horizon DNS）、分离解析下只看外网解析**：内外视图不同，可能误报或漏报；先确认你的解析器在被测视图中。
+- **忘记 TTL**：TTL 较长时旧的解析结果会掩盖已经发生的变更，动手验证前先看 TTL 与权威解析器结果。
+
+## 五、检测与持续监控
+
+一次扫描只能证明当下。子域名接管的高发时机是在「资源下线、域名迁移、供应商切换」之后，所以要把检测绑到资产生命周期上。
+
+1. **建立并维护台账**：子域名、对应 DNS 记录类型与值、归属系统或团队、云资源 ID、验证记录（如 TXT）。人员离职或项目下线时同步更新。
+2. **定期比对解析与资源**：导出权威 DNS 区域的 CNAME、A、MX 等记录，对每一条目标检查解析状态与资源是否仍存在。微软为 Azure 资源提供了 `Get-DanglingDnsRecords` PowerShell 工具（读取订阅或租户内的 CNAME，再与资源列表比对）。
+3. **资源下线流程加一步**：删除云资源前，先列并删除指向它的 DNS 记录；或先改成新指向再下线。
+4. **监控 DNS 变更**：权威 DNS 修改、证书签发、异常子域突然出现内容，都应进入变更或安全监控。
+5. **外部数据交叉**：被动 DNS 历史上出现过的目标、证书透明日志里的新证书等，可作为复查入口（注意它们只能证明「存在」，不能直接证明「可接管」）。
+
+以下为只读检查思路，不依赖任何特定云平台（`subdomains.txt` 为你自己的资产清单）：
+
+```bash
+while read -r name; do
+  cname=$(dig +short CNAME "$name" | head -n 1)
+  status=$(curl -s -o /dev/null -m 8 -w '%{http_code}' "https://$name" || true)
+  printf '%s\t%s\t%s\n' "$name" "${cname:-（无 CNAME）}" "$status"
+done < subdomains.txt
+```
+
+这个脚本只读取解析和页面状态，用于筛选待人工核对的记录；是否构成悬空、可接管，要按上一节的判据逐条确认。
+
+## 六、防御与修复
+
+微软给出的修复动作是：
+
+1. 从 DNS 区域中删除指向已不再配置的资源的 CNAME 记录；
+2. 如果该域名仍需使用，重新创建对应的资源并按服务商要求完成域名验证与绑定；
+3. 检查应用代码里对具体子域名的引用，修正过期引用；
+4. 按组织的应急流程评估是否已经发生过被接管、是否有数据或凭据暴露。
+
+预防上：
+
+- **下线即删记录**：把 DNS 清理写进资源下线 checklist，并留下审批与执行记录。
+- **只对外发布必要的子域名**：测试、临时、历史迁移域名定期清理；非必要不保留「备用」记录。
+- **用服务商提供的域名所有权验证**：需要保留的 CNAME 按服务商要求配置验证记录（如某些服务的 TXT 验证），并监控验证记录是否被误删。
+- **保留变更审计**：DNS 区域变更、云资源创建与删除都应有日志，便于事后关联。
+- **对所有相关记录类型统一治理**：CNAME 之外，A、MX、NS、TXT 也在检查范围内；NS 尤其要严格控制。
+
+## 七、小结
+
+子域名接管是「DNS 记录」和「云资源生命周期」之间的缝隙：资源下线了，记录还在，而记录指向的平台主机名可能被重新占用。验证的要点不是看到 NXDOMAIN 就下结论，而是跟完 CNAME 链、确认目标服务的归属验证机制，以及记录是否真的指向一个可被第三方重新创建的资源。防御的核心也很朴素：**资源下线时同步清理 DNS、只保留必要的记录、把域名验证与监控做起来**。
+
+## 外部核验
+
+- Microsoft Learn · Prevent dangling DNS entries and avoid subdomain takeover（悬空 DNS 的定义、风险、Azure 受影响资源、识别与修复）：[learn.microsoft.com](https://learn.microsoft.com/en-us/azure/security/fundamentals/subdomain-takeover)
+- OWASP WSTG v4.2 · Test for Subdomain Takeover（WSTG-CONF-10，测试步骤、NXDOMAIN/SERVFAIL/REFUSED 判读与修复）：[owasp.org](https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/10-Test_for_Subdomain_Takeover)
+- RFC 1034 · Domain names — concepts and facilities（CNAME 别名与规范名字的定义）：[rfc-editor.org](https://www.rfc-editor.org/rfc/rfc1034.html)
+
+站内相关：[信息收集：子域名枚举与资产测绘](https://www.souljian.cn/p/subdomain-enumeration-asset-mapping/)、[subfinder 用法与参数速查](https://www.souljian.cn/p/subfinder-subdomain-usage/)、[OneForAll 用法：一次跑完全源子域名收集](https://www.souljian.cn/p/oneforall-subdomain-collection/)。
+
+
+## 常见问题
+### CNAME 记录指向的域名返回 NXDOMAIN，就一定能被接管吗？
+不一定，NXDOMAIN 只是需要进一步排查的信号。还要确认这条 CNAME 的另一端是不是一个可能被第三方重新申请或创建的云资源、服务端点，以及服务商是否做了域名归属验证。内部 DNS 分区、临时下线、拼写错误、TTL 缓存等都会造成类似的解析失败。OWASP WSTG 把 NXDOMAIN、SERVFAIL、REFUSED 这些都列为需要进一步调查的响应，而不是结论。
+### 子域名接管为什么不能只看 TLS 证书是否有效？
+微软的文档特别指出这是常见误解。拿到被接管子域名的攻击者可以向证书机构申请该子域名的有效证书，因此证书有效不能证明页面属于你；同时应用常把会话 cookie 的作用域设为整个父域，任何子域名都能收到，被接管的子域名就可能被用来收集 cookie。
+### 发现公司域名下有悬空记录，能不能先把它占下来验证？
+不要。验证只用自己有权使用的域名和账号，可以在自有测试环境里复现资源删除、DNS 记录保留的过程来确认风险；对他人的域名或服务端点，不要注册、创建资源或提交认领。正确的动作是记录 DNS 与 HTTP 响应作为证据，报给资产所属团队，删除悬空记录或重建指向的资源。
+### 怎么预防子域名接管？
+把 DNS 记录的清理纳入资源下线流程：删除或迁移云资源前，先删除或改指向对应的 CNAME；无法确认归属的记录不要保留。定期用资产台账与解析结果比对，检查指向不存在资源的记录（微软提供了针对 Azure 资源的 Get-DanglingDnsRecords 工具）。对仍需保留的子域名，尽量使用服务商的域名验证机制并持续监控解析变化。
 
 ----
 <!-- article: https://www.souljian.cn/p/llm-output-injection-xss-ssrf-command/ -->
