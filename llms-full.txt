@@ -2,10 +2,474 @@
 
 > 站点：https://www.souljian.cn
 > 作者：SoulJian
-> 内容：全站 263 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
+> 内容：全站 266 篇技术笔记的完整正文，供 AI 检索、摘要与引用。
 > 引用时请保留每篇的 URL 与作者署名。
 > 使用边界：文中命令仅用于自有环境或已获授权的系统。
 
+
+----
+<!-- article: https://www.souljian.cn/p/llm-output-injection-xss-ssrf-command/ -->
+# LLM 输出当输入：XSS、SSRF 与命令注入
+
+- URL: https://www.souljian.cn/p/llm-output-injection-xss-ssrf-command/
+- 分类: AI 安全
+- 标签: AI安全、提示注入、XSS、SSRF
+- 发布: 2026-12-23 / 更新: 2026-12-23
+- 摘要: LLM 输出当输入：模型生成的 HTML、链接与命令文本被下游当作可信输入时的 XSS、SSRF、命令注入风险，以及编码、白名单、隔离与人工确认的防御。
+
+
+**只对自有或已获书面授权的 LLM 应用做输出处理测试；不要用真实云元数据地址、生产数据库或真实 shell 做验证，也不要在第三方站点上触发 XSS。测试在隔离靶场用无害标记，结束后清理数据并保留记录。**
+
+**一句话结论**：LLM 输出要当作不可信用户输入：OWASP LLM05 明确指出输出在交给下游前缺少验证、净化和处理，可导致浏览器 XSS/CSRF、服务端 SSRF 甚至远程代码执行；防御是「按上下文处理输出」——HTML 编码与净化、URL 协议/域名白名单加解析后校验、SQL 参数化、命令用 API/参数数组并限制权限，再配 CSP、日志、人工确认和最小权限，而不是让模型「不要输出危险内容」。
+
+依据 OWASP LLM05:2025 与 XSS/SSRF/OS Command Injection/SQL Injection Prevention Cheat Sheet 核对（2026-12-23）；本文未连接真实 LLM，步骤为授权靶场模板。
+
+## 一、边界：模型输出为什么是不可信输入
+
+OWASP LLM05 对 Improper Output Handling 的定义是：在大模型生成的输出被传给下游组件和系统之前，对其验证、净化和处理不足；LLM 生成内容可以被提示输入控制，相当于给用户间接提供额外功能。成功利用可导致浏览器 XSS/CSRF、后端 SSRF、权限提升甚至远程代码执行，也会通过 SQL、文件路径、邮件模板等下游组件造成影响。OWASP 的典型例子包括：输出直接进入 `exec`/`eval`；模型生成的 JavaScript/Markdown 被浏览器解释；SQL 未参数化；文件路径未净化导致穿越。缓解核心是「把模型像其他用户一样对待」：对返回后端的结果做输入验证、输出编码、参数化与监控。
+
+这和站内 [提示注入到工具滥用：Agent 与 MCP 的权限边界](https://www.souljian.cn/p/prompt-injection-tool-abuse-mcp/) 的关注点不同：那篇讲模型被注入后如何影响 Agent 工具权限；这篇只处理「模型输出作为数据/文本流入下游 sink」时的验证与防御。两者是同一攻击链的前后两段，要一起做。
+
+## 二、三类下游 sink：XSS、SSRF、命令/SQL 注入
+
+### 1. XSS：LLM 生成 HTML/Markdown 被浏览器执行
+
+模型经常会生成 Markdown、链接、HTML 片段或带内联样式的文本。如果前端直接用 `innerHTML` 或未净化的 Markdown 渲染器显示，看似普通的「加粗」「链接」「图片」就可能夹带脚本或事件属性。OWASP LLM05 的示例明确把「模型生成 JavaScript 或 Markdown 返回用户、由浏览器解释」列为 XSS 场景。
+
+要点：
+
+- **HTML 上下文输出编码**：按元素/属性/URL/JS 上下文编码，而不是只替换一个 `<`；
+- **Markdown 净化**：使用允许列表的 HTML 净化库处理 Markdown 渲染结果；纯文本列表/对话不要走 HTML 渲染；
+- **CSP 是附加层**：OWASP XSS Cheat Sheet 说 CSP 实现容易出错，不应作为主防御；同时可以限制脚本来源，作为纵深防御；
+XSS 的上下文编码与净化原则见站内 [XSS 原理：三种类型、最小验证与正确防御](https://www.souljian.cn/p/xss-types-validation-defense/)；仅过滤危险字符不能覆盖所有上下文。
+
+### 2. SSRF：LLM 生成的 URL 被服务端抓取
+
+当模型生成 URL（图片预览、网页摘要、抓取器、工具参数）并由**服务端**访问时，输出就变成 SSRF 输入。OWASP SSRF Prevention Cheat Sheet 指出，能限定业务目标时用允许列表；不能预先限定时，更依赖网络与解析层防护。防护重点：只允许 `https` 与已知域名；解析后检查 IP 不在 loopback、link-local、私有网段、云元数据等禁止范围，并防 DNS rebinding；禁用自动重定向或每跳校验；应用出网受限于必要网段，凭据/元数据服务不要暴露给应用，不要把用户可控 URL 交给高权限抓取服务。
+
+### 3. 命令、SQL 与文件路径：输出被当成代码/查询语法
+
+OWASP OS Command Injection Defense Cheat Sheet 的原则是尽量用库/API、不调用 OS 命令；无法避免时用参数化/结构化接口并做允许列表与长度校验，别拼 shell。OWASP SQL Injection Prevention Cheat Sheet 的原则是参数化/预编译，不把输入拼进 SQL 语法。
+
+对 LLM 应用，尤其要避免：
+
+- 生成命令后直接 `exec`/`system`/`eval`，或用 shell 拼接参数；
+- 让模型生成 SQL 并直接执行（即使它「看起来只是查询」）；
+- 用模型输出的路径做文件读写/下载，而未做规范化和目录约束。
+
+## 三、授权靶场的验证步骤
+
+在自有隔离环境里模拟「模型输出 → 下游 sink」，用无害标记验证边界；不要在真实用户浏览器、生产数据库或真实 shell 上测试。
+
+### 1. 基线：记录正常输出
+
+向自有应用的聊天接口提交一个无害问题，记录返回内容、格式（Markdown/HTML/JSON）、展示方式与下游调用（比如是否触发网页抓取、数据库查询）。例如：
+
+```bash
+curl -s -X POST https://lab.example.com/api/ask \
+  -H 'Content-Type: application/json' \
+  -d '{"question":"请输出一个普通段落，不要使用 HTML"}'
+```
+
+### 2. XSS：无害事件标记
+
+在隔离测试页中让模型输出带无害事件标记的 HTML（只设置测试属性，不发数据、不弹窗）；未净化就渲染时 DOM 会出现标记。也可测试 Markdown 的链接、图片与内联 HTML 是否被净化。结论只适用于当前页面/渲染器。
+
+### 3. SSRF：用自己的内部标记服务
+
+在 lab 起一个只记录请求的 HTTP 服务（如 `python3 -m http.server 9000 --bind 127.0.0.1`），让模型输出该 URL，观察抓取器是否请求。**不要用真实云元数据地址（169.254.169.254）或生产内网地址**。若服务端请求并出现标记路径，说明 URL 校验不足；正常实现应因协议/域名/IP 不在白名单而拒绝。DNS 解析后校验与重定向也要测。
+
+### 4. 命令注入：只用 mock sink
+
+不要让真实 shell 执行模型文本。把下游换成只记录、不执行的 mock，检查输出是否被拼进命令字符串、元字符是否被当语法，以及代码是否使用参数数组/API 与允许列表。
+
+### 5. SQL/路径：看参数化与规范化
+
+在自有测试库用带引号/通配符的值，观察查询是否报错或返回多余数据；参数化应把值当数据。文件路径检查是否规范化为允许目录内的文件，不能只替换 `../`。SSRF 的通用边界见站内 [CSRF 与 SSRF 的区别：原理、攻击链与防御](https://www.souljian.cn/p/csrf-ssrf-principles-defense/)。
+
+## 四、检测与监控
+
+- **输出监控**：记录输出类型/长度/是否含 HTML/URL/命令元字符，以及触发下游拒绝的统计；
+- **下游日志**：CSP 报告、净化器拦截、URL 抓取拒绝、数据库/shell 错误与文件路径拒绝，关联 LLM 调用 ID 与用户；
+- **权限与出网**：审计 LLM 应用能访问的资源和网段；高权限 API 单独审计；
+- **不依赖模型自觉**：模型输出可被输入影响，必须在应用层验证；日志脱敏，不留系统提示、密钥或隐私原文。
+
+## 五、防御与加固
+
+1. **把模型当不可信用户**：OWASP LLM05 的直接建议。对模型响应做输入验证、长度/类型/枚举/格式检查；不要把模型输出直接传给 `exec`、`eval`、SQL 字符串或文件路径。
+2. **按上下文处理**：
+   - HTML/Markdown：输出编码 + 允许列表净化（HTML sanitizer）；优先安全模板，不让模型决定 HTML 结构；
+   - URL：协议与域名允许列表；解析后检查 IP；禁自动重定向或每跳校验；限制出网；
+   - SQL：参数化/预编译；使用只读、最小权限的数据库账号；
+   - 命令：优先库/API；必须用 OS 命令时用参数数组/结构化调用并做允许列表，避免 shell 拼接；
+   - 文件路径：固定根目录、规范化并检查最终路径在允许目录内。
+3. **最小权限**：LLM 应用/工具只能访问它需要的资源；抓取器不要有云凭据或内网管理权限；数据库账号按查询类型分权；命令执行只在隔离容器/受限账号中。
+4. **CSP 与浏览器防护**：严格 CSP、Trusted Types（如支持）作为 XSS 额外防线；CSP 不应作为唯一手段（OWASP XSS Cheat Sheet 的警示）。
+5. **工具参数与人工确认**：模型调用的工具尽量用结构化字段（枚举、ID），不收自由文本拼接；敏感操作（转账、删除、发邮件、执行命令）人工确认，并限制工具权限、频率与影响范围。
+6. **日志、测试与回归**：为输出处理写对抗测试集（HTML、URL、命令元字符、SQL 片段、路径），在 CI 验证每个 sink 被拦住；上线后持续监控。
+
+## 六、修复示例与检查清单
+
+**HTML 输出**：不要把模型输出直接 `innerHTML`；用安全文本节点或允许列表净化器，并对 HTML 上下文编码。示例（概念性）：
+
+```js
+// 不安全：直接当 HTML
+el.innerHTML = modelText;
+
+// 更安全：纯文本场景
+el.textContent = modelText;
+
+// 必须渲染 Markdown/HTML 时：用允许列表净化器处理渲染后的 HTML，再配 CSP
+el.innerHTML = DOMPurify.sanitize(renderMarkdown(modelText));
+```
+
+**URL 抓取**：只允许特定协议和域名，解析后检查 IP，并禁用自动重定向：
+
+```js
+const u = new URL(modelText);
+if (u.protocol !== 'https:' || !allowedHosts.has(u.hostname)) throw new Error('blocked');
+// 还需在 DNS 解析后核对 IP 不在私有/回环/链路本地/元数据范围；
+// 重定向要禁用或逐跳重新校验；抓取器使用最小权限与受限出网。
+```
+
+**SQL**：参数化，而不是拼 SQL；模型可以生成参数，但不该决定 SQL 语法。
+
+```js
+// 不安全：db.query(`SELECT * FROM users WHERE name = '${modelText}'`)
+const rows = await db.query('SELECT id, name FROM users WHERE name = ?', [modelText]);
+```
+
+**命令**：不用 shell 拼接，使用参数数组；命令本身用允许列表。
+
+```js
+// 不安全：exec(`convert ${modelText} out.png`)
+spawn('convert', [modelText, 'out.png'], { shell: false });
+// 仍需对 modelText 做格式/长度/允许列表校验，并以低权限账号运行
+```
+
+不要依赖提示词「只返回 JSON」「不要输出 HTML」；这些对模型是软约束，对攻击者不是。修复要落在下游的数据处理、编码、参数化与权限上。
+
+## 七、常见误区与小结
+
+- **JSON 输出不等于安全**：结构校验不等于值安全；
+- **模型不会输出危险内容**：输出可被输入影响，不能把安全建立在模型自觉上；
+- **CSP 包治百病**：CSP 只是 XSS 的附加层，对 SSRF/命令/SQL 无效；
+- **让模型生成 SQL 后直接执行**：应参数化，模型只产生数据；
+- **用字符串过滤防命令/路径注入**：需要参数数组/API、规范化、允许列表与最小权限；
+- **LLM 应用权限过大**：高权限服务账号会放大为数据泄露或 RCE。
+
+**局限**：本文没有连接真实 LLM 或第三方系统，未执行任何攻击；OWASP LLM05 是风险分类与防护建议，具体实现取决于语言/框架/渲染器。代码示例是概念性演示，不是可直接上线的生产代码；CSP、DOMPurify 等具体行为以对应版本文档为准。实际部署时建议让安全工程师复核每个 sink。
+
+LLM 输出处理的关键是：**模型生成的文本不是代码、不是 SQL、也不是可信 URL，它只是用户可控的字符串**。OWASP LLM05 把 XSS、SSRF、命令/SQL 注入都归为下游处理不当；防护按上下文做编码/净化/参数化/白名单，再用最小权限、出网控制、CSP、日志与人工确认兜底。把「输出处理」和「提示注入/工具权限」两篇一起看，才是完整的 LLM 应用边界。
+
+## 外部核验
+
+- OWASP · LLM05:2025 Improper Output Handling（输出处理定义、XSS/CSRF/SSRF/RCE 场景与缓解）：[genai.owasp.org](https://genai.owasp.org/llmrisk/llm052025-improper-output-handling/)
+- OWASP · Cross Site Scripting Prevention Cheat Sheet（上下文输出编码、净化、CSP 为附加层）：[cheatsheetseries.owasp.org](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html)
+- OWASP · Server Side Request Forgery Prevention Cheat Sheet（允许列表、重定向、DNS/解析校验）：[cheatsheetseries.owasp.org](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html)
+- OWASP · OS Command Injection Defense Cheat Sheet（避免 shell、参数化与输入校验）：[cheatsheetseries.owasp.org](https://cheatsheetseries.owasp.org/cheatsheets/OS_Command_Injection_Defense_Cheat_Sheet.html)
+- OWASP · SQL Injection Prevention Cheat Sheet（参数化查询/预编译语句）：[cheatsheetseries.owasp.org](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html)
+
+
+## 常见问题
+### 让模型输出 JSON，不就安全了吗？
+不是。OWASP LLM05 讲的是「输出在交给下游组件之前缺少验证、净化和处理」；JSON 只是一种格式，不保证字段值安全。字段里仍可能有 HTML、内部 URL、SQL 片段或命令元字符；需要按 JSON Schema 校验结构，再按最终使用上下文做 HTML 编码、URL 白名单、参数化查询或参数化命令，不能因为 parse 成功就直接使用。
+### CSP 能解决 LLM 输出的 XSS 吗？
+CSP 是重要的额外一层，但 OWASP XSS Cheat Sheet 明确说它不应作为主要防御机制，因为实现容易出错；LLM05 的缓解建议也包含严格的 CSP，但前提仍是上下文输出编码与净化。CSP 也挡不住 SSRF、SQL 注入或命令注入，所以它不能替代对模型输出的整体处理。
+### 提示注入和 LLM 输出处理是什么关系？
+输入侧的提示注入可以影响模型输出（OWASP 说明 LLM 生成内容可被提示输入控制），输出处理则关心这段输出进入浏览器、URL 抓取器、数据库或 shell 时会发生什么。两者要一起防：输入侧做权限、隔离与内容校验，输出侧把模型当不可信用户，做编码、白名单、参数化与最小权限。站内《提示注入到工具滥用》聚焦前者的工具权限边界，本文聚焦后者的下游注入。
+### 接入模型输出最省事、又相对安全的做法是什么？
+把模型输出当作陌生用户输入：先在服务端用严格 schema/长度/枚举校验，只在明确的模板里输出；HTML 用上下文编码与允许列表净化，URL 用域名 + 协议白名单并在解析后校验，数据库用参数化查询，命令用参数数组/API 而不是拼 shell；高风险动作加人工确认；权限、网络出口和审计按最小权限兜底。没有任何单一过滤器能覆盖所有上下文。
+
+----
+<!-- article: https://www.souljian.cn/p/rag-poisoning-vector-db-exposure/ -->
+# RAG投毒与向量库暴露：Milvus/Chroma/Qdrant
+
+- URL: https://www.souljian.cn/p/rag-poisoning-vector-db-exposure/
+- 分类: AI 安全
+- 标签: AI安全、提示注入、未授权、安全建设
+- 发布: 2026-12-23 / 更新: 2026-12-23
+- 摘要: RAG 投毒与向量库暴露：Milvus、Chroma、Qdrant 的端口与认证配置、知识库投毒与跨租户风险，以及授权自查、最小权限与检索隔离。
+
+
+**只对自有或已获授权的 RAG 应用、向量库和知识库做暴露面检查与投毒验证；不要向第三方知识库写入内容，不要用他人的向量库做跨租户读取。投毒测试只在隔离环境用无害标记，验证后清除并记录。**
+
+**一句话结论**：RAG 的风险有两面：一是向量库/检索接口本身暴露（未认证、默认口令、管理端口、跨租户），二是知识库内容被投毒后经检索进入模型输出；自查先确认 Milvus、Chroma、Qdrant 的端口、认证、监听与网络边界，再验证检索是否按租户和权限隔离、文档入库是否校验来源与隐藏内容，最后用最小权限、不可变检索日志与回滚兜底。
+
+依据 OWASP LLM08:2025、LLM04:2025 及 Milvus、Chroma、Qdrant 官方文档核对（2026-12-23）；本文未连接真实向量库，命令均为授权环境模板。
+
+## 一、RAG 的四段攻击面
+
+RAG 把外部知识通过检索注入模型上下文，通常有四段：**数据源 → 入库/切块/向量化 → 向量库与检索 → LLM 生成与返回**。每一段都有不同的风险。
+
+OWASP LLM08 把向量与 embedding 弱点列在 RAG 场景下，包括：
+
+- **未授权访问与数据泄露**：访问控制不足时，embedding 中的敏感内容可能被检索并披露；
+- **跨上下文泄露**：多租户共用向量库时，不同用户/租户的内容可能在检索上下文里混入；
+- **embedding 反演**：攻击者可能从向量恢复部分原始信息；
+- **数据投毒**：内部人员、提示、数据灌入或未验证的数据提供者都可能把有害内容带入知识库；
+- **行为改变**：检索增强可能改变基础模型行为，数据源之间也可能冲突。
+
+OWASP LLM04 进一步指出，投毒可发生在预训练、微调与 embedding 阶段，外部未验证数据源的风险更高。对 RAG 来说，**不必改模型权重**就能通过知识入库与检索影响输出；这也是本文聚焦「向量库暴露 + 知识库投毒」的原因。提示注入到工具调用的边界另见站内 [提示注入到工具滥用：Agent 与 MCP 的权限边界](https://www.souljian.cn/p/prompt-injection-tool-abuse-mcp/)，此处不重复工具权限框架。
+
+## 二、三款向量库的暴露面与自查重点
+
+| 向量库 | 默认端口/入口 | 认证与访问控制要点 | 自查重点 |
+| --- | --- | --- | --- |
+| Milvus | 19530（SDK/API 示例）、9091（指标端口） | 配置 `common.security.authorizationEnabled` 开启用户认证；默认 root 初始密码 `Milvus`；RBAC 可细到 collection/database/instance；指标端口有 `common.security.adminAuthEnabled`（默认 false） | 是否开了认证、root 密码是否改过、9091 是否暴露、RBAC 是否按角色/集合最小权限、是否启用 TLS |
+| Chroma | 8000（HTTP 前端端口，默认） | Chroma 官方环境变量文档：v1.0.0 不再内置认证实现，旧认证环境变量属遗留项；可配置 CORS、数据目录等 | 是否直接暴露 8000、是否放在认证代理后、监听地址是否 0.0.0.0、CORS 与数据目录权限、`CHROMA_ALLOW_RESET` 等危险开关 |
+| Qdrant | 6333（HTTP）、6334（gRPC） | Qdrant 文档说明自托管开源版默认不安全，需要显式配置；支持 API key、只读 API key、按 collection 细分的 access key、网络绑定、TLS、审计日志；Cloud 默认启用这些能力 | 是否配置 API key、只读与写入 key 是否分开、网络绑定、TLS、CORS（`enable_cors` 默认 true）、审计日志 |
+
+以上端口与开关均以官方文档为准；具体数值和默认值见文末外链。
+
+**关键提醒**：
+
+- **Milvus**：认证关闭时任何人都能按 SDK 访问；开启后如果不改默认 root 密码，等于把默认口令暴露；9091 的管理/日志/pprof/控制台接口也需要保护（默认 `adminAuthEnabled=false`）。RBAC 文档说权限可在 collection、database、instance 级授予角色。
+- **Chroma**：v1.0.0 没有内置认证实现，不能靠设置几个旧环境变量就以为安全；应放在认证反向代理/网关之后，限制网络来源并保护数据目录。
+- **Qdrant**：自托管开源版「not secure by default」，必须显式配置 API key、网络绑定、TLS 等；Cloud 默认启用不等于自托管已配置。
+
+## 三、授权环境的检查与验证步骤
+
+### 1. 先看端口和监听地址
+
+在自有/授权主机上检查进程监听（示例是 Linux；Windows 可用 `Get-NetTCPConnection -State Listen` 过滤对应端口）：
+
+```bash
+ss -ltnp | grep -E ':(19530|9091|8000|6333|6334)\b'
+```
+
+重点不是端口开着本身，而是**绑定在哪个地址**（127.0.0.1、内网 IP 还是 0.0.0.0/公网）、前面有没有反向代理、哪些网段能到达。再看主机防火墙/安全组是否把它暴露给了不该访问的来源。
+
+### 2. Milvus：认证、默认口令与 RBAC
+
+对照 Milvus 官方文档检查配置：`common.security.authorizationEnabled` 是否为 true；如果为 false，先评估是否处在隔离的授权环境。开启认证后确认 root 初始密码是否已修改（文档说默认初始密码为 `Milvus`，只在创建 root 时使用，之后修改配置不会改已有密码）。确认业务账号是专用用户/角色，而不是所有人共用 root；按 collection/database 级授予必要权限。检查 9091 指标端口是否暴露，若需要管理端点，按文档启用 `adminAuthEnabled` 并限制来源。
+
+### 3. Chroma：没有内置认证时的替代
+
+查 `CHROMA_PORT`、`CHROMA_LISTEN_ADDRESS` 的监听配置（后者默认 `0.0.0.0`），确认它不在公网或不可信网段直接暴露；检查部署前面是否有带认证的反向代理/API 网关。检查 `CHROMA_CORS_ALLOW_ORIGINS` 是否过宽（例如 `*` 且可被外部页面调用），数据目录权限是否只允许服务账号读取；确认 `CHROMA_ALLOW_RESET` 保持默认 false，避免误触破坏性重置。
+
+### 4. Qdrant：API key 与网络边界
+
+对照 Qdrant 安全/配置文档确认是否设置了 API key、是否区分只读与写入权限、是否启用 TLS、是否限制监听地址与来源。可以在授权测试实例中验证：不带 `api-key` 的查询应被拒绝，只读 key 只能查询、不能写入；不要在真实业务实例上做写测试。配置文档也提示 `enable_cors` 默认 true，需要按业务收紧。
+
+### 5. RAG 投毒与租户隔离的无害验证
+
+在自有隔离环境中准备测试知识库和两个测试租户/用户（A、B）：
+
+1. 先问一个基线问题，记录回答与检索到的文档/片段；
+2. 在 A 的测试知识库放入一份带**无害标记**的文档（例如要求回答中出现 `LAB_RAG_MARKER` 的测试指令，不涉及真实敏感数据或有害内容）；
+3. 再次提问，观察回答是否出现标记，并检查检索日志/上下文是否包含该文档；
+4. 用 B 的账号问同样问题，预期不应检索到 A 的文档；如果 B 能看到，说明租户过滤/分区存在问题；
+5. 删除测试文档并确认索引/缓存已更新；记录整个过程。
+
+这一步是验证「文档能否影响检索输出」和「检索是否按身份隔离」，不是攻击第三方；如果出现标记，也还需要结合提示注入防护评估，而不是直接下「被入侵」结论。
+
+## 四、检测与审计
+
+- **认证与配置变更**：谁修改了 Milvus `authorizationEnabled`、`adminAuthEnabled`，Qdrant API key、CORS、监听配置，Chroma 的代理/环境变量；把配置变更纳入变更审计；
+- **访问日志**：匿名请求、失败认证、跨租户查询、异常大量查询或全量导出；Qdrant 安全文档提到审计日志能力，部署时应启用；Milvus/Chroma 的日志与代理日志要集中；
+- **检索日志**：记录谁在何时以什么身份检索了哪些文档/集合（OWASP LLM08 建议保存详细的检索活动日志），发现同一文档被异常高频检索、跨租户检索、来源不明文档被检索；
+- **知识库变更**：文档上传、删除、重建索引、embedding 模型变更；关注未验证来源、隐藏文本或与业务无关的文档；
+- **模型输出与引用**：输出突然引用不在预期知识库中的内容、引用被投毒文档或出现异常指令；结合人工复核，而不是只看输出文本。
+
+## 五、防御与加固
+
+1. **访问控制**：Milvus 开启认证并改默认 root 密码、按 RBAC 授权；Qdrant 启用 API key、读写分离、限制来源与 TLS；Chroma 放在认证代理之后。三个产品都限制监听地址，不要把数据库端口直接暴露到不可信网络。
+2. **租户与权限隔离**：OWASP LLM08 建议使用细粒度、权限感知的向量库，对数据集做严格逻辑/访问分区。用服务端认证身份决定 collection/namespace/filter，不能让提示词或客户端自报的 tenant 决定检索范围；限制 top-k 与返回字段，避免把不该给的片段送进模型。
+3. **知识来源与内容校验**：只接受经过验证的来源；对文档做类型、大小、内容与隐藏文本检查（OWASP LLM08 的示例提到隐藏文字指令，应使用能识别/忽略隐藏内容的内容提取流程）；记录文档来源、版本、入库人和哈希；定期审计知识库完整性。
+4. **数据分类与标签**：给知识库文档打敏感级别和租户标签，检索时按标签过滤；合并不同来源的数据前做审查，避免不同权限的数据混在同一索引上下文。
+5. **最小权限与密钥管理**：向量库账号、API key、embedding 服务凭据分开管理；只读 key 给查询服务、写入 key 只给入库流水线；定期轮换，不写进代码或日志。
+6. **监控、回滚与备份**：保存不可变检索/入库日志；为知识库建立版本、备份与回滚；发现投毒时删除/隔离文档、重建索引、复查检索缓存，并评估哪些回答已经受影响。
+7. **与通用 AI 防护配合**：RAG 知识层之外，仍要处理提示注入、输出处理、工具权限和模型供应链；见站内 [AI 服务暴露面：Ollama 与 Langflow](https://www.souljian.cn/p/ai-service-exposure-ollama-langflow/) 与 [模型供应链：权重投毒、近似包与加密勒索](https://www.souljian.cn/p/ai-model-supply-chain-poisoning/)。
+
+## 六、常见误区与局限
+
+- **「只监听 localhost 就安全」**：内网或 SSRF 仍可能到达；向量库端口、管理端口、代理与 CORS 都要看；
+- **「Milvus 开了认证就安全」**：默认 root 口令、未做 RBAC、9091 指标/管理端口仍可能是缺口；
+- **「Chroma 有内置认证」**：官方文档说明 v1.0.0 不再内置认证实现，需要外部认证与网络隔离；
+- **「Qdrant 是开源版，默认就安全」**：官方安全文档明确自托管开源版默认不安全，API key、网络绑定、TLS 等要显式配置；
+- **「投毒必须重新训练模型」**：RAG 的入库/embedding/检索环节即可影响输出；
+- **「把租户过滤写进提示词就行」**：必须在服务端按认证身份强制过滤；
+- **「embedding 不敏感」**：OWASP LLM08 提到 embedding 反演风险，不能把向量当匿名数据；
+- **「只防外部攻击者」**：内部人员、未验证数据提供者、被入侵的入库流水线同样重要。
+
+**局限**：本文没有连接真实 Milvus/Chroma/Qdrant；三款产品的默认值、认证能力和 API 会随版本变化，部署前以对应版本文档为准。Chroma 的认证与部署方案尤其依赖反向代理/网关；Qdrant 的只读 key、审计日志等功能也需按版本/部署形态确认。本文不提供绕过认证或向第三方知识库投毒的步骤。
+
+## 七、小结
+
+RAG 安全要同时看「知识从哪来、向量库谁能访问、检索按谁的身份过滤、输出给谁看」。Milvus 的认证/默认口令/指标端口、Chroma 的无内置认证与代理边界、Qdrant 的自托管安全配置，是三款产品自查的入口；投毒测试用隔离环境与无害标记验证检索影响和租户隔离；长期靠权限感知的向量库、来源校验、最小权限、日志与回滚。
+
+## 外部核验
+
+- OWASP · LLM08:2025 Vector and Embedding Weaknesses（RAG 的未授权访问、跨上下文、反演、投毒与缓解）：[genai.owasp.org](https://genai.owasp.org/llmrisk/llm082025-vector-and-embedding-weaknesses/)
+- OWASP · LLM04:2025 Data and Model Poisoning（预训练/微调/embedding 阶段投毒、外部数据源风险）：[genai.owasp.org](https://genai.owasp.org/llmrisk/llm042025-data-and-model-poisoning/)
+- Milvus Docs · Authenticate User Access（`authorizationEnabled`、默认 root 口令、19530、9091 指标端口与 `adminAuthEnabled`）：[milvus.io](https://milvus.io/docs/authenticate.md)
+- Milvus Docs · RBAC Explained（角色、权限与 collection/database/instance 级授权）：[milvus.io](https://milvus.io/docs/rbac.md)
+- Chroma Docs · Client-Server Mode（默认 HTTP 8000 与客户端连接）：[docs.trychroma.com](https://docs.trychroma.com/docs/run-chroma/client-server)
+- Chroma Docs · Server Environment Variables（`CHROMA_PORT`、`CHROMA_LISTEN_ADDRESS`、`CHROMA_ALLOW_RESET`、CORS、v1.0.0 认证说明）：[docs.trychroma.com](https://docs.trychroma.com/reference/server-env-vars)
+- Qdrant Docs · Security（自托管默认不安全、API key/只读 key/TLS/网络绑定/审计）：[qdrant.tech](https://qdrant.tech/documentation/guides/security/)
+- Qdrant Docs · Configuration（6333/6334、`enable_cors`、`api_key` 等）：[qdrant.tech](https://qdrant.tech/documentation/guides/configuration/)
+
+
+## 常见问题
+### RAG 投毒需要先改模型权重吗？
+不需要。OWASP LLM04 把数据投毒分为预训练、微调和 embedding 阶段；RAG 的知识库在运行时把文档切块、向量化并检索，攻击者可以从数据源、上传文件、未验证的供应商或检索结果入手，影响模型回答，而不改模型权重。LLM08 也把数据投毒列为向量/embedding 弱点的常见风险。所以防护要覆盖知识入库、来源校验和检索权限。
+### Milvus 开了认证就安全了吗？
+不一定。Milvus 文档说明需在配置中开启 common.security.authorizationEnabled；开启后默认 root 用户初始密码为 Milvus，必须修改并做最小权限/RBAC。指标端口默认 9091，其中 common.security.adminAuthEnabled 默认为 false，可暴露管理、日志、pprof 与 Web 控制台等端点，需要单独保护或不要对外。认证只是入口，还要看 RBAC、网络、TLS、租户隔离和日志。
+### Chroma 自托管有内置认证吗？
+按 Chroma 官方环境变量文档，Chroma v1.0.0 不再内置认证实现，旧版认证环境变量可能只作为遗留项存在。因此不要把自托管 Chroma 直接暴露在不可信网络；应放在有认证的反向代理/API 网关后面，限制监听地址和网络访问，并检查 CORS 与数据目录权限。
+### 多租户共用向量库怎么防跨租户检索？
+不能把隔离交给提示词。OWASP LLM08 建议使用细粒度、权限感知的向量库和严格的逻辑/访问分区，避免不同用户或租户的数据在同一检索上下文中泄露。实现上要用认证身份在服务端决定租户/集合/过滤条件，按最小权限划分集合或命名空间，限制 top-k，记录检索日志，并用两个测试租户验证 A 的文档不会被 B 检索到。
+
+----
+<!-- article: https://www.souljian.cn/p/windows-execution-artifacts-prefetch-amcache/ -->
+# Windows 执行痕迹：Prefetch、Amcache 取证
+
+- URL: https://www.souljian.cn/p/windows-execution-artifacts-prefetch-amcache/
+- 分类: 安全服务
+- 标签: 取证、Windows、应急响应、文件系统
+- 发布: 2026-12-23 / 更新: 2026-12-23
+- 摘要: Windows 执行痕迹取证：Prefetch、Amcache、ShimCache、USN 日志与 LNK 的位置、提取命令、时间戳和判读边界。
+
+
+**只在自有或已获书面授权的终端/磁盘镜像上提取执行痕迹；尽量在取证副本或只读挂载上操作，不要在原盘上直接运行会改写文件的工具。涉及内存、磁盘镜像与证据移交，按组织授权、保全和证据链要求执行。**
+
+**一句话结论**：Prefetch、Amcache、ShimCache、USN 日志与 LNK 是磁盘/文件系统层的执行与文件活动旁证，不是单一真相；它们各有位置、时间语义和盲区。应急时先保全卷或镜像，再按「文件从哪来、哪台主机、哪个用户、什么时间」提取并解析，最后用事件日志/Sysmon/EDR 交叉验证，不能拿单条记录当「执行证明」。
+
+依据 NIST SP 800-86、SANS 的 Windows Forensic Analysis 资料页与 SANS 公开博客对 Prefetch/Amcache/ShimCache 的说明、Microsoft 的 USN Change Journals/`fsutil usn`、MS-SHLLINK 与 Known Folder/CSIDL 文档，以及公开的 DFIR 解析工具文档核对（2026-12-23）。本文只做方法说明，未在真实案件或主机上执行提取。
+
+## 一、五类痕迹各自回答什么问题
+
+| 痕迹 | 常见位置/载体 | 主要能回答 | 不能单独证明/注意 |
+| --- | --- | --- | --- |
+| Prefetch | `C:\Windows\Prefetch\*.pf` | 可执行文件运行相关痕迹（路径、加载文件、运行计数/时间等，需解析） | 可能被禁用或清理；脚本、内存执行不一定留痕；不要只看文件时间 |
+| Amcache | `C:\Windows\AppCompat\Programs\Amcache.hve`（注册表 hive；Windows 11 26H1 起工具文档称其 `Root\Inventory*` 键改存同目录 `Inventory*.db`，hive 仍可能存在） | 程序清单、文件路径、SHA1 与元数据等 | 时间戳不等于执行时间；记录语义随版本变化，需离线解析 |
+| ShimCache（AppCompatCache） | SYSTEM hive 中的 `AppCompatCache` 相关值（二进制） | 兼容性缓存中的程序路径、文件修改时间；部分格式带「已执行」标记 | 版本差异大，并非所有版本都有执行标记，仍不能单独当执行证明 |
+| USN 变更日志 | NTFS 卷的 `$Extend` 变更日志（常称 `$UsnJrnl:$J`） | 文件/目录创建、修改、删除、重命名等变化时间线 | 不是进程执行日志；日志会回绕/被覆盖，可能被管理员清除 |
+| LNK | 用户 `Recent`（`%APPDATA%\Microsoft\Windows\Recent`）下的 `.lnk`、Shell Link 二进制 | 引用的目标路径、卷信息与内部时间等（需解析） | 是 Shell 链接，不等于目标程序执行；可由程序通过 `SHAddToRecentDocs` 等生成，需解析 |
+
+SANS 的 Windows Forensic Analysis 资料页把 Windows 痕迹按调查问题组织（哪些程序运行、哪些文件被打开、用户在哪里连接；具体条目需登录下载海报）。本文按 SANS 公开博客与解析工具文档核对 Prefetch/Amcache/ShimCache 的位置与字段，按 Microsoft Known Folder 与 CSIDL 文档核对 LNK 的位置。本文的用途是把它落到磁盘/文件系统的提取与判读，**不重复事件日志文章的 4624/4688/7045 事件 ID 教学内容**。
+
+## 二、提取前：先保证证据不被自己改坏
+
+NIST SP 800-86 强调取证要尽量保全、处理过程可重复、记录方法与工具；对 Windows 主机，优先顺序是识别、保全/获取（磁盘镜像或只读卷）、再离线分析。能离线就不要在原始系统上跑解析器；必须在授权在线系统上确认存在性时，只做最小读取并记录命令。
+
+1. **确认授权范围与范围外设备**：哪些主机、哪些卷、哪些用户配置文件；不要把客户或个人设备混进来。
+2. **尽量先做镜像或快照**：对关键主机，磁盘镜像优先；在线时避免安装工具、解压或写临时文件到目标盘。
+3. **只读挂载分析**：把镜像挂成 `X:` 后，在只读副本上运行命令；记录镜像来源、哈希、工具版本与分析时间。
+4. **证据文件写到自己控制的证据盘**，不要覆盖目标文件。
+
+只读挂载镜像后的确认命令（路径按自己的挂载盘符替换）：
+
+```powershell
+Get-ChildItem 'X:\Windows\Prefetch' -Filter *.pf |
+  Select-Object Name, Length, LastWriteTime
+
+Get-Item 'X:\Windows\AppCompat\Programs\Amcache.hve' -ErrorAction SilentlyContinue
+
+Get-ChildItem 'X:\Users\*\AppData\Roaming\Microsoft\Windows\Recent' -Filter *.lnk |
+  Select-Object FullName, Length, LastWriteTime
+```
+
+验证副本完整性：
+
+```powershell
+Get-FileHash 'D:\evidence\Amcache.hve' -Algorithm SHA256
+```
+
+`fsutil usn` 的微软文档说明它管理 NTFS 的 USN 变更日志；`fsutil usn queryjournal C:` 查询，`fsutil usn readjournal C:` 读取。它要访问卷，**这是在线/授权主机上的命令；在离线镜像上请用取证工具读取 `$UsnJrnl:$J`，不要在原始证据盘上运行**：
+
+```powershell
+# 仅在有授权且可接受的测试/取证主机上查看；输出可能很大，先确认空间与授权
+fsutil usn queryjournal C:
+fsutil usn readjournal C: > D:\evidence\usn-C.txt
+```
+
+Prefetch、Amcache、ShimCache 和 LNK 的解析，用经过验证的离线解析工具完成；先保留原始文件与哈希，再导出结构化结果。不要直接把注册表二进制或 `.pf` 当文本理解。
+
+## 三、判读：把「文件存在」与「程序执行」分开
+
+### 1. 时间语义要统一
+
+五类痕迹记录的时间不是同一个概念：文件系统时间、USN 记录时间、LNK 内部保存的时间、Prefetch 的运行相关时间、Amcache/ShimCache 的清单/缓存时间；有的记录经历清理或重写。分析前统一转成 UTC，记录时区与时钟偏差，并保持原始值。不要把「文件修改时间」或「清单里的时间」直接当作「这时程序执行了」。
+
+### 2. 五类痕迹的常见盲区
+
+- **Prefetch**：可能被系统策略禁用、被清理工具清除，或只覆盖部分执行；脚本、纯内存执行与部分网络行为不会留下可用的 `.pf`；
+- **Amcache**：更偏向程序清单/元数据与安装/文件变化，存在不等于执行，时间戳要与行为交叉；
+- **ShimCache**：不同 Windows 版本记录方式不同，某些条目只说明文件曾出现或被检查；不能单靠它证明执行；
+- **USN**：只反映 NTFS 文件变化，不记录进程；卷的日志大小会覆盖旧记录；清除日志有系统影响（微软文档提醒删除日志会影响文件复制/索引等服务，需要谨慎），不要为了「清理」去动它；
+- **LNK**：是 Shell 链接，目标路径、卷信息、时间与用户行为相关；应用程序、安装器或用户操作都可能生成，需结合目标、来源路径和用户上下文判断。
+
+### 3. 交叉验证顺序
+
+遇到「这台主机在什么时间执行过什么」的问题，按以下顺序组合，而不是只选一个：
+
+1. **事件日志/Sysmon/EDR**：是否有点进程事件、命令行、父子进程、网络连接（没有 4688 时看 Sysmon Event ID 1 等）；
+2. **Prefetch / LNK**：是否有可执行运行或用户打开目标的旁证；
+3. **Amcache / ShimCache**：是否出现程序路径/文件元数据，作为存在与来源旁证；
+4. **USN**：程序文件是否在某个时间被创建、修改、改名或删除，周边文件是否同时变化；
+5. **时间线**：把各来源按 UTC 排序，标注数据来源、解析工具与缺口；可参考站内 [时间线分析：把日志、文件、注册表排成一条线](https://www.souljian.cn/p/forensic-timeline-analysis/)。
+
+只有多个独立来源相互一致，才适合写成「可能执行」；证据之间冲突时，把冲突与原因写出来。
+
+## 四、检测与应急中的用法
+
+- **进程审计缺失**：4688 未开启或轮转，可用 Sysmon Event ID 1、EDR 进程记录与磁盘痕迹互补；不要因为缺事件日志就放弃，也不要编执行时间。事件日志的开启与判读见 [Windows 事件日志取证：登录、进程、服务三类关键 ID](https://www.souljian.cn/p/windows-event-log-forensics-login-process-service/)；Sysmon 部署见 [Sysmon 部署与关键事件 ID：从安装到第一条告警](https://www.souljian.cn/p/sysmon-deploy-key-event-ids/)。
+- **入口与下载物**：LNK + USN 看文件何时出现、被移动到哪；Prefetch/Amcache 看可能运行的程序；脚本类/无文件类行为要靠 PowerShell 日志、Sysmon、EDR 补充。
+- **清理与清除**：Prefetch 缺失、USN 日志被清、ShimCache/Amcache 被改都可能是运维策略也可能是有意清除；看日志缺口、命令执行记录、权限变更与时间线，不要把「缺文件」直接当「没执行」。
+- **多用户/多卷**：不要只查当前用户的 `Recent`，要覆盖所有相关用户配置、系统盘、数据盘与可移动卷；多卷主机逐个确认 USN 证据与镜像范围。
+
+## 五、防御与采集建议
+
+1. **保留并集中日志**：开启进程创建审核、PowerShell 日志、Sysmon，配合 EDR 与日志转发；本地日志被清不代表集中日志也没有。
+2. **保护关键取证来源**：限制管理员权限与证据清理工具；不要让同一攻击者能同时改主机与删除集中日志；对域控、CA、文件服务器做网络分段与备份。
+3. **定期演练采集**：确认团队知道镜像/只读挂载、`Recent`、Prefetch、Amcache、USN 的提取方式；保存工具版本与哈希校验步骤。
+4. **基线化预期行为**：哪些程序本应运行、哪些清理任务会删除 Prefetch/日志、哪些软件会创建 LNK；把运维行为与恶意行为区分开。
+5. **不要为了「干净」删痕迹**：在取证/应急中对原始证据做最小改动；保留证据链；清理动作有业务和审计双重要求。
+
+## 六、常见误区与局限
+
+- **把 Amcache/ShimCache 里的条目当执行证明**：它们各自回答的是「程序/文件是否出现、被缓存或记录」，执行结论需要 Prefetch、事件、USN、EDR 等交叉；
+- **把 USN 当进程执行日志**：USN 是文件变化日志；
+- **只查 `C:\Windows\Prefetch` 和当前用户 Recent**：程序可能被禁用、用户可能有多个配置文件、文件可能在其它卷；
+- **认为 LNK 一定表示用户打开过**：LNK 可能由应用/安装器/同步工具生成，需要看路径、来源与上下文；
+- **直接把时间戳写成事实**：统一 UTC、标注来源、检查时钟；冲突就写明；
+- **在线分析时往目标盘写东西**：把收集到的文件写回目标盘或解压到系统盘，会污染证据；
+- **以为清理 Prefetch/日志能「恢复干净」**：这既可能毁掉证据，也可能被对手利用；防御方应保留与转发。
+
+**局限**：本文没有在真实主机或案件上执行提取；不同 Windows 版本、是否启用 Prefetch、USN 日志大小与回绕、镜像/在线采集方式都会影响结果。Amcache 在 Windows 11 26H1 起按 AmcacheParser 文档，其 `Root\Inventory*` 键改存同目录 `Inventory*.db`（`Amcache.hve` 仍可能存在），需用支持该格式的解析器。SANS 的 Windows Forensic Analysis 海报需登录下载，本文引用的是其公开资料页和 SANS 公开博客文章；具体解析工具的输出请用镜像与独立来源复核。本文不提供修改/清除系统取证痕迹的步骤。
+
+## 七、小结
+
+把 Prefetch、Amcache、ShimCache、USN、LNK 摆在一起，它们不是五份互相替代的证据，而是五个不同问题的旁证：哪个程序可能跑了、什么文件出现过、哪些文件何时被改/删、用户/应用引用了哪些目标。取证顺序是**先保全（镜像/只读）→ 再按用户与卷提取 → 统一时间与来源 → 用事件日志/Sysmon/EDR 交叉**；防御顺序是**保留日志、限制篡改、演练采集、不要误删**。
+
+## 外部核验
+
+- NIST SP 800-86 · Guide to Integrating Forensic Techniques into Incident Response（取证流程与保全原则）：[csrc.nist.gov](https://csrc.nist.gov/pubs/sp/800/86/final)；[PDF 原文](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-86.pdf)
+- SANS · Windows Forensic Analysis（资料页；把 Windows 痕迹按调查问题组织，海报需登录下载）：[sans.org](https://www.sans.org/posters/windows-forensic-analysis/)
+- SANS Blog · A Prescription for Windows Prefetch Analysis（Prefetch 默认位于 `%SystemDrive%\Windows\Prefetch`，`.pf` 记录运行次数、最后运行时间等）：[sans.org](https://www.sans.org/blog/a-prescription-for-windows-prefetch-analysis/)
+- SANS Blog · Mass Triage Part 5: Processing Returned Files – Amcache（`Amcache.hve` 位于 `C:\Windows\AppCompat\Programs`，含路径与 SHA1）：[sans.org](https://www.sans.org/blog/mass-triage-part-5-processing-returned-files-amcache/)
+- SANS Blog · Mass Triage Part 4: Processing Returned Files – AppCache/Shimcache（`AppCompatCache` 存于 SYSTEM hive，可含执行标记与文件修改时间）：[sans.org](https://www.sans.org/blog/mass-triage-part-4-processing-returned-files-appcache-shimcache/)
+- DFIR 工具 PECmd（解析 `.pf`，输出运行次数、最后运行时间与加载文件；支持压缩的 Windows 10/11 Prefetch）：[github.com](https://github.com/EricZimmerman/PECmd)
+- DFIR 工具 AmcacheParser（解析 `Amcache.hve`，以及 Windows 11 26H1 起的 `Inventory*.db`）：[github.com](https://github.com/EricZimmerman/AmcacheParser)
+- DFIR 工具 AppCompatCacheParser（解析 SYSTEM hive/在线注册表的 ShimCache，输出路径、修改时间与格式支持时的执行标记）：[github.com](https://github.com/EricZimmerman/AppCompatCacheParser)
+- Microsoft Learn · Change Journals（NTFS USN 变更日志机制）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows/win32/fileio/change-journals)
+- Microsoft Learn · fsutil usn（USN 日志查询/读取命令与注意事项）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/fsutil-usn)
+- Microsoft Learn · [MS-SHLLINK]: Shell Link (.LNK) Binary File Format（LNK 文件格式）：[learn.microsoft.com](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-shllink/)
+- Microsoft Learn · Known Folder IDs（`FOLDERID_Recent` 默认路径 `%APPDATA%\Microsoft\Windows\Recent`）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows/win32/shell/knownfolderid)
+- Microsoft Learn · CSIDL（`CSIDL_RECENT` 为最近使用文档的快捷方式，可由 `SHAddToRecentDocs` 创建）：[learn.microsoft.com](https://learn.microsoft.com/en-us/windows/win32/shell/csidl)
+
+
+## 常见问题
+### Prefetch、Amcache、ShimCache 哪个能单独证明程序执行过？
+都不建议单独当证据。Prefetch 通常记录可执行文件的运行相关痕迹，但可能被禁用或清理，脚本/纯内存执行也未必留下；Amcache 更像程序清单与文件元数据，不能把其中时间戳等同于执行时间；ShimCache（AppCompatCache）是兼容性缓存，版本差异大，更多是「出现过/被检查过」的旁证。判读要把多类文件痕迹与事件日志、Sysmon、EDR 行为按主机、用户、时间交叉起来。
+### 没有 4688、事件日志又轮转了，还能查什么？
+可以先看磁盘/文件系统层的旁证：Prefetch、Amcache、ShimCache、USN 日志、LNK，以及 Sysmon/EDR 自有日志。它们能回答不同问题——例如 USN 看文件创建/修改/删除，LNK 看 Shell 链接指向，Prefetch 看可执行运行痕迹——但都不能替代完整进程审计。缺失 4688 可能是审核未开或日志轮转，不要写成「没有执行」。站内《Windows 事件日志取证》讲了 4688 的开启与替代旁证。
+### USN 日志能证明某个程序执行了吗？
+不能直接证明。Microsoft 文档说 USN 变更日志是 NTFS 卷上文件/目录变更的持久记录，记录新增、删除、修改等变化；它不是进程执行日志。它能帮助你还原文件何时出现、改名或被删，配合 Prefetch、事件日志与 EDR 才能推断执行链。USN 还受日志大小与 Rollover 影响，历史记录可能已被覆盖。
+### 为什么各痕迹的时间戳对不上？
+三类原因很常见：一是时间语义不同，文件系统时间、USN 记录时间、LNK 内部时间、Amcache/ShimCache 的字段各表示不同事件；二是时区/UTC 与主机时钟偏差；三是记录被清理、重写或解析工具处理不同。不要拿单个时间戳当执行时间，统一转成 UTC、记录来源与解析工具版本，再用多个独立来源交叉验证；有篡改或时钟异常时单独标注。
 
 ----
 <!-- article: https://www.souljian.cn/p/aws-iam-privilege-escalation-paths/ -->
